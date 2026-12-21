@@ -2,7 +2,7 @@ class_name ReplayView
 extends SubViewport
 ## 結算重播：從行車紀錄器的視角，讓幽靈車與 NPC 照錄下的狀態重演，號誌也顯示當時燈號。
 ## 視角（witness.views，沒有就用 witness 本身）每播完一輪換下一個：
-##   own：自己的行車紀錄器；npc：某台 NPC 車的行車紀錄器（依 id 從錄下的 NPC 位置找）；
+##   own：自己的行車紀錄器；own_rear：自己的後鏡頭；npc：某台 NPC 車的行車紀錄器（依 id 從錄下的 NPC 位置找）；
 ##   follow：沒有 NPC 的地圖，假想一台同車道後方的車。
 
 const HOLD := 0.8   # 每輪播完停留秒數
@@ -91,10 +91,12 @@ func _show(offset: float) -> void:
 	_signals.override_clock = f.sig
 	var view: Dictionary = _views[_view]
 	label = view.label
-	_ghost.visible = view.type != "own"   # 自己的行車紀錄器在車內，不畫自己的車身
+	_ghost.visible = not view.type.begins_with("own")   # 自己的行車紀錄器在車內，不畫自己的車身
 	match view.type:
 		"own":
 			_dashcam(Geom.v2(v.pos), v.yaw, 1.25)
+		"own_rear":   # 後鏡頭裝在後擋風玻璃，往後拍
+			_dashcam(Geom.v2(v.pos) - Geom.forward_of(v.yaw) * 1.4, v.yaw + PI, 1.3)
 		"npc":
 			var pose := _pose_of(npc, view.id)
 			if pose.is_empty():

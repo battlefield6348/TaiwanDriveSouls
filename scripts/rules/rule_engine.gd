@@ -64,6 +64,13 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	return out
 
 
+## 由外部（需要 NPC 資訊的判定）回報違規，一樣套用車種與重複處罰限制
+func report(id: String, s: Dictionary) -> Array:
+	var out: Array = []
+	_emit(id, s, out)
+	return out
+
+
 func _emit(id: String, s: Dictionary, out: Array) -> void:
 	if not s.kind in rules[id].vehicles:
 		return

@@ -277,11 +277,20 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	var dt: float = cur.t - prev.t
 	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),
-		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2)}
+		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2), "speed": cur.speed}
 	crowd.step(dt, me.pos)
 	traffic.step(dt, me, crowd.positions())
+	if _crash_t >= 0.0:
+		return
+	var rear := traffic.take_rear_end()
+	if not rear.is_empty():
+		_rear_ended(cur, me, rear)
+		return
+	var behind := traffic.blocked_behind()
+	if not behind.is_empty() and not _stop_reason(me):
+		_report_stop(cur, behind)
 	# 停住被 NPC 碰到不算玩家肇事
-	if _crash_t >= 0.0 or absf(cur.speed) <= 0.5:
+	if absf(cur.speed) <= 0.5:
 		return
 	var car := traffic.hit(me.pos, me.dir, me.half)
 	var ped := crowd.hit(me.pos, me.dir, me.half) if car.is_empty() else {}
@@ -309,6 +318,46 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
 		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
 
 
+## 被後車追撞：記為車禍（後車未保持安全距離）；若是無故停在車道中，自己的驟停也另記一筆。
+## 重播自己的後方行車紀錄器與後車的行車紀錄器。
+func _rear_ended(cur: Dictionary, me: Dictionary, rear: Dictionary) -> void:
+	_crash_t = cur.t
+	traffic.knock(rear, Vector2.ZERO)
+	vehicle.speed = 0.0
+	vehicle.input_enabled = false
+	if not _stop_reason(me):
+		_report_stop(cur, rear)
+	var views := [{"type": "own_rear", "label": "自己的行車紀錄器（後鏡頭）"},
+		{"type": "npc", "id": rear.id, "label": "後車（%s）的行車紀錄器" % traffic.name_of(rear)}]
+	violations.append({"id": "rear_end", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
+		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
+
+
+## 無故在車道中暫停：由被擋住的後車行車紀錄器檢舉
+func _report_stop(cur: Dictionary, by: Dictionary) -> void:
+	for v in engine.report("sudden_stop", cur):
+		v.witness = {"type": "npc", "id": by.id, "label": "後車（%s）的行車紀錄器" % traffic.name_of(by)}
+		violations.append(v)
+
+
+## 停在車道中有沒有正當理由：不在車道上（路口內）、前方 30m 內停止線非綠燈、前方近距離有車或行人
+func _stop_reason(me: Dictionary) -> bool:
+	if map.lane_at(me.pos).is_empty():
+		return true
+	var right := Vector2(-me.dir.y, me.dir.x)
+	for l in map.near("stops", me.pos - Vector2.ONE * 30, me.pos + Vector2.ONE * 30):
+		var ahead: float = (l.a - me.pos).dot(me.dir)
+		if l.dir.dot(me.dir) > 0.7 and ahead > -1.0 and ahead < 30.0 and signals.state(l.group) != "G":
+			return true
+	var blockers: Array = traffic.npcs.map(func(n): return n.pos)
+	blockers.append_array(Array(crowd.positions()))
+	for p in blockers:
+		var rel: Vector2 = p - me.pos
+		if rel.dot(me.dir) > 0.0 and rel.dot(me.dir) < 15.0 and absf(rel.dot(right)) < 2.5:
+			return true
+	return false
+
+
 ## 檢舉都來自其他車的行車紀錄器：找當時拍得到玩家的 NPC 車；沒有 NPC 的地圖假想同車道後方一台車
 func _pick_witness(v: Dictionary) -> Dictionary:
 	if traffic:
@@ -322,7 +371,7 @@ func finish() -> void:
 	_ended = true
 	for v in violations:
 		if not v.has("clip"):
-			v.clip = recorder.clip_around(v.t, CRASH_HOLD if v.id == "crash" else StateRecorder.POST)
+			v.clip = recorder.clip_around(v.t, CRASH_HOLD if v.id in ["crash", "rear_end"] else StateRecorder.POST)
 	vehicle.input_enabled = false
 	vehicle.set_physics_process(false)
 	vehicle.set_mirrors_active(false)

@@ -163,6 +163,30 @@
    "report_chance": 0.1,
    "verified": false,
    "explain": "待轉區是給機車兩段式轉彎候轉用的，汽車不得停在框內。"
+  },
+  "rear_end": {
+   "name": "遭後車追撞",
+   "law": "後車：處罰條例 §58、安全規則 §94 第1項（未保持隨時可以煞停的距離）；前車無故驟停另依 §43 第1項第4款",
+   "vehicles": ["car", "scooter"],
+   "fine": {},
+   "points": 0,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "verified": false,
+   "explain": "後車沒有保持安全距離而追撞，主要責任在後車；但若你是無故在車道中暫停或急煞，雙方都有責任（另記一筆驟停違規）。5 秒後結算，重播自己的後鏡頭與後車的行車紀錄器。"
+  },
+  "sudden_stop": {
+   "name": "無故於車道中暫停",
+   "law": "處罰條例 §43 第1項第4款；安全規則 §94 第2項",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 6000, "scooter": 6000},
+   "points": 0,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 1.0,
+   "verified": false,
+   "explain": "非遇突發狀況（前方紅燈、車輛或行人），不得任意驟然減速、煞車或於車道中暫停，前車須減速暫停時應先顯示燈光告知後車。罰鍰 6,000～36,000 元並當場禁止駕駛。實務上法院多要求有擋車意圖、造成後車危險才成立。"
   }
  }
 }
