@@ -12,6 +12,8 @@ const CAR := Color(1.0, 0.25, 0.2)
 
 var full := false
 var _roads: Array = []   # {pts, w, box, color}
+var _full_major := PackedVector2Array()   # 全圖用：所有線段兩兩一組，一次畫完
+var _full_minor := PackedVector2Array()
 var _bounds := Rect2()
 var _vehicle: Node3D
 
@@ -25,6 +27,9 @@ func setup(roads: Array, vehicle: Node3D) -> void:
 			box = box.expand(p)
 		var w: float = r.wl + r.wr
 		_roads.append({"pts": pts, "w": w, "box": box, "color": MAJOR_ROAD if w > 12.0 else ROAD})
+		var segs := _full_major if w > 12.0 else _full_minor
+		for i in pts.size() - 1:
+			segs.append_array([pts[i], pts[i + 1]])
 		_bounds = box if _bounds.size == Vector2.ZERO else _bounds.merge(box)
 	clip_contents = true
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -67,11 +72,16 @@ func _draw() -> void:
 		xf.origin = size / 2 - xf.basis_xform(car)
 		view = Rect2(car - Vector2.ONE * MINI_RANGE * 1.5, Vector2.ONE * MINI_RANGE * 3)
 	draw_set_transform_matrix(xf)
-	for r in _roads:
-		if view.intersects(r.box):
-			draw_polyline(r.pts, r.color, r.w)
-			draw_circle(r.pts[0], r.w / 2, r.color)   # 補路口接縫
-			draw_circle(r.pts[-1], r.w / 2, r.color)
+	if full:   # 整區 2000 多條路逐條畫太慢，改成兩批固定像素寬的線段
+		var px := 1.0 / xf.get_scale().x
+		draw_multiline(_full_minor, ROAD, 1.5 * px)
+		draw_multiline(_full_major, MAJOR_ROAD, 3.0 * px)
+	else:
+		for r in _roads:
+			if view.intersects(r.box):
+				draw_polyline(r.pts, r.color, r.w)
+				draw_circle(r.pts[0], r.w / 2, r.color)   # 補路口接縫
+				draw_circle(r.pts[-1], r.w / 2, r.color)
 	draw_set_transform_matrix(Transform2D())
 	var pos := xf * car
 	var fwd := xf.basis_xform(Geom.forward_of(_vehicle.rotation.y)).normalized()
