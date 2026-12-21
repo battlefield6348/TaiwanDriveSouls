@@ -3,7 +3,7 @@ extends Control
 ## 右下角小地圖（車頭朝上、顯示附近道路）；按 M 切換成整區全圖（北朝上）。
 ## 直接用 2D 畫道路多段線，不另外渲染一次 3D 場景，網頁版較省。
 
-const MINI_SIZE := 260.0
+const MINI_SIZE := 200.0          # 放在右後照鏡下方，不能擋到鏡子
 const MINI_RANGE := 150.0          # 小地圖中心到邊緣代表的公尺數
 const BG := Color(0.1, 0.12, 0.14, 0.82)
 const ROAD := Color(0.78, 0.78, 0.78)
@@ -41,10 +41,10 @@ func _layout() -> void:
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 40)
 	else:
 		set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-		offset_left = -MINI_SIZE - 20
-		offset_top = -MINI_SIZE - 20
-		offset_right = -20
-		offset_bottom = -20
+		offset_left = -MINI_SIZE - 12
+		offset_top = -MINI_SIZE - 12
+		offset_right = -12
+		offset_bottom = -12
 
 
 func _process(_delta: float) -> void:
