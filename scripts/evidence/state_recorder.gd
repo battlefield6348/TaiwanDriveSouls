@@ -1,0 +1,19 @@
+class_name StateRecorder
+## 證據用：只存最近幾秒的「狀態」（車輛位置、燈號、號誌），不錄畫面。
+## 結算時再從檢舉人位置重播，平時幾乎不耗效能。
+
+const KEEP := 6.0
+const PRE := 1.5    # 違規前保留秒數
+const POST := 1.5   # 違規後保留秒數
+
+var frames: Array = []  # {t, veh: snapshot, sig: {group: state}}
+
+
+func push(veh: Dictionary, sig: Dictionary) -> void:
+	frames.append({"t": veh.t, "veh": veh, "sig": sig})
+	while frames.size() > 1 and veh.t - frames[0].t > KEEP:
+		frames.pop_front()
+
+
+func clip_around(t: float) -> Array:
+	return frames.filter(func(f): return f.t >= t - PRE and f.t <= t + POST)
