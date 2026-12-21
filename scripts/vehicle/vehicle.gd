@@ -71,7 +71,7 @@ func _ready() -> void:
 func _add_mirror(m: Dictionary) -> void:
 	var vp := SubViewport.new()
 	vp.size = Vector2i(int(m.size.x * 700), int(m.size.y * 700))
-	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(vp)
 	var c := Camera3D.new()
 	c.fov = 30
