@@ -70,7 +70,8 @@ func _build_environment() -> void:
 	sun.rotation_degrees = Vector3(-55, 35, 0)
 	sun.light_energy = 0.6   # 相容渲染器較亮，預設 1.0 會讓淺色地面過曝
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 90.0
+	sun.directional_shadow_max_distance = 50.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL   # 單層陰影，網頁版較省
 	add_child(sun)
 
 
