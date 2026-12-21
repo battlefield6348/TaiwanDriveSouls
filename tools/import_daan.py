@@ -261,6 +261,7 @@ def build(refresh: bool) -> dict:
            "lines": [], "lanes": [], "stop_lines": [], "paints": [], "roads": [], "junctions": [],
            "buildings": [], "areas": [], "signals": []}
     approaches = defaultdict(list)   # 號誌路口 -> [(進入方向, 道路等級權重, 群組設定用)]
+    crosswalks = []                  # 行人穿越道兩端，號誌分組後再決定行人跟哪一組走
 
     for idx, e in enumerate(edges):
         pts = e["pts"]
@@ -283,9 +284,14 @@ def build(refresh: bool) -> dict:
             body = cut(path, s0, s1)
             gap = 0.15 if two_way else -n_lanes * LANE_W / 2
             eid = f"e{idx}{'f' if direction == 1 else 'b'}"
+            group_lanes = []
             for i in range(n_lanes):
-                out["lanes"].append({"id": f"{eid}_l{i}", "type": "through", "road": e["name"], "hw": e["hw"],
-                                     "center": [r2(p) for p in offset(body, gap + (i + 0.5) * LANE_W)]})
+                # j0/j1：起訖節點，NPC 依此接到下一條車道；i 由左（靠中線）往右數；group：終點的號誌群組
+                lane = {"id": f"{eid}_l{i}", "type": "through", "road": e["name"], "hw": e["hw"],
+                        "center": [r2(p) for p in offset(body, gap + (i + 0.5) * LANE_W)],
+                        "j0": str(begin), "j1": str(end), "i": i, "n": n_lanes, "group": ""}
+                out["lanes"].append(lane)
+                group_lanes.append(lane)
             if e["marked"]:
                 for k in range(1, n_lanes):
                     line = offset(body, gap + k * LANE_W)
@@ -311,7 +317,7 @@ def build(refresh: bool) -> dict:
                         p, d = point_at(path, L - stop_s - BOX / 2)
                         out["paints"].append(_paint(add(p, mul(right_of(d), side)), 0.15, BOX, d))
                 approaches[end].append({"dir": d_at_end(path), "weight": n_lanes + (3 if e["hw"] in MAJOR else 0),
-                                        "gap": gap, "w": n_lanes * LANE_W, "stops": stops})
+                                        "gap": gap, "w": n_lanes * LANE_W, "stops": stops, "lanes": group_lanes, "edge": idx})
                 out["stop_lines"] += stops
         # 中央分向線
         if two_way and e["marked"]:
@@ -329,6 +335,7 @@ def build(refresh: bool) -> dict:
             rt = right_of(d)
             wl = e["b_lanes"] * LANE_W + 0.15 if two_way else e["f"] * LANE_W / 2
             wr = e["f"] * LANE_W + 0.15 if two_way else e["f"] * LANE_W / 2
+            crosswalks.append({"node": end, "edge": idx, "d": d, "a": add(p, mul(rt, -wl - 1.2)), "b": add(p, mul(rt, wr + 1.2))})
             x = -wl + 0.5
             while x < wr - 0.3:
                 out["paints"].append(_paint(add(p, mul(rt, x)), 0.5, XWALK - 0.5, d))
@@ -340,6 +347,8 @@ def build(refresh: bool) -> dict:
     out["curbs"] = make_curbs(edges, out["roads"], out["junctions"])
 
     # 號誌：每個路口分 A（主幹道軸向）/B 兩組
+    main_axis = {}
+    edge_group = {}   # (路口, 路段) -> 該路段進入路口車流的群組
     for n, apps in approaches.items():
         jid = f"J{n}"
         main = max(apps, key=lambda a: a["weight"])["dir"]
@@ -350,6 +359,9 @@ def build(refresh: bool) -> dict:
             group = f"{jid}:{'A' if cosang > math.cos(math.radians(45)) else 'B'}"
             for st in a["stops"]:
                 st["group"] = group
+            for ln in a["lanes"]:
+                ln["group"] = group
+            edge_group[(n, a["edge"])] = group
             far = radius[n] + 1.0
             rt = right_of(d)
             base = add(nodes[n], mul(d, far))
@@ -358,6 +370,19 @@ def build(refresh: bool) -> dict:
                           "head": r2(add(base, mul(rt, a["gap"] + a["w"] / 2)))})
         cycle, off = signal_cycle(timing.get(signal_of[n]))
         out["signals"].append({"id": jid, "icid": signal_of[n] or "", "cycle": cycle, "offset": off, "heads": heads})
+        main_axis[n] = main
+    # 穿越某條路的行人，跟「與這條路垂直」的車流同時通行
+    out["crosswalks"] = []
+    for c in crosswalks:
+        if c["node"] not in main_axis:
+            continue
+        g = edge_group.get((c["node"], c["edge"]))
+        if g:
+            along_a = g.endswith(":A")
+        else:   # 單行道駛離路口：沒有進入的車流，依角度判斷
+            m = main_axis[c["node"]]
+            along_a = abs(c["d"][0] * m[0] + c["d"][1] * m[1]) > math.cos(math.radians(45))
+        out["crosswalks"].append({"a": r2(c["a"]), "b": r2(c["b"]), "walk": f"J{c['node']}:{'B' if along_a else 'A'}"})
 
     for w in buildings if INCLUDE_BUILDINGS else []:
         pts = [nodes[i] for i in w["nodes"] if i in nodes]
