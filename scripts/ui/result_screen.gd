@@ -10,6 +10,8 @@ var _violations: Array
 var _video: TextureRect
 var _detail: RichTextLabel
 var _replay: ReplayView
+var _rec: RichTextLabel
+var _rec_head := ""
 var _map_name: String
 
 
@@ -102,7 +104,9 @@ func _select(i: int) -> void:
 	_video.texture = _replay.get_texture()
 	for c in _video.get_children():
 		c.queue_free()
-	var rec := _text("[color=red]● REC[/color]  %s  第 %.1f 秒" % [_map_name, v.t], 18)
+	var rec := _text("", 18)
+	_rec = rec
+	_rec_head = "[color=red]● REC[/color]  %s  第 %.1f 秒" % [_map_name, v.t]
 	rec.position = Vector2(14, 10)
 	rec.add_theme_color_override("default_color", Color.WHITE)
 	rec.add_theme_constant_override("outline_size", 6)
@@ -113,6 +117,12 @@ func _select(i: int) -> void:
 	_detail.text = "[b]%s[/b]\n%s\n\n%s\n\n罰鍰 %d 元　若被警察當場舉發記 %d 點\n舉發來源：%s（%s）%s" % [
 		r.name, r.law, r.explain, int(r.fine.get(_kind, 0)), int(r.points), v.witness.label,
 		"可民眾檢舉" if r.reportable else "民眾不可檢舉", note]
+
+
+## 重播換視角時（自己／對方的行車紀錄器）更新畫面上的標示
+func _process(_delta: float) -> void:
+	if _replay and is_instance_valid(_rec):
+		_rec.text = "%s\n%s" % [_rec_head, _replay.label]
 
 
 func _text(t: String, px: int) -> RichTextLabel:

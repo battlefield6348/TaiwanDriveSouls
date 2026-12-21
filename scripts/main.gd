@@ -1,11 +1,13 @@
 extends Node3D
 ## 選地圖與車 → 自由駕駛 → Enter 停妥後結算。
 ## 測試模式：所有違規都記錄（檢舉機率、警察、科技執法在 M2 才加入）。
-## 城市地圖（tools/gen_city.py 隨機生成）有 NPC 車輛與行人；撞到就當場結束。
+## 城市地圖（tools/gen_city.py 隨機生成）有 NPC 車輛與行人；撞到後讓車禍演完，5 秒後結算。
+## 檢舉與重播都來自其他車輛的行車紀錄器；車禍重播自己與對方的行車紀錄器。
 
 const MAPS := ["res://maps/city_1.json", "res://maps/city_2.json", "res://maps/city_3.json", "res://maps/test_intersection.json"]
 const TEST_MAP := 3   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
+const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
 
 static var map_index := 0   # 切換地圖時重載場景，用 static 保留選擇
 
@@ -19,6 +21,7 @@ var violations: Array = []   # {id, t, pos, yaw, witness, clip}
 var hud: Hud
 var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
+var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _chooser: CanvasLayer
 var _preview: Camera3D
 var _ended := false
@@ -223,8 +226,12 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 		if _ended:
 			return
 		if Engine.get_physics_frames() % 2 == 0:   # 重播用的 NPC 位置隔幀存，省記憶體
-			npc = [traffic.snapshot(), crowd.snapshot()]
+			npc = [traffic.snapshot(), crowd.snapshot(), traffic.poses()]
 	recorder.push(cur, signals.clock, npc)
+	if _crash_t >= 0.0:
+		if cur.t >= _crash_t + CRASH_HOLD:
+			finish()
+		return
 	for v in engine.step(prev, cur):
 		v.witness = _pick_witness(v)
 		violations.append(v)
@@ -241,28 +248,48 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	crowd.step(dt, me.pos)
 	traffic.step(dt, me, crowd.positions())
 	# 停住被 NPC 碰到不算玩家肇事
-	if absf(cur.speed) > 0.5 and (traffic.hit(me.pos, me.dir, me.half) or crowd.hit(me.pos, me.dir, me.half)):
-		var v := {"id": "crash", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw}
-		recorder.push(cur, signals.clock, [traffic.snapshot(), crowd.snapshot()])
-		v.witness = _pick_witness(v)
-		violations.append(v)
-		finish()
+	if _crash_t >= 0.0 or absf(cur.speed) <= 0.5:
+		return
+	var car := traffic.hit(me.pos, me.dir, me.half)
+	var ped := crowd.hit(me.pos, me.dir, me.half) if car.is_empty() else {}
+	if not car.is_empty() or not ped.is_empty():
+		_crash(cur, car, ped)
 
 
-## 測試模式：檢舉人是虛擬的，隨機為路人或後方行車紀錄器
+## 車禍：不立刻結束，讓撞擊過程演完（被撞的機車倒地、行人倒下），CRASH_HOLD 秒後結算。
+## 重播用自己的行車紀錄器，再加上對方（撞人時改用路過車輛）的行車紀錄器。
+func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
+	_crash_t = cur.t
+	var push := Geom.forward_of(cur.yaw) * absf(cur.speed)
+	vehicle.speed = 0.0
+	vehicle.input_enabled = false
+	var views := [{"type": "own", "label": "自己的行車紀錄器"}]
+	if not car.is_empty():
+		traffic.knock(car, push)
+		views.append({"type": "npc", "id": car.id, "label": "對方（%s）的行車紀錄器" % traffic.name_of(car)})
+	else:
+		crowd.knock(ped, push)
+		var w := traffic.witness_for(Geom.v2(cur.pos))
+		if not w.is_empty():
+			views.append(w)
+	violations.append({"id": "crash", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
+		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
+
+
+## 檢舉都來自其他車的行車紀錄器：找當時拍得到玩家的 NPC 車；沒有 NPC 的地圖假想同車道後方一台車
 func _pick_witness(v: Dictionary) -> Dictionary:
-	if randf() < 0.5:
-		var fwd := Vector3(-sin(v.yaw), 0, -cos(v.yaw))
-		var right := Vector3(cos(v.yaw), 0, -sin(v.yaw))
-		return {"type": "static", "label": "路人（測試模式）", "eye": v.pos + right * 7.0 + fwd * 6.0 + Vector3.UP * 1.6}
-	return {"type": "follow", "label": "行車紀錄器（測試模式）"}
+	if traffic:
+		var w := traffic.witness_for(Geom.v2(v.pos))
+		if not w.is_empty():
+			return w
+	return {"type": "follow", "label": "後方車輛的行車紀錄器"}
 
 
 func finish() -> void:
 	_ended = true
 	for v in violations:
 		if not v.has("clip"):
-			v.clip = recorder.clip_around(v.t)
+			v.clip = recorder.clip_around(v.t, CRASH_HOLD if v.id == "crash" else StateRecorder.POST)
 	vehicle.input_enabled = false
 	vehicle.set_physics_process(false)
 	vehicle.set_mirrors_active(false)

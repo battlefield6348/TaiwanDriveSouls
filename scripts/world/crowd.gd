@@ -182,6 +182,11 @@ func step(dt: float, player_pos: Vector2) -> void:
 		if n.pos.distance_to(player_pos) > RANGE:
 			peds.remove_at(i)
 			continue
+		if n.has("fall"):   # 被撞：往前倒地並滑出一小段
+			n.pos += n.slide * dt
+			n.slide = n.slide.move_toward(Vector2.ZERO, 8.0 * dt)
+			n.fall = move_toward(n.fall, PI / 2, 4.0 * dt)
+			continue
 		if n.has("path"):
 			n.s += n.sign * n.speed * dt
 			if n.s < 0.0 or n.s > n.len:
@@ -213,7 +218,9 @@ func _draw() -> void:
 	for i in peds.size():
 		var n: Dictionary = peds[i]
 		var yaw := atan2(-n.dir.x, -n.dir.y)
-		var body := Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * n.scale), Vector3(n.pos.x, 0, n.pos.y))
+		var fall: float = n.get("fall", 0.0)   # 倒地：繞左右軸往前倒
+		var body := Transform3D((Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -fall)).scaled(Vector3.ONE * n.scale),
+			Vector3(n.pos.x, 0.15 * sin(fall), n.pos.y))
 		var swing: float = sin(n.phase) * 0.45 if n.moving else 0.0
 		_put("head", i, body * Transform3D(Basis(), Vector3(0, 1.58, 0)), n.skin)
 		_put("hair", i, body * Transform3D(Basis(), Vector3(0, 1.61, 0.01)), n.hair)
@@ -243,9 +250,21 @@ func positions() -> PackedVector2Array:
 	return out
 
 
-## 玩家車身是否撞到行人
-func hit(c: Vector2, f: Vector2, h: Vector2) -> bool:
-	return peds.any(func(n): return Geom.obb_overlap(c, f, h, n.pos, n.dir, Vector2(0.25, 0.2)))
+## 玩家車身撞到的行人，沒有回傳空字典
+func hit(c: Vector2, f: Vector2, h: Vector2) -> Dictionary:
+	for n in peds:
+		if not n.has("fall") and Geom.obb_overlap(c, f, h, n.pos, n.dir, Vector2(0.25, 0.2)):
+			return n
+	return {}
+
+
+## 被玩家撞：朝撞擊方向倒下
+func knock(n: Dictionary, push: Vector2) -> void:
+	n.fall = 0.0
+	n.moving = false
+	n.slide = push * 0.6
+	if push.length() > 0.1:
+		n.dir = push.normalized()
 
 
 func snapshot() -> Array:

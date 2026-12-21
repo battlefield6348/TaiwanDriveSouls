@@ -8,6 +8,8 @@ const RANGE := 260.0       # 離玩家超過就回收
 const SPAWN_MIN := 80.0    # 行駛中補車不在眼前憑空出現
 const MAX_CARS := 36
 const MAX_SCOOTERS := 28
+const MODEL_NAMES := {"sedan": "轎車", "taxi": "計程車", "suv": "休旅車", "hatchback-sports": "小客車",
+	"suv-luxury": "休旅車", "van": "廂型車", "delivery": "貨車", "truck": "小貨車"}
 const CAR_MODELS := {"sedan": 3, "taxi": 3, "suv": 2, "hatchback-sports": 1, "suv-luxury": 1, "van": 1, "delivery": 1, "truck": 1}
 const SCOOTERS := [   # [車身, 上衣, 安全帽]
 	[Color(0.85, 0.85, 0.82), Color(0.25, 0.35, 0.6), Color(0.9, 0.9, 0.9)],
@@ -32,7 +34,8 @@ var _ids := {}             # 車道 id -> 索引
 var _links := {}           # "a>b" -> 路口內的連接曲線
 var _nearby: Array = []    # 玩家附近的車道索引
 var _refresh := 0.0
-var _kinds: Array = []     # 車型：{mm, buf, half, scooter}
+var _kinds: Array = []     # 車型：{mm, buf, half, scooter, name}
+var _next_id := 0
 var _car_pick: Array = []  # 依出現比例展開的車型索引
 var _scooter_kinds: Array = []
 
@@ -66,9 +69,11 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		for k in CAR_MODELS[model]:
 			_car_pick.append(_kinds.size())
 		_add_kind(mesh, Vector2(box.size.x / 2, box.size.z / 2), MAX_CARS, false)
+		_kinds[-1].name = MODEL_NAMES[model]
 	for c in SCOOTERS:
 		_scooter_kinds.append(_kinds.size())
 		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2]), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
+		_kinds[-1].name = "機車"
 
 
 func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
@@ -167,7 +172,8 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": 0.9 if scooter else 0.0,
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
-		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP}
+		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0}
+	_next_id += 1
 	_choose(n)
 	_place(n)
 	npcs.append(n)
@@ -215,6 +221,12 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		var n: Dictionary = npcs[i]
 		if n.pos.distance_to(player.pos) > RANGE:
 			npcs.remove_at(i)
+			continue
+		if n.crashed:   # 被撞：往撞擊方向滑行減速，機車倒地
+			n.pos += n.slide * dt
+			n.slide = n.slide.move_toward(Vector2.ZERO, 6.0 * dt)
+			if n.scooter:
+				n.roll = move_toward(n.roll, PI / 2, 3.0 * dt)
 			continue
 		n.scan -= dt
 		if n.scan <= 0.0:
@@ -342,16 +354,58 @@ func _draw() -> void:
 		if c >= k.mm.instance_count:
 			continue
 		var yaw := atan2(-n.dir.x, -n.dir.y)
-		MeshUtil.mm_put(k.buf, c, Transform3D(Basis(Vector3.UP, yaw), Vector3(n.pos.x, 0, n.pos.y)))
+		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, n.roll)   # 倒地時繞車身縱軸翻倒
+		MeshUtil.mm_put(k.buf, c, Transform3D(basis, Vector3(n.pos.x, 0.35 * sin(n.roll), n.pos.y)))
 		counts[n.kind] = c + 1
 	for i in _kinds.size():
 		_kinds[i].mm.buffer = _kinds[i].buf
 		_kinds[i].mm.visible_instance_count = counts[i]
 
 
-## 玩家車身（中心、車頭方向、半寬半長）是否撞到任何 NPC 車
-func hit(c: Vector2, f: Vector2, h: Vector2) -> bool:
-	return npcs.any(func(n): return Geom.obb_overlap(c, f, h, n.pos, n.dir, n.half))
+## 玩家車身（中心、車頭方向、半寬半長）撞到的 NPC 車，沒有回傳空字典
+func hit(c: Vector2, f: Vector2, h: Vector2) -> Dictionary:
+	for n in npcs:
+		if Geom.obb_overlap(c, f, h, n.pos, n.dir, n.half):
+			return n
+	return {}
+
+
+## 被玩家撞：停下並往撞擊方向滑出，機車會倒地
+func knock(n: Dictionary, push: Vector2) -> void:
+	n.crashed = true
+	n.speed = 0.0
+	n.slide = push * (0.9 if n.scooter else 0.3)
+
+
+## 誰的行車紀錄器拍得到 pos：優先找鏡頭前方 ±40°、50m 內最近的車，沒有就找 60m 內最近的車
+func witness_for(pos: Vector2, exclude := -1) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := INF
+	for n in npcs:
+		if n.id == exclude or n.crashed:
+			continue
+		var rel: Vector2 = pos - n.pos
+		var d := rel.length()
+		var sees: bool = d > 4.0 and d < 50.0 and rel.normalized().dot(n.dir) > cos(deg_to_rad(40))
+		var score := d if sees else d + 1000.0
+		if score < best_d and d < 60.0:
+			best = n
+			best_d = score
+	if best.is_empty():
+		return {}
+	return {"type": "npc", "id": best.id, "label": "路過%s的行車紀錄器" % _kinds[best.kind].name}
+
+
+func name_of(n: Dictionary) -> String:
+	return _kinds[n.kind].name
+
+
+## 重播用：每台 NPC 的 [id, x, z, 朝向]，行車紀錄器視角靠 id 找到拍攝的車
+func poses() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for n in npcs:
+		out.append_array([n.id, n.pos.x, n.pos.y, atan2(-n.dir.x, -n.dir.y)])
+	return out
 
 
 ## 重播用：目前畫面上所有 NPC 車的位置
