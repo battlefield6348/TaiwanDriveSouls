@@ -62,8 +62,8 @@ func _build_environment() -> void:
 	env.environment.fog_light_color = Color(0.72, 0.78, 0.86)
 	env.environment.fog_mode = Environment.FOG_MODE_DEPTH   # 近處不受霧影響，只淡出遠景
 	env.environment.fog_density = 1.0
-	env.environment.fog_depth_begin = 120.0
-	env.environment.fog_depth_end = 600.0
+	env.environment.fog_depth_begin = 100.0
+	env.environment.fog_depth_end = 500.0   # 配合 TiledMesh 的可視距離
 	env.environment.fog_sky_affect = 0.0
 	add_child(env)
 	var sun := DirectionalLight3D.new()

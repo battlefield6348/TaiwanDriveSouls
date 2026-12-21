@@ -1,6 +1,6 @@
 class_name MapBuilder
-## 依 LaneMap 產生 3D 場景。同材質的東西合併成一個網格（路面、白標線、黃標線、路緣），
-## 行道樹與路燈用 MultiMesh 分區塊繪製、遠處不畫，大安區上萬個物件也只需少量繪製呼叫。
+## 依 LaneMap 產生 3D 場景。路面、標線、路緣依材質合併，再按 200m 分塊（TiledMesh），
+## 看不到或太遠的塊不畫；行道樹與路燈用 MultiMesh 分區塊。地面物件不投影子。
 ## 標線外觀依設置規則：車道線白虛線段長 4m、間距 6m；分向限制線雙黃實線。
 
 const WHITE := Color(0.95, 0.95, 0.95)
@@ -20,6 +20,7 @@ const PAIR_GAP := 0.12   # 雙線、虛實線兩線中心距的一半
 const Y_ROAD := 0.01
 const Y_PAINT := 0.025
 const Y_LINE := 0.03
+const MAX_PIECE := 25.0   # 長線段切短，才不會整段落在遠處的塊裡被剔除
 
 
 static func build(root: Node3D, m: LaneMap) -> void:
@@ -31,28 +32,30 @@ static func build(root: Node3D, m: LaneMap) -> void:
 	plane.size = Vector2(g[2] - g[0], g[3] - g[1])
 	plane.subdivide_width = int(plane.size.x / 40.0)
 	plane.subdivide_depth = int(plane.size.y / 40.0)
-	MeshUtil.box(root, Vector3.ONE, Vector3((g[0] + g[2]) / 2, 0, (g[1] + g[3]) / 2), SIDEWALK).mesh = plane
-	var asphalt := _tool()
+	var ground := MeshUtil.box(root, Vector3.ONE, Vector3((g[0] + g[2]) / 2, 0, (g[1] + g[3]) / 2), SIDEWALK)
+	ground.mesh = plane
+	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var asphalt := TiledMesh.new()
 	for r in m.data.roads:
 		var pts := Geom.to_pts(r.pts)
 		_strip(asphalt, _offset(pts, -r.wl), _offset(pts, r.wr), Y_ROAD)
 	for j in m.data.junctions:
 		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.r, Y_ROAD + 0.002)
-	_commit(root, asphalt, ASPHALT).material_override = _asphalt_mat()
+	asphalt.commit(root, _asphalt_mat())
 
-	var white := _tool()
-	var yellow := _tool()
+	var white := TiledMesh.new()
+	var yellow := TiledMesh.new()
 	for p in m.data.paints:
 		var c := Vector2(p.center[0], p.center[1])
 		var along := Vector2(sin(p.yaw), cos(p.yaw))   # 區域 z 軸
 		var across := Vector2(along.y, -along.x)
 		var hw: Vector2 = across * p.size[0] / 2
 		var hl: Vector2 = along * p.size[1] / 2
-		MeshUtil.add_ground_quad(white, c - hw - hl, c + hw - hl, c + hw + hl, c - hw + hl, Y_PAINT)
+		MeshUtil.add_ground_quad(white.at(c), c - hw - hl, c + hw - hl, c + hw + hl, c - hw + hl, Y_PAINT)
 	for l in m.lines:
 		_line(white, yellow, l)
-	_commit(root, white, WHITE)
-	_commit(root, yellow, YELLOW)
+	white.commit(root, _flat_mat(WHITE))
+	yellow.commit(root, _flat_mat(YELLOW))
 
 	_curbs(root, m.data.curbs)
 	_props(root, m.data.curbs)
@@ -81,19 +84,19 @@ static func _asphalt_mat() -> StandardMaterial3D:
 
 ## 路緣：人行道在行進方向右側，路緣石往右側蓋；另做一道隱形牆擋車
 static func _curbs(root: Node3D, curbs: Array) -> void:
-	var st := _tool()
+	var tiles := TiledMesh.new()
 	var walls := PackedVector3Array()
 	for c in curbs:
-		var inner := Geom.to_pts(c.pts)
+		var inner := _densify(Geom.to_pts(c.pts))
 		var outer := _offset(inner, CURB_W)
-		_strip(st, inner, outer, CURB_H)
+		_strip(tiles, inner, outer, CURB_H)
 		for i in inner.size() - 1:
 			var a := Vector3(inner[i].x, 0, inner[i].y)
 			var b := Vector3(inner[i + 1].x, 0, inner[i + 1].y)
 			var n := Vector3(outer[i].x - inner[i].x, 0, outer[i].y - inner[i].y).normalized() * -1
-			MeshUtil.add_quad(st, a, b, b + Vector3.UP * CURB_H, a + Vector3.UP * CURB_H, n)
+			MeshUtil.add_quad(tiles.at(inner[i]), a, b, b + Vector3.UP * CURB_H, a + Vector3.UP * CURB_H, n)
 			walls.append_array([a, b, b + Vector3.UP * WALL_H, a, b + Vector3.UP * WALL_H, a + Vector3.UP * WALL_H])
-	_commit(root, st, CURB)
+	tiles.commit(root, _flat_mat(CURB))
 	if walls.is_empty():
 		return
 	var shape := ConcavePolygonShape3D.new()
@@ -215,15 +218,22 @@ static func _tool() -> SurfaceTool:
 	return st
 
 
-static func _commit(root: Node3D, st: SurfaceTool, color: Color) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
+static func _flat_mat(color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # 平面不用在意繞向
-	mi.material_override = mat
-	root.add_child(mi)
-	return mi
+	return mat
+
+
+## 在長線段中間補點，每段不超過 MAX_PIECE
+static func _densify(pts: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in pts.size() - 1:
+		var n := maxi(1, ceili(pts[i].distance_to(pts[i + 1]) / MAX_PIECE))
+		for k in n:
+			out.append(pts[i].lerp(pts[i + 1], float(k) / n))
+	out.append(pts[pts.size() - 1])
+	return out
 
 
 ## 多段線往行進方向右側偏移 d（負值往左），頂點用相鄰法向量平均
@@ -241,12 +251,19 @@ static func _offset(pts: PackedVector2Array, d: float) -> PackedVector2Array:
 	return out
 
 
-static func _strip(st: SurfaceTool, left: PackedVector2Array, right: PackedVector2Array, y: float) -> void:
+static func _strip(tiles: TiledMesh, left: PackedVector2Array, right: PackedVector2Array, y: float) -> void:
 	for i in left.size() - 1:
-		MeshUtil.add_ground_quad(st, left[i], right[i], right[i + 1], left[i + 1], y)
+		var n := maxi(1, ceili(left[i].distance_to(left[i + 1]) / MAX_PIECE))
+		for k in n:
+			var t0 := float(k) / n
+			var t1 := float(k + 1) / n
+			var l0 := left[i].lerp(left[i + 1], t0)
+			var r0 := right[i].lerp(right[i + 1], t0)
+			MeshUtil.add_ground_quad(tiles.at(l0), l0, r0, right[i].lerp(right[i + 1], t1), left[i].lerp(left[i + 1], t1), y)
 
 
-static func _disc(st: SurfaceTool, c: Vector2, r: float, y: float) -> void:
+static func _disc(tiles: TiledMesh, c: Vector2, r: float, y: float) -> void:
+	var st := tiles.at(c)
 	var n := 16
 	for i in n:
 		var a := TAU * i / n
@@ -262,7 +279,7 @@ static func _polygon(st: SurfaceTool, pts: PackedVector2Array, y: float) -> void
 		MeshUtil.add_ground_tri(st, pts[idx[i]], pts[idx[i + 1]], pts[idx[i + 2]], y)
 
 
-static func _line(white: SurfaceTool, yellow: SurfaceTool, l: Dictionary) -> void:
+static func _line(white: TiledMesh, yellow: TiledMesh, l: Dictionary) -> void:
 	var pts: PackedVector2Array = l.pts
 	match l.style:
 		"dashed":
@@ -284,7 +301,7 @@ static func _line(white: SurfaceTool, yellow: SurfaceTool, l: Dictionary) -> voi
 
 
 ## offset > 0 往行進方向左側偏移；虛線節奏跨線段連續
-static func _stroke(st: SurfaceTool, pts: PackedVector2Array, offset: float, dashed: bool) -> void:
+static func _stroke(st: TiledMesh, pts: PackedVector2Array, offset: float, dashed: bool) -> void:
 	var run := 0.0
 	for i in pts.size() - 1:
 		var a := pts[i]
@@ -295,7 +312,9 @@ static func _stroke(st: SurfaceTool, pts: PackedVector2Array, offset: float, das
 		var d := (b - a) / seg
 		var left := Vector2(d.y, -d.x)
 		if not dashed:
-			_piece(st, a + left * offset, b + left * offset)
+			var n := maxi(1, ceili(seg / MAX_PIECE))
+			for k in n:
+				_piece(st, a + d * (seg * k / n) + left * offset, a + d * (seg * (k + 1) / n) + left * offset)
 		else:
 			var k := floorf(run / (DASH + GAP)) * (DASH + GAP)
 			while k < run + seg:
@@ -307,10 +326,10 @@ static func _stroke(st: SurfaceTool, pts: PackedVector2Array, offset: float, das
 		run += seg
 
 
-static func _piece(st: SurfaceTool, a: Vector2, b: Vector2) -> void:
+static func _piece(tiles: TiledMesh, a: Vector2, b: Vector2) -> void:
 	var side := (b - a).normalized()
 	side = Vector2(side.y, -side.x) * LINE_W / 2
-	MeshUtil.add_ground_quad(st, a + side, a - side, b - side, b + side, Y_LINE)
+	MeshUtil.add_ground_quad(tiles.at(a), a + side, a - side, b - side, b + side, Y_LINE)
 
 
 ## 建物：牆面＋屋頂合併成一個網格，牆面同時做成一個碰撞形狀
