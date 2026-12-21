@@ -25,3 +25,14 @@ godot --path . --script res://tests/screenshot.gd -- <資料夾>    # 截圖（�
 
 測試路口由 `tools/gen_test_map.py` 產生 `maps/test_intersection.json`（`python3 tools/gen_test_map.py`）。
 規則的罰則、法條、說明在 `data/rules.json`。
+
+## 網頁版
+
+推送到 `main` 時，GitHub Actions（`.github/workflows/pages.yml`）會跑測試、匯出網頁版並部署到 GitHub Pages。
+使用單執行緒網頁模板，不需要 COOP/COEP 標頭。瀏覽器中需先點一下畫面才能用滑鼠轉頭。
+
+本機匯出：`godot --headless --path . --export-release "Web" build/web/index.html`（需安裝 4.8 匯出模板）。
+
+## 授權
+
+中文字型為思源黑體 Noto Sans TC，採 SIL Open Font License 1.1（見 `fonts/OFL.txt`）。
