@@ -45,7 +45,7 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 		var pts := Geom.to_pts(r.pts)
 		_strip(asphalt, _offset(pts, -r.wl), _offset(pts, r.wr), Y_ROAD)
 	for j in m.data.junctions:
-		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.r, Y_ROAD + 0.002)
+		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.get("pave", j.r), Y_ROAD + 0.002)
 	# 轉角圓角內側（路緣弧線與兩路邊緣交點之間）也是路面，路口圓盤蓋不到的部分補鋪
 	for c in m.data.curbs:
 		if c.has("ctrl"):

@@ -18,9 +18,14 @@ var _groups := {}            # 群組 "J1:A" -> [路口 id, "A"]
 var _lamps := {}             # 群組 -> {R/Y/G: material}
 var _shown := {}             # 群組 -> 目前顯示的燈號
 var _signs := SurfaceTool.new()   # 燈桿與懸臂上的標誌牌（頂點色）
+var _counters: Array = []    # 倒數計時顯示器：{label, group, ped}
+var _ped := {}               # 行人號誌群組 -> {R: material, G: material, st: {R/G: SurfaceTool}}
+var _ped_shown := {}
+var _last_second := -1
 
 
-func setup(signals: Array) -> void:
+## crosswalks：行人穿越道 {a, b, walk}，兩端各立一支行人號誌
+func setup(signals: Array, crosswalks: Array = []) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -35,6 +40,19 @@ func setup(signals: Array) -> void:
 				_groups[s.id + ":" + key] = [s.id, key]
 		for h in s.heads:
 			_add_head(st, h)
+	for x in crosswalks:
+		if _groups.has(x.walk):
+			var a := Vector2(x.a[0], x.a[1])
+			var b := Vector2(x.b[0], x.b[1])
+			_add_ped_head(st, x.walk, a, b)
+			_add_ped_head(st, x.walk, b, a)
+	for group in _ped:
+		for c in ["R", "G"]:
+			var figure := MeshInstance3D.new()
+			figure.mesh = _ped[group].st[c].commit()
+			figure.material_override = _ped[group][c]
+			figure.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(figure)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = MeshUtil.mat(POLE)
@@ -74,9 +92,37 @@ func _phase(group: String, crossing_time: float) -> String:
 	return "R"
 
 
+## 目前燈號與「離下一次改變顏色還有幾秒」（紅燈算到綠燈亮、綠燈算到綠燈結束），給倒數計時顯示器用
+func countdown(group: String) -> Array:
+	var g = _groups.get(group)
+	if g == null:
+		return ["G", 0.0]
+	var s: Dictionary = _sig[g[0]]
+	var t := fposmod(now() + s.offset, s.total)
+	var n: int = s.cycle.size()
+	var i := 0
+	while t >= s.cycle[i].t:
+		t -= s.cycle[i].t
+		i += 1
+	var cur: String = s.cycle[i][g[1]]
+	var left: float = s.cycle[i].t - t
+	var want_green := cur != "G"
+	for k in range(1, n):
+		var c: Dictionary = s.cycle[(i + k) % n]
+		if (c[g[1]] == "G") == want_green:
+			break
+		left += c.t
+	return [cur, left]
+
+
 func _process(delta: float) -> void:
 	if override_clock == null:
 		clock += delta
+	_update_peds()
+	var sec := int(now() * 4.0)   # 每 0.25 秒更新一次顯示
+	if sec != _last_second:
+		_last_second = sec
+		_update_counters()
 	for g in _lamps:
 		var lit := state(g)
 		if _shown.get(g) == lit:
@@ -102,6 +148,7 @@ func _add_head(st: SurfaceTool, h: Dictionary) -> void:
 	MeshUtil.add_box(st, Vector3(0.18, 0.18, arm_len), Transform3D(arm_basis, (pole + head) / 2 + Vector3(0, 6.3, 0) - arm.normalized() * 0.8))
 	MeshUtil.add_box(st, Vector3(3.3, 1.1, 0.5), Transform3D(basis, head + Vector3(0, 5.6, 0)))
 	_add_signs(h, basis, pole, head)
+	_add_counter(st, h.group, Transform3D(basis, head + Vector3(0, 5.6, 0)).translated_local(Vector3(-2.35, 0, 0)), 0.8, false)
 	var x := -1.0
 	for c in ["R", "Y", "G"]:
 		var lamp := MeshUtil.box(self, Vector3(0.6, 0.6, 0.1), head + basis * Vector3(x, 5.6, 0.28), COLORS[c], _lamps[group][c])
@@ -163,4 +210,87 @@ func _label(text: String, xf: Transform3D, height: float, color: Color) -> void:
 	label.transform = xf
 	label.visibility_range_end = LABEL_RANGE
 	add_child(label)
+
+
+## 車輛號誌倒數計時顯示器（設置規則 §203-1）：掛在燈頭左側，紅燈顯示紅色秒數、綠燈顯示綠色秒數，黃燈不顯示
+func _add_counter(st: SurfaceTool, group: String, xf: Transform3D, size: float, ped: bool) -> void:
+	MeshUtil.add_box(st, Vector3(size * 1.6, size, 0.3), xf)
+	var label := Label3D.new()
+	label.font = FONT
+	label.font_size = 64
+	label.pixel_size = size * 0.8 / 64.0
+	label.outline_size = 0
+	label.double_sided = false
+	label.shaded = false
+	label.transform = xf.translated_local(Vector3(0, 0, 0.16))
+	label.visibility_range_end = LABEL_RANGE
+	add_child(label)
+	_counters.append({"label": label, "group": group, "ped": ped})
+
+
+func _update_counters() -> void:
+	var cam := get_viewport().get_camera_3d()
+	var eye := cam.global_position if cam else Vector3.ZERO
+	var cache := {}
+	for c in _counters:
+		var label: Label3D = c.label
+		if cam and label.global_position.distance_to(eye) > LABEL_RANGE:
+			continue
+		if not cache.has(c.group):
+			cache[c.group] = countdown(c.group)
+		var cd: Array = cache[c.group]
+		var secs := int(ceil(cd[1]))
+		if c.ped:   # 行人倒數只在綠燈時顯示
+			label.text = str(secs) if cd[0] == "G" else ""
+			label.modulate = COLORS.G
+		elif cd[0] == "Y" or secs > 99:
+			label.text = ""
+		else:
+			label.text = str(secs)
+			label.modulate = COLORS.G if cd[0] == "G" else COLORS.R
+
+
+## 行人號誌（§203-1）＋行人倒數（§204-1）：立在穿越道一端 at，面向對岸 to 的行人。
+## 上方小紅人（站立）、下方小綠人（行走），綠燈最後 5 秒小綠人閃爍。
+func _add_ped_head(st: SurfaceTool, group: String, at: Vector2, to: Vector2) -> void:
+	if not _ped.has(group):
+		var tools := {}
+		for c in ["R", "G"]:
+			tools[c] = SurfaceTool.new()
+			tools[c].begin(Mesh.PRIMITIVE_TRIANGLES)
+		_ped[group] = {"R": MeshUtil.lamp_mat(COLORS.R), "G": MeshUtil.lamp_mat(COLORS.G), "st": tools}
+	var dir := at.direction_to(to)
+	var base := at - dir * 0.4   # 稍微退到穿越道外
+	var pole := Vector3(base.x, 0, base.y)
+	var basis := Basis(Vector3.UP, atan2(-dir.x, -dir.y)).rotated(Vector3.UP, PI)   # 正面朝向對岸
+	MeshUtil.add_box(st, Vector3(0.12, 3.0, 0.12), Transform3D(basis, pole + Vector3(0, 1.5, 0)))
+	var head := Transform3D(basis, pole + Vector3(0, 2.55, 0) + basis.z * 0.12)
+	MeshUtil.add_box(st, Vector3(0.42, 0.85, 0.22), head)
+	_figure(_ped[group].st.R, head.translated_local(Vector3(0, 0.2, 0.12)), false)
+	_figure(_ped[group].st.G, head.translated_local(Vector3(0, -0.2, 0.12)), true)
+	_add_counter(st, group, head.translated_local(Vector3(0, -0.62, 0)), 0.3, true)
+
+
+## 小人圖案（頭、身體、雙腿；行走時雙腿張開）
+static func _figure(st: SurfaceTool, xf: Transform3D, walking: bool) -> void:
+	MeshUtil.add_box(st, Vector3(0.07, 0.07, 0.02), xf.translated_local(Vector3(0, 0.13, 0)))
+	MeshUtil.add_box(st, Vector3(0.08, 0.13, 0.02), xf.translated_local(Vector3(0, 0.03, 0)))
+	for side in [-1, 1]:
+		var leg := xf.translated_local(Vector3(side * (0.04 if walking else 0.022), -0.09, 0))
+		if walking:
+			leg = leg.rotated_local(Vector3.BACK, side * 0.35)
+		MeshUtil.add_box(st, Vector3(0.03, 0.12, 0.02), leg)
+
+
+func _update_peds() -> void:
+	for group in _ped:
+		var cd := countdown(group)
+		var lit := "R"
+		if cd[0] == "G":
+			lit = "G" if cd[1] > 5.0 or fmod(now(), 0.8) < 0.5 else ""
+		if _ped_shown.get(group) == lit:
+			continue
+		_ped_shown[group] = lit
+		MeshUtil.set_lamp(_ped[group].R, lit == "R")
+		MeshUtil.set_lamp(_ped[group].G, lit == "G")
 

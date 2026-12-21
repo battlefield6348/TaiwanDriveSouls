@@ -245,6 +245,12 @@ func test_signals() -> void:
 	sig.clock = 0.0
 	check(sig.state("J9:A") == "G", "偏移 5 秒時 A 應為綠燈")
 	check(not sig.can_cross("J9:B") and not sig.can_cross("unknown"), "缺少車用燈頭仍須依時制等紅燈，未知群組不可通行")
+	# 倒數：t=5 時 A 綠燈剩 5 秒；B 紅燈到綠燈還有 5+3 秒；黃燈時 A 到下次綠燈 = 黃燈剩餘 + B 綠燈 7 秒
+	check(sig.countdown("J9:A") == ["G", 5.0], "綠燈倒數應為綠燈剩餘秒數")
+	check(sig.countdown("J9:B") == ["R", 8.0], "紅燈倒數應算到綠燈亮起")
+	sig.clock = 6.0
+	check(sig.countdown("J9:A") == ["Y", 9.0], "黃燈時倒數應算到下次綠燈")
+	sig.clock = 0.0
 	var crowd := Crowd.new()
 	var map := LaneMap.new()
 	map.data = {"curbs": []}

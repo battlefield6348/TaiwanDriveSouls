@@ -22,6 +22,8 @@ const BRAKE := 4.0         # 平常煞停用的減速度
 const HARD_BRAKE := 8.0
 const LOOK := 35.0         # 往前看多遠有沒有障礙
 const TURN_SPEED := 6.0
+const HAIRPIN := deg_to_rad(120)
+const RIGHT_R := 6.0               # 右轉半徑（公尺）   # 轉向超過這個角度不走（銳角路口）
 const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
 const STUCK := 8.0         # 在路口內互卡超過這麼久就暫時忽略其他 NPC
 
@@ -115,6 +117,8 @@ func _options(i: int, by_start: Dictionary) -> Array:
 		ks.sort_custom(func(a, b): return _lane[a].i < _lane[b].i)
 		var start_dir: Vector2 = _lane[ks[0]].start_dir
 		var ang := atan2(l.end_dir.cross(start_dir), l.end_dir.dot(start_dir))   # 正值＝右轉
+		if absf(ang) > HAIRPIN:   # 銳角路口的髮夾彎會甩過兩路之間的尖角人行道，不走
+			continue
 		var turn := 0 if absf(ang) < 0.6 else (1 if ang > 0 else -1)
 		var target: int = ks[0] if turn == -1 else (ks[-1] if turn == 1 else ks[mini(l.i, ks.size() - 1)])
 		var opt := {"lane": target, "turn": turn}
@@ -129,6 +133,26 @@ func _options(i: int, by_start: Dictionary) -> Array:
 		if _lane[k].edge == l.edge and _lane[k].i == 0:
 			return [{"lane": k, "turn": 2}]
 	return []
+
+
+## 路口連接線的控制點 [[位置, 進入把手, 離開把手], ...]（tools/check_map.py 有相同算法）。
+## 右轉：沿原車道直走到兩車道延長線交點前 RIGHT_R，以約 RIGHT_R 的半徑轉入，再直走接上下一條車道；
+## 行人穿越道往外退的路口車道終點離路口較遠，一整條大弧線會切到內側轉角。其他方向用一段三次曲線。
+static func link_points(p0: Vector2, d0: Vector2, p1: Vector2, d1: Vector2) -> Array:
+	var ang := atan2(d0.cross(d1), d0.dot(d1))
+	var den := d0.cross(d1)
+	if ang > 0.6 and absf(den) > 0.1:
+		var v := p1 - p0
+		var s := v.cross(d1) / den   # p0 沿 d0 到交點的距離
+		var u := -v.cross(d0) / den  # 交點沿 d1 到 p1 的距離
+		if s > 0 and u > 0:
+			var x := p0 + d0 * s
+			var t := minf(RIGHT_R, minf(s, u))
+			var h := t * 0.55
+			return [[p0, Vector2.ZERO, Vector2.ZERO], [x - d0 * t, Vector2.ZERO, d0 * h],
+				[x + d1 * t, -d1 * h, Vector2.ZERO], [p1, Vector2.ZERO, Vector2.ZERO]]
+	var k := p0.distance_to(p1) * 0.45
+	return [[p0, Vector2.ZERO, d0 * k], [p1, -d1 * k, Vector2.ZERO]]
 
 
 ## 開局時一口氣在玩家周圍放滿車
@@ -348,11 +372,10 @@ func _link(a: int, b: int) -> Curve2D:
 	if not _links.has(key):
 		var la: Dictionary = _lane[a]
 		var lb: Dictionary = _lane[b]
-		var k: float = la.end.distance_to(lb.start) * 0.45
 		var c := Curve2D.new()
 		c.bake_interval = 1.0
-		c.add_point(la.end, Vector2.ZERO, la.end_dir * k)
-		c.add_point(lb.start, -lb.start_dir * k, Vector2.ZERO)
+		for p in link_points(la.end, la.end_dir, lb.start, lb.start_dir):
+			c.add_point(p[0], p[1], p[2])
 		_links[key] = c
 	return _links[key]
 

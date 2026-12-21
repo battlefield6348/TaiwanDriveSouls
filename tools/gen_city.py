@@ -179,6 +179,10 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                 sig_roads[n].add(e["name"] or i)
     signal_of = {n: None for n in junction if len(sig_roads[n]) >= 2 and degree[n] >= 3}
     radius = {n: (half_w[n] + 1.0 if n in junction else 0.0) for n in degree}
+    back = crosswalk_setback(edges, radius, signal_of)
+    # 路口端到路段本體的距離：號誌路口含（往外退過的）行人穿越道與 0.5m 間隔
+    def clear(idx, n):
+        return radius.get(n, 0) + (back[(idx, n)] + XWALK + 0.5 if n in signal_of else 0)
 
     out = {"name": name,
            "lines": [], "lanes": [], "stop_lines": [], "paints": [], "roads": [], "junctions": [],
@@ -201,9 +205,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             # 單向 3 車道以上的幹道：最外側以外的車道禁行機車（設置規則 §178），這些車道不劃停等區（§174-2）
             k0 = n_lanes - 1 if n_lanes >= 3 and e["hw"].replace("_link", "") in MAJOR else 0
             box = sig_end and n_lanes >= 2 and e["hw"] in MAJOR
-            stop_s = radius.get(end, 0) + XWALK + 0.5 if sig_end else radius.get(end, 0)
+            stop_s = clear(idx, end)
             car_s = stop_s + BOX if box else stop_s
-            s0, s1 = radius.get(begin, 0) + (XWALK + 0.5 if begin in signal_of else 0), L - car_s
+            s0, s1 = clear(idx, begin), L - car_s
             if s1 - s0 < 4.0:
                 continue
             body = cut(path, s0, s1)
@@ -254,30 +258,34 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                 out["stop_lines"] += stops
         # 中央分向線
         if two_way and e["marked"]:
-            s0 = radius.get(e["a"], 0) + (XWALK + 0.5 if e["a"] in signal_of else 0)
-            s1 = L - radius.get(e["b"], 0) - (XWALK + 0.5 if e["b"] in signal_of else 0)
+            s0 = clear(idx, e["a"])
+            s1 = L - clear(idx, e["b"])
             if s1 - s0 > 4.0:
                 out["lines"].append({"id": f"e{idx}_c", "pts": [r2(p) for p in cut(pts, s0, s1)],
                                      "style": "double_yellow" if e["hw"].replace("_link", "") in MAJOR else "yellow_dashed"})
         # 行人穿越道（號誌路口端）
         for end, s, d_sign in ((e["a"], 0.0, 1), (e["b"], L, -1)):
-            if end not in signal_of or L < radius[end] + XWALK + 2:
+            if end not in signal_of or L < clear(idx, end) + 1.5:
                 continue
-            s_mid = radius[end] + XWALK / 2 + 0.25
+            s_mid = radius[end] + back[(idx, end)] + XWALK / 2 + 0.25
             p, d = point_at(pts, s_mid if d_sign == 1 else L - s_mid)
             rt = right_of(d)
             wl = e["b_lanes"] * LANE_W + 0.15 if two_way else e["f"] * LANE_W / 2
             wr = e["f"] * LANE_W + 0.15 if two_way else e["f"] * LANE_W / 2
-            crosswalks.append({"node": end, "edge": idx, "d": d, "a": add(p, mul(rt, -wl - 1.2)), "b": add(p, mul(rt, wr + 1.2))})
+            stripes = []
             x = -wl + 0.5
             while x < wr - 0.3:
-                out["paints"].append(_paint(add(p, mul(rt, x)), 0.5, XWALK - 0.5, d))
+                stripes.append(_paint(add(p, mul(rt, x)), 0.5, XWALK - 0.5, d))
                 x += 1.0
+            crosswalks.append({"node": end, "edge": idx, "d": d, "a": add(p, mul(rt, -wl - 1.2)), "b": add(p, mul(rt, wr + 1.2)),
+                               "stripes": stripes})
 
     jr = {n: radius[n] + (XWALK + 0.5 if n in signal_of else 0.5) for n in degree if radius.get(n, 0) > 0}
     for n, r in jr.items():
-        out["junctions"].append({"pos": r2(nodes[n]), "r": round(r, 2)})
-    trims = [(jr.get(e["a"], 0.0), jr.get(e["b"], 0.0)) for e in edges]
+        # r：路口範圍（切路緣、擺設施用）；pave：路口中央實際鋪柏油的圓盤半徑。路緣切在停止線位置、
+        # 轉角做圓角之後，r 的圓盤會蓋到轉角人行道，所以中央只鋪到最寬道路的半寬，其餘由路面與轉角圓角補齊
+        out["junctions"].append({"pos": r2(nodes[n]), "r": round(r, 2), "pave": round(half_w[n], 2)})
+    trims = [(max(jr.get(e["a"], 0.0), clear(i, e["a"])), max(jr.get(e["b"], 0.0), clear(i, e["b"]))) for i, e in enumerate(edges)]
     out["curbs"] = make_curbs(edges, out["roads"], out["junctions"], trims)
 
     # 號誌：依進入方向與主軸的夾角分 A（30° 內）、B（60° 以上）、C（斜向）時相
@@ -324,6 +332,11 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     for c in crosswalks:
         if c["node"] not in main_axis:
             continue
+        # 兩端（行人等候處、行人號誌）要在人行道上；六岔路口或地圖邊緣的穿越道一端可能落在別條路上，這種就不劃
+        ends = [(c["a"], c["b"]), (c["b"], c["a"])]
+        if any(paved.dist_in(sub(at, mul(norm(sub(to, at)), k))) > 0 for at, to in ends for k in (0.0, 0.4, 0.8)):
+            continue
+        out["paints"] += c["stripes"]
         g = edge_group.get((c["node"], c["edge"]))
         road = g[-1] if g else phase_of(c["d"], main_axis[c["node"]])   # 單行道駛離路口：依角度判斷
         out["crosswalks"].append({"a": r2(c["a"]), "b": r2(c["b"]), "walk": f"J{c['node']}:{'B' if road == 'A' else 'A'}"})
@@ -332,6 +345,61 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     zs = [p[1] for p in nodes.values()]
     out["ground"] = [min(xs) - 50, min(zs) - 50, max(xs) + 50, max(zs) + 50]
     out["spawn"] = pick_spawn(out["lanes"])
+    return out
+
+
+def edge_widths(e):
+    """路段左右半寬 (wl, wr)，與輸出的 roads 相同。"""
+    if e["b_lanes"]:
+        return e["b_lanes"] * LANE_W + 0.15, e["f"] * LANE_W + 0.15
+    return e["f"] * LANE_W / 2, e["f"] * LANE_W / 2
+
+
+def crosswalk_setback(edges, radius, signal_of):
+    """號誌路口每條路的行人穿越道要往外退多少：兩端（行人等候處、行人號誌）不得落在其他道路的路面上。
+    斜角路口（格點抖動、斜路）時，固定距離的穿越道一端常會伸進相鄰道路。回傳 {(路段, 路口): 公尺}。"""
+    grid = defaultdict(list)
+    for i, e in enumerate(edges):
+        wl, wr = edge_widths(e)
+        for a, b in zip(e["pts"], e["pts"][1:]):
+            for c in _cells(a, b, max(wl, wr)):
+                grid[c].append((a, b, wl, wr, i))
+
+    def on_other_road(p, own):
+        for a, b, wl, wr, i in grid[_cell(p)]:
+            if i == own:
+                continue
+            ab = sub(b, a)
+            l2 = ab[0] * ab[0] + ab[1] * ab[1]
+            if l2 == 0:
+                continue
+            t = ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2
+            if not 0 <= t <= 1:
+                continue
+            v = sub(p, add(a, mul(ab, t)))
+            if length(v) < (wr if ab[0] * v[1] - ab[1] * v[0] > 0 else wl):
+                return True
+        return False
+
+    out = defaultdict(float)
+    for i, e in enumerate(edges):
+        wl, wr = edge_widths(e)
+        L = poly_len(e["pts"])
+        for n, from_a in ((e["a"], True), (e["b"], False)):
+            if n not in signal_of:
+                continue
+            extra = 0.0
+            while extra < 15.0:
+                s_mid = radius[n] + extra + XWALK / 2 + 0.25
+                if s_mid > L / 2:
+                    break
+                p, d = point_at(e["pts"], s_mid if from_a else L - s_mid)
+                rt = right_of(d)
+                ends = [add(p, mul(rt, -wl - 1.2 - k)) for k in (0.0, 0.8)] + [add(p, mul(rt, wr + 1.2 + k)) for k in (0.0, 0.8)]
+                if not any(on_other_road(q, i) for q in ends):
+                    break
+                extra += 0.5
+            out[(i, n)] = extra
     return out
 
 

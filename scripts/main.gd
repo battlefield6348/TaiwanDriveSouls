@@ -67,7 +67,7 @@ func _ready() -> void:
 	await _show_stage("設定交通號誌", 7)
 	signals = SignalSystem.new()
 	add_child(signals)
-	signals.setup(map.data.signals)
+	signals.setup(map.data.signals, map.data.get("crosswalks", []))
 	_show_menu()
 	await _show_stage("準備街景預覽", 8)
 	_progress.value = _progress.max_value

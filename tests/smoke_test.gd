@@ -21,7 +21,8 @@ func _initialize() -> void:
 	check(steps.size() >= 8 and steps.back() == 8, "地圖載入應持續回報進度直到完成")
 	for i in range(1, steps.size()):
 		check(steps[i] >= steps[i-1], "讀取進度不可倒退")
-	check(main.find_children("*", "Label3D", true, false).size() == 4, "測試路口四個方向應有跨路牌")
+	var gantries: Array = main.find_children("*", "Label3D", true, false).filter(func(l): return l.text == "測試路口")
+	check(gantries.size() == 4, "測試路口四個方向應有跨路牌")
 	check(main._preview.current, "選車時顯示地圖預覽")
 	main._chooser.find_children("*", "Button", true, false)[0].pressed.emit()
 	check(main._loading.visible and main.vehicle == null, "先顯示讀取頁再建立車輛")

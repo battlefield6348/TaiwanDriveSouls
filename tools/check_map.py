@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """檢查地圖的可行駛性：車道中心線與路口連接線（與 traffic.gd 的 _options/_link 相同接法）
-不得碰到路緣隱形牆或房子；號誌燈桿不得立在路面上（含路口範圍與轉角圓角）。
+不得碰到路緣隱形牆或房子；號誌燈桿與行人號誌不得立在路面上（含路口範圍與轉角圓角）。
 
   python3 tools/check_map.py [maps/city_1.json ...]
 
@@ -114,8 +114,9 @@ class Paved:
                 for k in Walls._cells(a, b, max(r["wl"], r["wr"])):
                     self.roads[k].append((tuple(a), tuple(b), r["wl"], r["wr"]))
         for j in m["junctions"]:
-            for k in Walls._cells(j["pos"], j["pos"], j["r"]):
-                self.discs[k].append((tuple(j["pos"]), j["r"]))
+            r = j.get("pave", j["r"])   # 路口中央實際鋪柏油的範圍
+            for k in Walls._cells(j["pos"], j["pos"], r):
+                self.discs[k].append((tuple(j["pos"]), r))
         for c in m["curbs"]:
             if "ctrl" in c:
                 poly = [tuple(c["ctrl"])] + [tuple(p) for p in c["pts"]]
@@ -176,6 +177,8 @@ def links(m):
             ks.sort(key=lambda k: lanes[k]["i"])
             sd = lanes[ks[0]]["start_dir"]
             ang = math.atan2(cross(l["end_dir"], sd), dot(l["end_dir"], sd))
+            if abs(ang) > math.radians(120):   # 與 traffic.gd 相同：銳角路口的髮夾彎不走
+                continue
             turn = 0 if abs(ang) < 0.6 else (1 if ang > 0 else -1)
             target = ks[0] if turn == -1 else (ks[-1] if turn == 1 else ks[min(l["i"], len(ks) - 1)])
             every.append((target, turn))
@@ -186,6 +189,27 @@ def links(m):
             opts = [(k, 2) for k in by_start[l["j1"]] if lanes[k]["edge"] == l["edge"] and lanes[k]["i"] == 0][:1]
         out += [(i, k, t) for k, t in opts]
     return lanes, out
+
+
+RIGHT_R = 6.0
+
+
+def link_path(la, lb):
+    """與 traffic.gd 的 link_points 相同：右轉沿原車道直走到延長線交點前 RIGHT_R 再小半徑轉入，其他一段三次曲線。"""
+    p0, d0, p1, d1 = la["end"], la["end_dir"], lb["start"], lb["start_dir"]
+    ang = math.atan2(cross(d0, d1), dot(d0, d1))
+    den = cross(d0, d1)
+    if ang > 0.6 and abs(den) > 0.1:
+        v = sub(p1, p0)
+        s, u = cross(v, d1) / den, -cross(v, d0) / den   # 終點到交點、交點到起點的距離
+        if s > 0 and u > 0:
+            x = add(p0, mul(d0, s))
+            t = min(RIGHT_R, s, u)
+            h = t * 0.55
+            a, b = sub(x, mul(d0, t)), add(x, mul(d1, t))
+            return resample([p0, a], STEP) + bezier(a, add(a, mul(d0, h)), sub(b, mul(d1, h)), b, STEP) + resample([b, p1], STEP)
+    k = length(sub(p0, p1)) * 0.45
+    return bezier(p0, add(p0, mul(d0, k)), sub(p1, mul(d1, k)), p1, STEP)
 
 
 def check(path):
@@ -209,8 +233,7 @@ def check(path):
         scan(resample(l["pts"], STEP), ("lane", l["id"]))
     for a, b, turn in conns:
         la, lb = lanes[a], lanes[b]
-        k = length(sub(la["end"], lb["start"])) * 0.45
-        pts = bezier(la["end"], add(la["end"], mul(la["end_dir"], k)), sub(lb["start"], mul(lb["start_dir"], k)), lb["start"], STEP)
+        pts = link_path(la, lb)
         kind = {0: "直行", 1: "右轉", -1: "左轉", 2: "迴轉"}[turn]
         scan(pts, ("link", f"{la['id']} → {lb['id']}（{kind}）"))
     paved = Paved(m)
@@ -219,6 +242,13 @@ def check(path):
             d = paved.dist_in(tuple(h["pole"]))
             if d > 0:
                 problems[("pole", s["id"] + h["group"])] = (tuple(h["pole"]), f"號誌 {h['group']} 的燈桿立在路面上（深入 {d:.1f}m）")
+    for i, x in enumerate(m.get("crosswalks", [])):   # 行人號誌立在穿越道兩端往外 0.4m（signal_system.gd）
+        for at, to in ((x["a"], x["b"]), (x["b"], x["a"])):
+            d = norm(sub(to, at))
+            pole = sub(tuple(at), mul(d, 0.4))
+            depth = paved.dist_in(pole)
+            if depth > 0:
+                problems[("pole", f"x{i}{at}")] = (pole, f"行人穿越道 {x['walk']} 的行人號誌立在路面上（深入 {depth:.1f}m）")
     for (kind, who), (p, what) in sorted(problems.items(), key=lambda x: str(x)):
         if kind == "pole":
             print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}")
