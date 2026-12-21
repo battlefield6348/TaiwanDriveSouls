@@ -251,6 +251,14 @@ def check(path):
             depth = paved.dist_in(pole)
             if depth > 0:
                 problems[("pole", f"x{i}{at}")] = (pole, f"行人穿越道 {x['walk']} 的行人號誌立在路面上（深入 {depth:.1f}m）")
+    for i, g in enumerate(m.get("signs", [])):
+        depth = paved.dist_in(tuple(g["pos"]))
+        if depth > 0:
+            problems[("pole", f"g{i}")] = (tuple(g["pos"]), f"{'停車再開' if g['kind'] == 'stop' else '讓路'}標誌立在路面上（深入 {depth:.1f}m）")
+    for i, f in enumerate(m.get("flashers", [])):
+        depth = paved.dist_in(tuple(f["pole"]))
+        if depth > 0:
+            problems[("pole", f"f{i}")] = (tuple(f["pole"]), f"閃光號誌燈桿立在路面上（深入 {depth:.1f}m）")
     for (kind, who), (p, what) in sorted(problems.items(), key=lambda x: str(x)):
         if kind == "pole":
             print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}")

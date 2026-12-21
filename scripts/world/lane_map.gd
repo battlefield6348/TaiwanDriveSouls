@@ -7,7 +7,8 @@ const CELL := 40.0
 var data: Dictionary
 var lines: Array = []       # {id, pts: PackedVector2Array, style, dashed_side}
 var lanes: Array = []       # {id, type, center: PackedVector2Array}
-var stop_lines: Array = []  # {id, kind, group, a, b, dir: Vector2}
+var stop_lines: Array = []  # {id, kind, group, ctrl, a, b, dir: Vector2}；ctrl：無號誌路口的 stop／yield／flash_red
+var boxes: Array = []       # 網狀線範圍（PackedVector2Array）
 var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: []}
 
 
@@ -26,8 +27,11 @@ static func load_json(path: String) -> LaneMap:
 	for s in parsed.stop_lines:
 		var a := Vector2(s.a[0], s.a[1])
 		var b := Vector2(s.b[0], s.b[1])
-		m.stop_lines.append({"id": s.id, "kind": s.kind, "group": s.group, "a": a, "b": b, "dir": Vector2(s.dir[0], s.dir[1])})
+		m.stop_lines.append({"id": s.id, "kind": s.kind, "group": s.group, "ctrl": String(s.get("ctrl", "")),
+			"a": a, "b": b, "dir": Vector2(s.dir[0], s.dir[1])})
 		m._index("stops", m.stop_lines.size() - 1, PackedVector2Array([a, b]))
+	for bx in parsed.get("boxes", []):
+		m.boxes.append(Geom.to_pts(bx.pts))
 	return m
 
 

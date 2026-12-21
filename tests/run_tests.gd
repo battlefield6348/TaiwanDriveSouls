@@ -225,6 +225,32 @@ func test_rules() -> void:
 		prev = cur
 	check(ids.is_empty(), "機車停在停等區應合法，得到 %s" % [ids])
 
+	# 停車再開：把南臂停止線當成「停」字路口。沒停直接開過 → 違規；先在線前停住再開 → 合法
+	_signal = "G"
+	e = _engine()
+	for l in e.map.stop_lines:
+		l.ctrl = "stop"
+	ids = _drive(e, Vector2(4.95, 24), Vector2(4.95, 5), 0.0)
+	check(ids == ["stop_sign"], "停車再開沒停應違規，得到 %s" % [ids])
+	e = _engine()
+	for l in e.map.stop_lines:
+		l.ctrl = "stop"
+	ids = _drive(e, Vector2(4.95, 24), Vector2(4.95, 17), 0.0, {}, 0.0, 40)   # 車頭停在 z=14.75（線前 1.75m）
+	ids += _drive(e, Vector2(4.95, 17), Vector2(4.95, 17), 0.0, {"speed": 0.0}, 2.0, 20)
+	ids += _drive(e, Vector2(4.95, 17), Vector2(4.95, 5), 0.0, {}, 3.0, 60)
+	check(ids.is_empty(), "停車再開先停住應合法，得到 %s" % [ids])
+	for l in e.map.stop_lines:
+		l.ctrl = ""
+
+	# 網狀線：在範圍內停住超過 1 秒違規一次；範圍外停住不算
+	e = _engine()
+	e.map.boxes.append(PackedVector2Array([Vector2(0, -3), Vector2(8, -3), Vector2(8, 3), Vector2(0, 3)]))
+	ids = _drive(e, Vector2(4.95, 0), Vector2(4.95, 0), 0.0, {"speed": 0.0}, 0.0, 60)
+	check(ids == ["box_stop"], "網狀線內停車應違規一次，得到 %s" % [ids])
+	ids = _drive(e, Vector2(4.95, 40), Vector2(4.95, 40), 0.0, {"speed": 0.0}, 10.0, 60)
+	check(ids.is_empty(), "網狀線外停車不算，得到 %s" % [ids])
+	e.map.boxes.clear()
+
 	# 晴天開霧燈：每次開啟只算一次；機車不適用
 	_signal = "G"
 	e = _engine()
@@ -303,8 +329,22 @@ func test_city_map(path: String) -> void:
 	for s in m.data.signals:
 		for h in s.heads:
 			groups[h.group] = true
-	var orphan := m.stop_lines.filter(func(s): return not groups.has(s.group))
-	check(orphan.is_empty(), "每條停止線都應對應到號誌群組（孤兒 %d 條）" % orphan.size())
+	var orphan := m.stop_lines.filter(func(s): return not groups.has(s.group) and s.ctrl == "")
+	check(orphan.is_empty(), "每條停止線都應對應到號誌群組或無號誌管制（孤兒 %d 條）" % orphan.size())
+	# 無號誌路口的每種管制每張圖至少一處
+	var ctrls := {}
+	for s in m.stop_lines:
+		ctrls[s.ctrl] = true
+	for c in ["stop", "yield", "flash_red"]:
+		check(ctrls.has(c), "%s 應有 %s 管制的無號誌路口" % [path, c])
+	var kinds := {}
+	for g in m.data.signs:
+		kinds[g.kind] = true
+	for f in m.data.flashers:
+		kinds[f.color] = true
+	for k in ["stop", "yield", "Y", "R"]:
+		check(kinds.has(k), "%s 應有 %s 的標誌或閃光號誌" % [path, k])
+	check(not m.boxes.is_empty() and not m.data.yield_lines.is_empty(), "%s 應有網狀線與讓路線" % path)
 	var sp: Array = m.data.spawn.pos
 	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "%s 出生點應在車道上" % path)
 	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越

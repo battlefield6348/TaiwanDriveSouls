@@ -22,8 +22,13 @@ const BRAKE := 4.0         # 平常煞停用的減速度
 const HARD_BRAKE := 8.0
 const LOOK := 35.0         # 往前看多遠有沒有障礙
 const TURN_SPEED := 6.0
-const HAIRPIN := deg_to_rad(120)
-const RIGHT_R := 6.0               # 右轉半徑（公尺）   # 轉向超過這個角度不走（銳角路口）
+const HAIRPIN := deg_to_rad(120)  # 轉向超過這個角度不走（銳角路口）
+const RIGHT_R := 6.0               # 右轉半徑（公尺）
+const HALT := 1.0          # 停車再開：停住幾秒再看路口
+const YIELD_SPEED := 4.0   # 讓路線前減到這個速度
+const FLASH_SPEED := 8.0   # 閃黃燈減速通過
+const CROSS_LOOK := 25.0   # 支線道起步前看路口多遠內有沒有車
+const GIVE_UP := 8.0       # 等太久就硬切（避免整個路口卡死）
 const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
 const STUCK := 8.0         # 在路口內互卡超過這麼久就暫時忽略其他 NPC
 
@@ -58,7 +63,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		_lane.append({"curve": c, "len": c.get_baked_length(), "j0": d.j0, "j1": d.j1, "i": int(d.i), "n": int(d.n),
 			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i,
-			"turns": String(d.get("turns", "")),
+			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")),
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
 			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
 		_ids[d.id] = i
@@ -210,6 +215,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": 0.9 if scooter else 0.0,
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
+		"go": false, "halt": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0}
 	_next_id += 1
 	_choose(n)
@@ -309,6 +315,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			# 黃燈：煞得住就停，太近就過
 			if st == "R" or (st == "Y" and left > n.speed * n.speed / (2.0 * BRAKE) + 2.0):
 				want = minf(want, _stop_speed(left - 1.0))
+		want = minf(want, _yield_speed(n, me, obs, left))
 	var right := Vector2(-n.dir.y, n.dir.x)
 	for j in obs.size():
 		if j == me:
@@ -340,6 +347,46 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 	return want
 
 
+## 無號誌路口支線道：停車再開／閃紅燈先停住 HALT 秒，讓路則減速；路口淨空才把 n.go 設成可以通過
+func _yield_speed(n: Dictionary, me: int, obs: Array, left: float) -> float:
+	var ctrl: String = _lane[n.lane].ctrl
+	if ctrl == "flash_yellow":
+		return sqrt(FLASH_SPEED * FLASH_SPEED + 2.0 * BRAKE * left)
+	if ctrl == "" or n.go:
+		return INF
+	var must_stop := ctrl != "yield"
+	if left < 4.0 and n.speed < 0.3:
+		n.halt += SCAN
+	var clear: bool = n.halt > GIVE_UP or _cross_clear(n, me, obs)
+	n.go = clear and (n.halt >= HALT if must_stop else left < 12.0)
+	if n.go:
+		return INF
+	if must_stop or not clear:
+		return _stop_speed(left - 1.0)
+	return sqrt(YIELD_SPEED * YIELD_SPEED + 2.0 * BRAKE * left)
+
+
+## 路口（車道終點）附近有沒有會衝突的車：玩家、路口內的 NPC、行駛中的 NPC（同一條路排隊的不算）
+func _cross_clear(n: Dictionary, me: int, obs: Array) -> bool:
+	var at: Vector2 = _lane[n.lane].end
+	for j in obs.size():
+		if j == me:
+			continue
+		var o: Array = obs[j]
+		if o[0].distance_to(at) > CROSS_LOOK:
+			continue
+		var other = o[2]
+		if other == null:
+			if j == npcs.size():   # 玩家緊接在 NPC 之後，再後面是行人
+				return false
+			continue
+		if not other.link and _lane[other.lane].key == _lane[n.lane].key:
+			continue
+		if other.link or other.speed > 1.0:
+			return false
+	return true
+
+
 static func _stop_speed(dist: float) -> float:
 	return sqrt(2.0 * BRAKE * maxf(dist, 0.0))
 
@@ -348,7 +395,7 @@ static func _stop_speed(dist: float) -> float:
 func _advance(n: Dictionary) -> bool:
 	while n.s > n.len:
 		# 兩次速度掃描之間可能轉紅，進入路口前再確認一次。
-		if not n.link and _signals.state(_lane[n.lane].group) == "R":
+		if not n.link and (_signals.state(_lane[n.lane].group) == "R" or (_lane[n.lane].ctrl in ["stop", "flash_red", "yield"] and not n.go)):
 			n.s = n.len
 			n.speed = 0.0
 			n.want = 0.0
@@ -360,6 +407,8 @@ func _advance(n: Dictionary) -> bool:
 			n.curve = _lane[n.lane].curve
 			n.len = _lane[n.lane].len
 			n.vmax = _lane[n.lane].limit / 3.6 * n.pace
+			n.go = false
+			n.halt = 0.0
 			_choose(n)
 		else:
 			if n.next == -1:

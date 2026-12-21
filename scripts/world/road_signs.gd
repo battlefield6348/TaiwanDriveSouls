@@ -11,7 +11,8 @@ const YELLOW := Color(1.0, 0.78, 0.1)
 const GLYPH := 64 * 0.026   # TextMesh 一個字的邊長（公尺）
 
 var frames := TiledMesh.new()
-var arrows := TiledMesh.new()   # 路面指向線
+var arrows := TiledMesh.new()   # 路面白色圖形：指向線、讓路線
+var yellows := TiledMesh.new()  # 網狀線
 var markings := {}
 var root: Node3D
 
@@ -59,8 +60,15 @@ func build(parent: Node3D, map: LaneMap) -> void:
 			_paint(a.text, _pose(pos, dir), Vector2(1.0, 2.5))
 		else:
 			_arrow(pos, dir, a.turns)
+	for g in map.data.get("signs", []):
+		_regulatory(_pose(Vector2(g.pos[0], g.pos[1]), Vector2(g.dir[0], g.dir[1])), g.kind)
+	for y in map.data.get("yield_lines", []):
+		_yield_line(Vector2(y.a[0], y.a[1]), Vector2(y.b[0], y.b[1]), Vector2(y.dir[0], y.dir[1]))
+	for bx in map.data.get("boxes", []):
+		_grid(Geom.to_pts(bx.pts), Vector2(bx.dir[0], bx.dir[1]))
 	frames.commit(root, MeshUtil.vertex_color_mat(), true)
 	arrows.commit(root, MapBuilder._flat_mat(Color(0.95, 0.95, 0.95)))
+	yellows.commit(root, MapBuilder._flat_mat(YELLOW))
 	for key in markings:
 		var parts: PackedStringArray = key.split("|")
 		var mesh := TextMesh.new()
@@ -124,15 +132,15 @@ func _box(pose: Transform3D, pos: Vector3, size: Vector3, color: Color) -> void:
 	MeshUtil.add_box(st, size, pose.translated_local(pos))
 
 
-## 正面朝向駕駛的三角警告牌與圓形禁制牌
-func _face(pose: Transform3D, color: Color, radius: float, sides: int) -> void:
+## 正面朝向駕駛的正多邊形牌面（三角警告牌、圓形禁制牌、八角形停車再開）；rot 為第一個頂點離正上方的角度
+func _face(pose: Transform3D, color: Color, radius: float, sides: int, rot := 0.0) -> void:
 	var st := frames.at(Geom.v2(pose.origin))
 	st.set_color(color)
 	st.set_normal(pose.basis.z)
 	for i in sides:
 		st.add_vertex(pose.origin)
 		for j in [i, i+1]:
-			var a: float = TAU*j/sides
+			var a: float = TAU*j/sides + rot
 			st.add_vertex(pose * Vector3(sin(a)*radius, cos(a)*radius, 0))
 
 
@@ -196,3 +204,76 @@ func _arrow(c: Vector2, f: Vector2, turns: String) -> void:
 		MeshUtil.add_ground_quad(st, at.call(arm - 0.1, 0.0), at.call(arm + 0.1, 0.0), at.call(arm + 0.1, side * 0.7), at.call(arm - 0.1, side * 0.7), y)
 		MeshUtil.add_ground_tri(st, at.call(arm - 0.4, side * 0.7), at.call(arm + 0.4, side * 0.7), at.call(arm, side * 1.5), y)
 
+
+## 立在牌面上的字（正面朝區域 +Z），height 為字高（公尺）
+func _glyph(word: String, pose: Transform3D, height: float, color: Color) -> void:
+	var key := "%s|%s" % [word, color.to_html(false)]
+	if not markings.has(key):
+		markings[key] = {}
+	pose.basis *= Basis.from_scale(Vector3.ONE * height / GLYPH)
+	MapBuilder._put(markings[key], Geom.v2(pose.origin), pose)
+
+
+## 遵1 停車再開（§58：八角形紅底白字白邊）、遵2 讓路（§59：倒三角形白底紅邊黑字），立在停止線右側路邊
+func _regulatory(pose: Transform3D, kind: String) -> void:
+	_box(pose, Vector3(0,1.2,0), Vector3(0.081,2.4,0.081), STEEL)
+	var face := pose.translated_local(Vector3(0,2.3,0.055))
+	if kind == "stop":
+		_face(face, Color.WHITE, 0.45, 8, PI/8)
+		_face(face.translated_local(Vector3(0,0,0.012)), RED, 0.41, 8, PI/8)
+		_glyph("停", face.translated_local(Vector3(0,0,0.03)), 0.42, Color.WHITE)
+	else:
+		_face(face, RED, 0.6, 3, PI)
+		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.4, 3, PI)
+		_glyph("讓", face.translated_local(Vector3(0,0.06,0.03)), 0.26, INK)
+
+
+## 讓路線（§172）：白色倒三角形，路口沒有行人穿越道時線前加兩條平行白虛線
+## （線寬 30cm、線段 60cm、間距 40cm、兩線相隔 30cm）。三角形尺寸待查，暫用底 0.9m、長 1.8m。
+func _yield_line(a: Vector2, b: Vector2, f: Vector2) -> void:
+	var st := arrows.at((a + b) / 2)
+	var u := a.direction_to(b)
+	var w := a.distance_to(b)
+	var y := 0.032
+	for back: float in [0.0, 0.6]:
+		var x := 0.0
+		while x < w:
+			var x2 := minf(x + 0.6, w)
+			var p0 := a + u * x - f * back
+			var p1 := a + u * x2 - f * back
+			MeshUtil.add_ground_quad(st, p0, p1, p1 - f * 0.3, p0 - f * 0.3, y)
+			x += 1.0
+	var n := maxi(1, int(w / 1.5))
+	for k in n:
+		var c := a + u * (w * (k + 0.5) / n) - f * 1.5
+		MeshUtil.add_ground_tri(st, c - u * 0.45, c + u * 0.45, c - f * 1.8, y)
+
+
+## 網狀線（§173）：黃色，外框線寬 20cm，內部斜線與行車方向夾 45°、線寬 10cm、間隔 1.5m（規定 1–5m），兩向交叉
+func _grid(poly: PackedVector2Array, main: Vector2) -> void:
+	var c := Vector2.ZERO
+	for p in poly:
+		c += p
+	c /= poly.size()
+	var st := yellows.at(c)
+	var y := 0.031
+	for i in poly.size():
+		var p := poly[i]
+		var q := poly[(i + 1) % poly.size()]
+		var inward := (c - (p + q) / 2).normalized() * 0.2
+		MeshUtil.add_ground_quad(st, p, q, q + inward, p + inward, y)
+	for d: Vector2 in [main.rotated(PI / 4), main.rotated(-PI / 4)]:
+		var n := d.orthogonal()
+		var lo := INF
+		var hi := -INF
+		for p in poly:
+			lo = minf(lo, (p - c).dot(n))
+			hi = maxf(hi, (p - c).dot(n))
+		var t := lo + 0.75
+		while t < hi:
+			var mid: Vector2 = c + n * t
+			for piece in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([mid - d * 60.0, mid + d * 60.0]), poly):
+				var p0: Vector2 = piece[0]
+				var p1: Vector2 = piece[piece.size() - 1]
+				MeshUtil.add_ground_quad(st, p0 - n * 0.05, p1 - n * 0.05, p1 + n * 0.05, p0 + n * 0.05, y)
+			t += 1.5

@@ -94,6 +94,29 @@
    "camera": false,
    "report_chance": 0,
    "explain": "發生碰撞，5 秒後結算，重播自己與對方的行車紀錄器。實際肇事須停車處置並報警，致人受傷另有刑事責任。"
+  },
+  "stop_sign": {
+   "name": "停車再開未停車",
+   "law": "處罰條例 §45 第1項第18款；設置規則 §58、§177、§211",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 1500, "scooter": 1500},
+   "points": 1,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "explain": "「停車再開」標誌（遵1）、「停」標字或閃光紅燈的路口，必須先在停止線前完全停住，讓幹線道車先行，安全時才可續行。"
+  },
+  "box_stop": {
+   "name": "在網狀線範圍內停車",
+   "law": "處罰條例 §55 第1項第3款；設置規則 §173、安全規則 §111 第1項第3款",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 300, "scooter": 300},
+   "points": 0,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "verified": false,
+   "explain": "網狀線範圍內禁止臨時停車，要保持淨空。前方車多過不去時，應在網狀線外等候，不要開進去卡住。"
   }
  }
 }

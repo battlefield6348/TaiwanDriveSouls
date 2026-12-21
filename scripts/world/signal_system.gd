@@ -22,10 +22,11 @@ var _counters: Array = []    # 倒數計時顯示器：{label, group, ped}
 var _ped := {}               # 行人號誌群組 -> {R: material, G: material, st: {R/G: SurfaceTool}}
 var _ped_shown := {}
 var _last_second := -1
+var _flash := {}             # 閃光號誌燈色 "Y"／"R" -> material（所有閃光號誌同步閃）
 
 
-## crosswalks：行人穿越道 {a, b, walk}，兩端各立一支行人號誌
-func setup(signals: Array, crosswalks: Array = []) -> void:
+## crosswalks：行人穿越道 {a, b, walk}，兩端各立一支行人號誌；flashers：無號誌路口的閃光號誌 {pole, yaw, color}
+func setup(signals: Array, crosswalks: Array = [], flashers: Array = []) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -46,6 +47,8 @@ func setup(signals: Array, crosswalks: Array = []) -> void:
 			var b := Vector2(x.b[0], x.b[1])
 			_add_ped_head(st, x.walk, a, b)
 			_add_ped_head(st, x.walk, b, a)
+	for f in flashers:
+		_add_flasher(st, f)
 	for group in _ped:
 		for c in ["R", "G"]:
 			var figure := MeshInstance3D.new()
@@ -119,6 +122,9 @@ func _process(delta: float) -> void:
 	if override_clock == null:
 		clock += delta
 	_update_peds()
+	var blink := fposmod(now(), 1.1) < 0.55   # 每分鐘約 55 次（§211-1：50–60 次）
+	for c in _flash:
+		MeshUtil.set_lamp(_flash[c], blink)
 	var sec := int(now() * 4.0)   # 每 0.25 秒更新一次顯示
 	if sec != _last_second:
 		_last_second = sec
@@ -154,6 +160,19 @@ func _add_head(st: SurfaceTool, h: Dictionary) -> void:
 		var lamp := MeshUtil.box(self, Vector3(0.6, 0.6, 0.1), head + basis * Vector3(x, 5.6, 0.28), COLORS[c], _lamps[group][c])
 		lamp.basis = basis
 		x += 1.0
+
+
+## 特種閃光號誌（§211-1 閃黃、§211-2 閃紅）：單一圓形燈頭，立在路口對面右側，正面朝來車
+func _add_flasher(st: SurfaceTool, f: Dictionary) -> void:
+	var c: String = f.color
+	if not _flash.has(c):
+		_flash[c] = MeshUtil.lamp_mat(COLORS[c])
+	var basis := Basis(Vector3.UP, f.yaw)
+	var pole := Vector3(f.pole[0], 0, f.pole[1])
+	MeshUtil.add_box(st, Vector3(0.2, 4.6, 0.2), Transform3D(basis, pole + Vector3(0, 2.3, 0)))
+	MeshUtil.add_box(st, Vector3(0.6, 0.6, 0.35), Transform3D(basis, pole + basis * Vector3(0, 4.3, 0.28)))
+	var lamp := MeshUtil.box(self, Vector3(0.42, 0.42, 0.06), pole + basis * Vector3(0, 4.3, 0.48), COLORS[c], _flash[c])
+	lamp.basis = basis
 
 
 ## 共桿標誌（設置規則 §18：同向至多三面，禁制在上）：燈桿上掛最高速限（限5，§85 號誌路口遠端），

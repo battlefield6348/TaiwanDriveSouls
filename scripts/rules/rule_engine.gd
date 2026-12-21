@@ -9,6 +9,9 @@ const CLEAR_DIST := 1.0       # 跨線後車身中心離線多遠才算變換完
 const DEDUPE_SEC := 360.0     # 同一規定 6 分鐘內未經路口只罰一次
 const STOP_SPEED := 0.3
 const OVERHANG_MAX := 4.0     # 越過自己停止線多遠內算「停等越線」（再往前就是進入路口）
+const HALT_BEFORE := 8.0      # 停車再開：車頭停在停止線前這麼遠內才算有停（遊戲判定）
+const HALT_FRESH := 30.0      # 停下後幾秒內越線才算數
+const BOX_SEC := 1.0          # 在網狀線內停住超過幾秒算違規
 
 var rules: Dictionary
 var map: LaneMap
@@ -19,6 +22,9 @@ var _watch := {}              # 變換車道中：{pts, dir}
 var _stopped_for := 0.0
 var _overhang_done := false
 var _fog_done := false
+var _halt_front := Vector2.INF   # 最近一次停住時的車頭位置
+var _halt_t := -INF
+var _box_done := false
 
 
 func _init(rule_data: Dictionary, lane_map: LaneMap, state_fn: Callable) -> void:
@@ -36,7 +42,11 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	var fwd := Geom.forward_of(cur.yaw)
 	var f1: Vector2 = p1 + Geom.forward_of(prev.yaw) * prev.half_len
 	var f2: Vector2 = p2 + fwd * cur.half_len
+	if absf(cur.speed) <= STOP_SPEED:
+		_halt_front = f2
+		_halt_t = cur.t
 	_check_red_light(f1, f2, cur, out)
+	_check_box(p2, cur, out)
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_lines(p1, p2, fwd, cur, out)
 	_check_watch(p2, cur, out)
@@ -62,6 +72,31 @@ func _check_red_light(f1: Vector2, f2: Vector2, s: Dictionary, out: Array) -> vo
 		intersections += 1
 		if signal_state.call(l.group) == "R":
 			_emit("red_light", s, out)
+		elif (l.ctrl == "stop" or l.ctrl == "flash_red") and not _halted_at(l, s.t):
+			_emit("stop_sign", s, out)
+
+
+## 越線前有沒有在這條停止線前停住過（車頭在線前 HALT_BEFORE 內、線的左右範圍內）
+func _halted_at(l: Dictionary, t: float) -> bool:
+	if t - _halt_t > HALT_FRESH:
+		return false
+	var before: float = (l.a - _halt_front).dot(l.dir)
+	var along: float = (_halt_front - l.a).dot((l.b - l.a).normalized())
+	return before > -0.5 and before < HALT_BEFORE and along > -1.5 and along < l.a.distance_to(l.b) + 1.5
+
+
+## 網狀線範圍內停住超過 BOX_SEC（車身中心在範圍內）
+func _check_box(p: Vector2, s: Dictionary, out: Array) -> void:
+	if absf(s.speed) > STOP_SPEED:
+		_box_done = false
+		return
+	if _stopped_for < BOX_SEC or _box_done:   # _stopped_for 由 _check_overhang 累計（上一幀的值）
+		return
+	for poly in map.boxes:
+		if Geometry2D.is_point_in_polygon(p, poly):
+			_box_done = true
+			_emit("box_stop", s, out)
+			return
 
 
 ## 紅燈停住超過 1 秒，車頭越過自己車種的停止線（汽車停止線在機慢車停等區後方）

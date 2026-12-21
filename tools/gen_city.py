@@ -155,7 +155,8 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                 start = i
 
     degree = Counter()
-    for e in edges:
+    for i, e in enumerate(edges):
+        e["idx"] = i
         degree[e["a"]] += 1
         degree[e["b"]] += 1
     half_w = defaultdict(float)
@@ -178,6 +179,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             for n in (e["a"], e["b"]):
                 sig_roads[n].add(e["name"] or i)
     signal_of = {n: None for n in junction if len(sig_roads[n]) >= 2 and degree[n] >= 3}
+    unsig = plan_unsignalized(edges, junction, signal_of, degree, rng)
     radius = {n: (half_w[n] + 1.0 if n in junction else 0.0) for n in degree}
     back = crosswalk_setback(edges, radius, signal_of)
     # 路口端到路段本體的距離：號誌路口含（往外退過的）行人穿越道與 0.5m 間隔
@@ -192,6 +194,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         touching[e["a"]].append((norm(sub(e["pts"][1], e["pts"][0])), e))
         touching[e["b"]].append((norm(sub(e["pts"][-2], e["pts"][-1])), e))
     out["arrows"] = []
+    out["yield_lines"] = []
+    pending_signs = []               # 遵1／遵2 的位置要等路面範圍建好才找得到人行道（路邊）
+    flash_apps = defaultdict(list)   # 閃光號誌路口 -> 各進入方向
     approaches = defaultdict(list)   # 號誌路口 -> [(進入方向, 道路等級權重, 群組設定用)]
     crosswalks = []                  # 行人穿越道兩端，號誌分組後再決定行人跟哪一組走
 
@@ -222,6 +227,13 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             group_lanes = []
             # 路口端每條車道可走的方向（L 左、S 直、R 右）；非路口端（死巷、直線接續）不限
             turns = assign_turns(n_lanes, exits(touching[end], e, end, d_at_end(path)), rng) if end in junction else None
+            # 無號誌路口的管制：支線道 stop／yield／flash_red，閃光號誌路口的幹線道 flash_yellow
+            plan = unsig.get(end)
+            ctrl = ""
+            if plan:
+                ctrl = ("flash_yellow" if plan["kind"] == "flash" else "") if idx in plan["major"] else \
+                    {"flash": "flash_red", "stop": "stop", "yield": "yield"}[plan["kind"]]
+            minor = ctrl in ("stop", "flash_red", "yield")
             for i in range(n_lanes):
                 # j0/j1：起訖節點，NPC 依此接到下一條車道；i 由左（靠中線）往右數；group：終點的號誌群組
                 # limit：最高速限 km/h；no_scooter：禁行機車車道
@@ -229,11 +241,13 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                         "center": [r2(p) for p in offset(body if i >= k0 else front, gap + (i + 0.5) * LANE_W)],
                         "j0": str(begin), "j1": str(end), "i": i, "n": n_lanes, "group": "",
                         "limit": speed_limit(e), "no_scooter": i < k0}
+                if ctrl:
+                    lane["ctrl"] = ctrl
                 if turns:
                     lane["turns"] = turns[i]
                     lane["type"] = "left_only" if turns[i] == "L" else ("right_only" if turns[i] == "R" else "through")
                     if n_lanes >= 2:
-                        add_arrows(out, lane, turns[i])
+                        add_arrows(out, lane, turns[i], 9.0 if minor else 5.0)   # 支線道停止線前留給「停」字
                 out["lanes"].append(lane)
                 group_lanes.append(lane)
             if e["marked"]:
@@ -245,6 +259,28 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                         out["lines"].append({"id": f"{eid}_s{k}", "pts": [r2(p) for p in cut(line, blen - NO_CHANGE, blen)], "style": "solid"})
                     else:
                         out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in line], "style": "solid" if sig_end else "dashed"})
+            if minor:
+                # 停止線（§170）在車道終點；停車再開與閃紅燈加「停」字（§177），讓路改劃讓路線（§172）
+                w = n_lanes * LANE_W
+                p, d = point_at(path, L - stop_s)
+                rt = right_of(d)
+                a, b2 = add(p, mul(rt, gap + 0.1)), add(p, mul(rt, gap + w))
+                dd = [round(d[0], 4), round(d[1], 4)]
+                out["stop_lines"].append({"id": f"{eid}_{ctrl}", "kind": "all", "group": "", "ctrl": ctrl,
+                                          "a": r2(a), "b": r2(b2), "dir": dd})
+                if ctrl == "yield":
+                    out["yield_lines"].append({"a": r2(a), "b": r2(b2), "dir": dd})
+                else:
+                    out["paints"].append(_paint(mul(add(a, b2), 0.5), w - 0.1, 0.4, d))
+                    for ln in group_lanes:
+                        lp = [tuple(q) for q in ln["center"]]
+                        if poly_len(lp) > 6.0:
+                            q, qd = point_at(lp, poly_len(lp) - 2.75)
+                            out["arrows"].append({"pos": r2(q), "dir": [round(qd[0], 4), round(qd[1], 4)], "text": "停"})
+                if ctrl != "flash_red":
+                    pending_signs.append({"kind": ctrl, "p": p, "d": d, "right": gap + w})
+            if plan and plan["kind"] == "flash":
+                flash_apps[end].append({"dir": d_at_end(path), "right": gap + n_lanes * LANE_W, "color": "R" if minor else "Y"})
             if sig_end:
                 w = n_lanes * LANE_W
                 stops = []
@@ -260,7 +296,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                     a, b2 = add(p, mul(rt, gap + lo + 0.1)), add(p, mul(rt, gap + hi))
                     stops.append({"id": f"{eid}_{kind}{'_ns' if kind == 'all' and box else ''}", "kind": kind, "group": "",
                                   "a": r2(a), "b": r2(b2), "dir": [round(d[0], 4), round(d[1], 4)]})
-                    out["paints"].append(_paint(mul(add(a, b2), 0.5), hi - lo - 0.1, 0.4, d, rot90=True))
+                    out["paints"].append(_paint(mul(add(a, b2), 0.5), hi - lo - 0.1, 0.4, d))
                 if box:
                     for side in (gap + x0 + 0.15, gap + w - 0.1):
                         p, d = point_at(path, L - stop_s - BOX / 2)
@@ -304,6 +340,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     main_axis = {}
     edge_group = {}   # (路口, 路段) -> 該路段進入路口車流的群組
     paved = Paved(out)
+    unsignalized_furniture(out, paved, nodes, edges, touching, unsig, jr, pending_signs, flash_apps)
     jr_of = {n: radius[n] + (XWALK + 0.5 if n in signal_of else 0.5) for n in signal_of}
     for n, apps in approaches.items():
         jid = f"J{n}"
@@ -393,12 +430,113 @@ def assign_turns(n, moves, rng):
     return lanes
 
 
-def add_arrows(out, lane, turns):
-    """指向線（設置規則 §188）：停止線前 5m 一組，車道夠長再於 35m 處一組；左轉專用道在兩組之間加
+RANK = {"trunk": 5, "primary": 4, "secondary": 3, "tertiary": 2, "unclassified": 1, "residential": 1}
+
+
+def road_rank(e):
+    """道路等級，同級再比車道數（安全規則 §102-1-2：支線道讓幹線道、少線道讓多線道）。"""
+    return (RANK.get(e["hw"].replace("_link", ""), 0), e["f"] + e["b_lanes"])
+
+
+def plan_unsignalized(edges, junction, signal_of, degree, rng):
+    """無號誌路口（三條路以上）的管制。等級最高（至少兩條，不足再加次高）的為幹線道，其餘為支線道；
+    全部同級同線數的路口不設管制（左方車讓右方車）。支線道設停車再開（遵1＋停字）或讓路（遵2＋讓路線）；
+    幹線道為三級路以上時，部分路口改閃光號誌（幹線閃黃、支線閃紅，§211），部分繪網狀線（§173）。
+    每張圖每種至少一處。回傳 {節點: {major: 幹線道路段索引, kind, box, rank}}。"""
+    at = defaultdict(list)
+    for i, e in enumerate(edges):
+        at[e["a"]].append(i)
+        at[e["b"]].append(i)
+    plans = {}
+    for n in sorted(junction, key=str):
+        if n in signal_of or degree[n] < 3:
+            continue
+        keys = sorted({road_rank(edges[i]) for i in at[n]}, reverse=True)
+        if len(keys) < 2:
+            continue
+        major = {i for i in at[n] if road_rank(edges[i]) == keys[0]}
+        if len(major) < 2:
+            major |= {i for i in at[n] if road_rank(edges[i]) == keys[1]}
+        if len(major) == len(at[n]):
+            continue
+        plans[n] = {"major": major, "rank": keys[0][0]}
+    order = sorted(plans, key=str)
+    rng.shuffle(order)
+    for n in order:
+        p = plans[n]
+        r = rng.random()
+        p["kind"] = "flash" if p["rank"] >= 2 and r < 0.25 else ("stop" if r < 0.75 else "yield")
+        p["box"] = p["rank"] >= 2 and rng.random() < 0.3
+    big = [n for n in order if plans[n]["rank"] >= 2]
+    used = set()
+    for kind, pool in (("flash", big), ("yield", order), ("stop", order)):
+        if any(plans[n]["kind"] == kind for n in order):
+            continue
+        for n in pool:
+            if n not in used:
+                plans[n]["kind"] = kind
+                used.add(n)
+                break
+    return plans
+
+
+def roadside(paved, p, d, right, clear=0.35):
+    """停止線右側、路面外第一個四周 clear 內都不是路面的點（立柱式標誌）。"""
+    rt = right_of(d)
+    base = sub(p, mul(d, 0.5))
+    ring = [(math.cos(k * math.pi / 4) * clear, math.sin(k * math.pi / 4) * clear) for k in range(8)]
+    x = right + 0.4
+    while x < right + 6.0:
+        q = add(base, mul(rt, x))
+        if paved.dist_in(q) == 0 and all(paved.dist_in(add(q, o)) == 0 for o in ring):
+            return q
+        x += 0.25
+    return None
+
+
+def unsignalized_furniture(out, paved, nodes, edges, touching, plans, jr, pending_signs, flash_apps):
+    """無號誌路口的立體設施與網狀線：遵1／遵2 立柱、閃光號誌、網狀線範圍。"""
+    out["signs"] = []
+    for s in pending_signs:
+        q = roadside(paved, s["p"], s["d"], s["right"])
+        if q:
+            out["signs"].append({"kind": s["kind"], "pos": r2(q), "dir": [round(s["d"][0], 4), round(s["d"][1], 4)]})
+    # 閃光號誌（特種閃光號誌 §211-1／§211-2）：單一圓形燈頭，立在路口對面右側（同號誌燈桿位置）
+    out["flashers"] = []
+    for n, apps in flash_apps.items():
+        for a in apps:
+            d = a["dir"]
+            pole, _ = place_pole(paved, nodes[n], d, jr[n], a["right"])
+            out["flashers"].append({"pole": r2(pole), "yaw": round(math.atan2(-d[0], -d[1]), 4), "color": a["color"]})
+    # 網狀線：幹線道寬 × 支線道寬的平行四邊形（衝突區），四角都要在路面內
+    out["boxes"] = []
+    big = [n for n in plans if plans[n]["rank"] >= 2]
+    tries = [n for n in big if plans[n]["box"]] + [n for n in big if not plans[n]["box"]]
+    for n in tries:
+        if out["boxes"] and not plans[n]["box"]:
+            break
+        major = plans[n]["major"]
+        hw = lambda e: (e["f"] + e["b_lanes"]) * LANE_W / 2 + (0.15 if e["b_lanes"] else 0)
+        m = next(t[0] for t in touching[n] if t[1]["idx"] in major)
+        others = [t for t in touching[n] if t[1]["idx"] not in major]
+        c = min(others, key=lambda t: abs(m[0] * t[0][0] + m[1] * t[0][1]))[0]
+        sin = abs(m[0] * c[1] - m[1] * c[0])
+        if sin < 0.7:
+            continue
+        hw_m = max(hw(t[1]) for t in touching[n] if t[1]["idx"] in major)
+        hw_c = max(hw(t[1]) for t in others)
+        corners = [add(add(nodes[n], mul(m, sx * hw_c / sin)), mul(c, sy * hw_m / sin))
+                   for sx, sy in ((1, 1), (1, -1), (-1, -1), (-1, 1))]
+        if all(paved.dist_in(add(q, mul(norm(sub(nodes[n], q)), 0.3))) > 0 for q in corners):
+            out["boxes"].append({"pts": [r2(q) for q in corners], "dir": [round(m[0], 4), round(m[1], 4)]})
+
+
+def add_arrows(out, lane, turns, first=5.0):
+    """指向線（設置規則 §188）：停止線前 first（預設 5m）一組，車道夠長再於 35m 處一組；左轉專用道在兩組之間加
     「左彎專用」標字（§176，由遠而近縱寫）。位置記在 arrows，畫在 road_signs.gd。"""
     pts = [tuple(p) for p in lane["center"]]
     L = poly_len(pts)
-    for back in (5.0, 35.0):
+    for back in (first, 35.0):
         if L - back < 6.0:
             break
         p, d = point_at(pts, L - back)
@@ -636,11 +774,9 @@ def d_at_end(path):
     return norm(sub(path[-1], path[-2]))
 
 
-def _paint(center, w, l, d, rot90=False):
-    """地面塗裝矩形：w 為橫向寬、l 為沿行進方向長；rot90 時長邊橫跨道路。"""
+def _paint(center, w, l, d):
+    """地面塗裝矩形：w 為橫向寬、l 為沿行進方向長（map_builder.gd：size[0] 橫向、size[1] 沿 yaw 方向）。"""
     yaw = math.atan2(d[0], d[1])
-    if rot90:
-        w, l = l, w
     return {"center": r2(center), "size": [round(w, 2), round(l, 2)], "yaw": round(yaw, 4)}
 
 
