@@ -22,8 +22,8 @@ func _initialize() -> void:
 	load("res://scripts/main.gd").map_index = 0
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	await process_frame
-	main.spawn("car")
+	await main.menu_ready
+	await main.spawn("car")
 	var v: Vehicle = main.vehicle
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)

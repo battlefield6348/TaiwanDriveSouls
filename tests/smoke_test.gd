@@ -15,10 +15,19 @@ func _initialize() -> void:
 	load("res://scripts/main.gd").map_index = 1   # 測試路口
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	await process_frame
-	main.spawn("car")
-	await process_frame
+	await main.menu_ready
+	check(main.find_children("*", "Label3D", true, false).size() == 4, "測試路口四個方向應有跨路牌")
+	check(main._preview.current, "選車時顯示地圖預覽")
+	main._chooser.find_children("*", "Button", true, false)[0].pressed.emit()
+	check(main._loading.visible and main.vehicle == null, "先顯示讀取頁再建立車輛")
+	main.spawn("scooter")
+	await main.driving_ready
+	check(not main._loading.visible and main.vehicle.kind == "car", "讀取中不可重複選車")
 	var v: Vehicle = main.vehicle
+	check(v.cam.current, "選車後切回駕駛視角")
+	v.speed = -2.0
+	main.hud.show_state(v, {})
+	check(main.hud._label.text.contains("倒車"), "倒退時應標示倒車")
 	v.controls.engine_on = true
 	v.controls.parked = false
 	v.global_position = Vector3(4.95, 0, 90)
@@ -36,5 +45,14 @@ func _initialize() -> void:
 	for i in 30:
 		await process_frame
 	check(main.signals.override_clock != null, "重播時號誌應顯示錄下的燈號")
+	var ghost := Node3D.new()
+	var visual := VehicleVisuals.build(ghost, "scooter")
+	var snap := v.snapshot()
+	snap.kind = "scooter"
+	for belt in [false, true]:
+		snap.belt = belt
+		visual.apply(snap)
+		check(visual._helmet.visible == belt, "重播騎士應依紀錄顯示安全帽")
+	ghost.free()
 	print("smoke done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)

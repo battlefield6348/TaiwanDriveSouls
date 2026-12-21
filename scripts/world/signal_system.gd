@@ -23,6 +23,10 @@ func setup(signals: Array) -> void:
 		for c in s.cycle:
 			total += c.t
 		_sig[s.id] = {"cycle": s.cycle, "offset": float(s.get("offset", 0)), "total": total}
+		# 單行道路口可能只有一組車用燈頭，行人仍需要另一組時相。
+		for key in s.cycle[0]:
+			if key != "t":
+				_groups[s.id + ":" + key] = [s.id, key]
 		for h in s.heads:
 			_add_head(st, h)
 	var mi := MeshInstance3D.new()
@@ -35,7 +39,15 @@ func now() -> float:
 	return clock if override_clock == null else override_clock
 
 
+func can_cross(group: String, seconds := 0.0) -> bool:
+	return _groups.has(group) and _phase(group, seconds) == "G"
+
+
 func state(group: String) -> String:
+	return _phase(group, 0.0)
+
+
+func _phase(group: String, crossing_time: float) -> String:
 	var g = _groups.get(group)
 	if g == null:
 		return "G"
@@ -43,6 +55,9 @@ func state(group: String) -> String:
 	var t := fposmod(now() + s.offset, s.total)
 	for c in s.cycle:
 		if t < c.t:
+			# 長路口或慢行者若一個時相走不完，只在綠燈剛亮時起步。
+			if crossing_time > c.t - t and t >= 0.5:
+				return "R"
 			return c[g[1]]
 		t -= c.t
 	return "R"
@@ -62,9 +77,7 @@ func _process(delta: float) -> void:
 
 func _add_head(st: SurfaceTool, h: Dictionary) -> void:
 	var group: String = h.group
-	if not _groups.has(group):
-		var parts := group.split(":")
-		_groups[group] = [parts[0], parts[1]]
+	if not _lamps.has(group):
 		_lamps[group] = {}
 		for c in COLORS:
 			_lamps[group][c] = MeshUtil.lamp_mat(COLORS[c])

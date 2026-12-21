@@ -21,7 +21,7 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 	_kind = kind
 	_violations = violations
 	var bg := ColorRect.new()
-	bg.color = Color(0.05, 0.05, 0.07, 0.96)
+	bg.color = Color("081724f5")
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	var root := HBoxContainer.new()
@@ -36,7 +36,7 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 	var left := VBoxContainer.new()
 	left.custom_minimum_size.x = 420
 	root.add_child(left)
-	left.add_child(_text("[b]結算[/b]", 34))
+	left.add_child(_text("[color=#74e5ce][b]駕駛結算[/b][/color]", 34))
 	left.add_child(_text(_summary(), 20))
 	var buttons: Array[Button] = []
 	for i in violations.size():
@@ -48,7 +48,7 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 		b.focus_entered.connect(_select.bind(i))
 		left.add_child(b)
 		buttons.append(b)
-	left.add_child(_text("[color=gray]↑↓ 選擇違規　R 重新開始[/color]", 18))
+	left.add_child(_text("[color=#afc3d1]↑↓ 選擇違規　R 重新開始[/color]", 18))
 
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -63,7 +63,8 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 	right.add_child(_detail)
 
 	if buttons.is_empty():
-		_detail.text = "[b]全程守法！[/b]這趟沒有任何違規紀錄。"
+		_video.hide()
+		_detail.text = "[font_size=36][color=#74e5ce]全程守法！[/color][/font_size]\n這趟沒有任何違規紀錄。"
 	else:
 		buttons[0].grab_focus()
 

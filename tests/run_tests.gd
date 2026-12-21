@@ -243,6 +243,34 @@ func test_signals() -> void:
 		"cycle": [{"t": 10, "A": "G", "B": "R"}, {"t": 3, "A": "Y", "B": "R"}, {"t": 7, "A": "R", "B": "G"}]}])
 	sig.clock = 0.0
 	check(sig.state("J9:A") == "G", "偏移 5 秒時 A 應為綠燈")
+	check(not sig.can_cross("J9:B") and not sig.can_cross("unknown"), "缺少車用燈頭仍須依時制等紅燈，未知群組不可通行")
+	var crowd := Crowd.new()
+	var map := LaneMap.new()
+	map.data = {"curbs": []}
+	crowd.setup(map, sig)
+	crowd._refresh = 100.0
+	for x in [-3.0, 3.0]:
+		var path := PackedVector2Array([Vector2(x, 1), Vector2(x, 30)])
+		crowd._near_curbs.append({"pts": path, "path": path, "mid": path[0]})
+	check(crowd._spawn_crosser({"a": Vector2(-3,0), "b": Vector2(3,0), "walk": "J9:B"}), "穿越道應銜接人行道")
+	var ped: Dictionary = crowd.peds[0]
+	var start: Vector2 = ped.pos
+	ped.speed = 1.0
+	crowd.step(1, Vector2.ZERO)
+	check(not ped.moving and ped.pos == start, "紅燈停在路緣")
+	sig.clock = 14.0
+	crowd.step(1, Vector2.ZERO)
+	check(not ped.moving, "綠燈剩一秒時不應起步")
+	sig.clock = 8.0
+	crowd.step(1, Vector2.ZERO)
+	crowd.step(2, Vector2.ZERO)
+	check(ped.moving and ped.pos != start, "綠燈起步")
+	sig.clock = 0.0
+	crowd.step(4, Vector2.ZERO)
+	sig.clock = 9.0
+	crowd.step(2, Vector2.ZERO)
+	check(ped.pos.x == ped.target.x and ped.pos.y > 1, "途中轉紅仍走完，抵達對側後沿人行道走，不折返")
+	crowd.free()
 	sig.clock = 6.0
 	check(sig.state("J9:A") == "Y", "時鐘 6（+5＝11）時 A 應為黃燈")
 	sig.override_clock = 9.0

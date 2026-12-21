@@ -18,37 +18,111 @@ var violations: Array = []   # {id, t, pos, yaw, witness, clip}
 var hud: Hud
 var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
-var _chooser: Label
+var _chooser: CanvasLayer
+var _preview: Camera3D
 var _ended := false
+var _loading := CanvasLayer.new()
+var _stage := Label.new()
+signal menu_ready
+signal driving_ready
 
 
 func _ready() -> void:
+	_loading.layer = 10
+	add_child(_loading)
+	var bg := ColorRect.new()
+	bg.color = Color("091d30")
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading.add_child(bg)
+	_stage.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_stage.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_stage.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_stage.add_theme_font_size_override("font_size", 30)
+	_stage.add_theme_color_override("font_color", Color("74e5ce"))
+	bg.add_child(_stage)
+	await _show_stage("讀取地圖")
 	_build_environment()
 	map = LaneMap.load_json(MAPS[map_index])
 	rules_data = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
+	await _show_stage("建立街道與號誌")
 	MapBuilder.build(self, map)
 	signals = SignalSystem.new()
 	add_child(signals)
 	signals.setup(map.data.signals)
-	var layer := CanvasLayer.new()
-	add_child(layer)
-	var credits := Label.new()   # 開放資料授權規定須標示來源
+	_show_menu()
+	await _show_stage("準備街景預覽")
+	_loading.hide()
+	menu_ready.emit()
+
+
+func _show_stage(message: String) -> void:
+	_loading.show()
+	_stage.text = "台灣駕駛魂\n\n%s中…" % message
+	# process_frame 在繪製之前觸發，跨兩次確保至少呈現一幀。
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+
+func _show_menu() -> void:
+	var start: Dictionary = map.data.spawn
+	_preview = Camera3D.new()
+	_preview.position = Vector3(start.pos[0], 3.4, start.pos[1])
+	_preview.rotation = Vector3(-0.16, start.yaw + 0.28, 0)
+	add_child(_preview)
+	_chooser = CanvasLayer.new()
+	add_child(_chooser)
+	var shade := ColorRect.new()
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.color = Color("091d3038")
+	_chooser.add_child(shade)
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", Hud.panel_style())
+	panel.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.offset_left = 64
+	_chooser.add_child(panel)
+	var menu := VBoxContainer.new()
+	menu.add_theme_constant_override("separation", 14)
+	panel.add_child(menu)
+	var title := Label.new()
+	title.text = "台灣駕駛魂"
+	title.add_theme_font_size_override("font_size", 52)
+	menu.add_child(title)
+	var subtitle := Label.new()
+	subtitle.text = "TAIWAN   /   DRIVE SOULS"
+	subtitle.add_theme_color_override("font_color", Color("74e5ce"))
+	menu.add_child(subtitle)
+	var location := Label.new()
+	location.text = map.data.name + "\n" + ("市區車流與行人　碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
+	location.add_theme_font_size_override("font_size", 19)
+	menu.add_child(location)
+	for item in [["1　 汽車", spawn.bind("car")], ["2　 機車", spawn.bind("scooter")], ["M　切換地圖", _switch_map]]:
+		var button := Button.new()
+		button.text = item[0]
+		button.custom_minimum_size = Vector2(370, 54)
+		button.add_theme_font_size_override("font_size", 22)
+		for state in ["normal", "hover", "pressed"]:
+			var style := StyleBoxFlat.new()
+			style.bg_color = Color("203b4e") if state == "normal" else Color("10766e")
+			style.set_corner_radius_all(6)
+			button.add_theme_stylebox_override(state, style)
+		button.pressed.connect(item[1])
+		menu.add_child(button)
+	var credits := Label.new()
 	credits.text = "\n".join(map.data.get("attribution", []))
 	credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	credits.add_theme_font_size_override("font_size", 14)
+	credits.add_theme_constant_override("outline_size", 5)
 	credits.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	credits.offset_left = 20
 	credits.offset_right = -20
-	credits.offset_top = -90
-	layer.add_child(credits)
-	_chooser = Label.new()
-	_chooser.text = "地圖：%s\nM 切換地圖\n\n1　汽車\n2　機車" % map.data.name
-	_chooser.add_theme_font_size_override("font_size", 40)
-	_chooser.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_chooser.set_anchors_preset(Control.PRESET_CENTER)
-	_chooser.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_chooser.grow_vertical = Control.GROW_DIRECTION_BOTH
-	layer.add_child(_chooser)
+	credits.offset_top = -80
+	_chooser.add_child(credits)
+
+
+func _switch_map() -> void:
+	map_index = (map_index + 1) % MAPS.size()
+	get_tree().reload_current_scene()
 
 
 func _build_environment() -> void:
@@ -56,7 +130,11 @@ func _build_environment() -> void:
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_SKY
 	env.environment.sky = Sky.new()
-	env.environment.sky.sky_material = ProceduralSkyMaterial.new()
+	var sky := ProceduralSkyMaterial.new()
+	sky.sky_top_color = Color("386ca0")
+	sky.sky_horizon_color = Color("c4d9e4")
+	sky.sky_curve = 0.24
+	env.environment.sky.sky_material = sky
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR   # 相容渲染器用天空環境光會整片泛白
 	env.environment.ambient_light_color = Color(0.62, 0.66, 0.72)
 	env.environment.ambient_light_energy = 0.35
@@ -71,6 +149,7 @@ func _build_environment() -> void:
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 35, 0)
+	sun.light_color = Color("fff1da")
 	sun.light_energy = 0.6   # 相容渲染器較亮，預設 1.0 會讓淺色地面過曝
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
@@ -79,12 +158,11 @@ func _build_environment() -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not (e is InputEventKey) or not e.pressed or e.echo:
+	if _loading.visible or not (e is InputEventKey) or not e.pressed or e.echo:
 		return
 	if vehicle == null:
 		if e.physical_keycode == KEY_M:
-			map_index = (map_index + 1) % MAPS.size()
-			get_tree().reload_current_scene()
+			_switch_map()
 		elif e.physical_keycode == KEY_1:
 			spawn("car")
 		elif e.physical_keycode == KEY_2:
@@ -94,9 +172,17 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func spawn(kind: String) -> void:
-	_chooser.get_parent().queue_free()
+	if _loading.visible or vehicle:
+		return
+	_chooser.hide()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	await _show_stage("準備汽車" if kind == "car" else "準備機車")
+	_chooser.queue_free()
+	_preview.clear_current()
+	_preview.queue_free()
 	vehicle = Vehicle.new()
 	vehicle.setup(kind)
+	vehicle.process_mode = Node.PROCESS_MODE_DISABLED
 	add_child(vehicle)
 	var s: Dictionary = map.data.spawn
 	vehicle.global_position = Vector3(s.pos[0], 0, s.pos[1])
@@ -107,6 +193,7 @@ func spawn(kind: String) -> void:
 	add_child(hud)
 	hud.setup_map(map.data.roads, vehicle)
 	if map.data.lanes[0].has("j1"):   # 有車道連接資料的地圖才放 NPC
+		await _show_stage("建立行人與車流")
 		crowd = Crowd.new()
 		add_child(crowd)
 		crowd.setup(map, signals)
@@ -115,6 +202,10 @@ func spawn(kind: String) -> void:
 		add_child(traffic)
 		traffic.setup(map, signals)
 		traffic.fill(Geom.v2(vehicle.global_position))
+	await _show_stage("準備駕駛視角")
+	vehicle.process_mode = Node.PROCESS_MODE_INHERIT
+	_loading.hide()
+	driving_ready.emit()
 
 
 func _process(_delta: float) -> void:

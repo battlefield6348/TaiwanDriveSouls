@@ -66,7 +66,6 @@ func _ready() -> void:
 	cam.current = true
 	for m in MIRRORS[kind]:
 		_add_mirror(m)
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _add_mirror(m: Dictionary) -> void:

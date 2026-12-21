@@ -8,8 +8,8 @@ func _initialize() -> void:
 	for kind in ["car", "scooter"]:
 		var main = load("res://scenes/main.tscn").instantiate()
 		root.add_child(main)
-		await process_frame
-		main.spawn(kind)
+		await main.menu_ready
+		await main.spawn(kind)
 		var v: Vehicle = main.vehicle
 		v.controls.engine_on = true
 		v.controls.parked = false
@@ -43,9 +43,11 @@ func _daan(out: String) -> void:
 	var t0 := Time.get_ticks_msec()
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	await process_frame
+	await main.menu_ready
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out + "/menu.png")
 	print("大安區載入 %d ms" % (Time.get_ticks_msec() - t0))
-	main.spawn("car")
+	await main.spawn("car")
 	var v: Vehicle = main.vehicle
 	v.controls.engine_on = true
 	v.controls.parked = false

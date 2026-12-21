@@ -122,6 +122,7 @@ func _options(i: int, by_start: Dictionary) -> Array:
 func fill(player_pos: Vector2) -> void:
 	_refresh_nearby(player_pos)
 	_spawn_some(player_pos, 15.0, 600)
+	_draw()
 
 
 func _refresh_nearby(p: Vector2) -> void:
@@ -294,6 +295,12 @@ static func _stop_speed(dist: float) -> float:
 ## 走到車道或路口連接曲線的盡頭就換到下一段；沒有下一段回傳 false（回收）
 func _advance(n: Dictionary) -> bool:
 	while n.s > n.len:
+		# 兩次速度掃描之間可能轉紅，進入路口前再確認一次。
+		if not n.link and _signals.state(_lane[n.lane].group) == "R":
+			n.s = n.len
+			n.speed = 0.0
+			n.want = 0.0
+			return true
 		n.s -= n.len
 		if n.link:
 			n.link = false

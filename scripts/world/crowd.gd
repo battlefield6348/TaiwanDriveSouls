@@ -3,6 +3,7 @@ extends Node3D
 ## 行人：人行道上來回散步；號誌路口的行人等行人綠燈才過斑馬線，走到一半變燈會走完。
 ## 只在玩家附近。身體各部位（頭、頭髮、軀幹、手、腳）各用一個 MultiMesh，每人換色、擺手擺腳。
 
+const Profile := preload("res://scripts/core/profile_mesh.gd")
 const RANGE := 180.0
 const SPAWN_MIN := 40.0
 const WALKERS := 40
@@ -39,33 +40,35 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		var a := Vector2(x.a[0], x.a[1])
 		var b := Vector2(x.b[0], x.b[1])
 		_xwalks.append({"a": a, "b": b, "walk": x.walk, "mid": (a + b) / 2})
-	var head := SphereMesh.new()
-	head.radius = 0.11
-	head.height = 0.23
-	head.radial_segments = 8
-	head.rings = 4
-	var hair := SphereMesh.new()
-	hair.radius = 0.12
-	hair.height = 0.13
-	hair.is_hemisphere = true
-	hair.radial_segments = 8
-	hair.rings = 3
 	var total := WALKERS + CROSSERS
-	_part("head", head, total)
-	_part("hair", hair, total)
-	_part("torso", _box(Vector3(0.36, 0.52, 0.2)), total)
-	_part("arm", _box(Vector3(0.09, 0.55, 0.1)), total * 2)
-	_part("leg", _box(Vector3(0.13, 0.85, 0.15)), total * 2)
+	var head := Profile.new()
+	head.oval(Color.WHITE, Vector3.ZERO, Vector3(0.097, 0.127, 0.108))
+	head.tube(Color.WHITE, Vector3(0,-0.18,0), Vector3.ZERO, 0.062, 0.055)
+	head.oval(Color.WHITE, Vector3(0,-0.015,-0.104), Vector3(0.017,0.023,0.021), 6)
+	for side in [-1, 1]:
+		head.oval(Color("32262a"), Vector3(side*0.038,0.01,-0.1), Vector3(0.01,0.009,0.006), 6)
+		head.oval(Color.WHITE, Vector3(side*0.096,-0.01,0), Vector3(0.016,0.026,0.022), 6)
+	_part("head", head.finish(), total)
+	var hair := Profile.new()
+	hair.profile(Color.WHITE, Vector3.ZERO, [[-0.08,0.095,0.06,0.048],[0,0.11,0.11,0],[0.06,0.102,0.117,-0.012],[0.11,0.06,0.065,0]])
+	_part("hair", hair.finish(), total)
+	var torso := Profile.new()
+	torso.profile(Color.WHITE, Vector3.ZERO, [[-0.29,0.18,0.125,0],[-0.15,0.156,0.106,0],[0.12,0.19,0.126,-0.012],[0.21,0.205,0.103,0],[0.27,0.08,0.077,0]])
+	torso.tube(Color("949ba9"), Vector3(0,0.26,0), Vector3(0,0.285,0), 0.09, 0.078)
+	_part("torso", torso.finish(), total)
+	var arm := Profile.new()
+	arm.profile(Color.WHITE, Vector3.ZERO, [[-0.27,0.042,0.047,-0.034],[-0.04,0.055,0.055,0.032],[0.19,0.067,0.074,0],[0.245,0.048,0.051,0]], 8)
+	_part("arm", arm.finish(), total*2)
+	var hand := Profile.new()
+	hand.oval(Color.WHITE, Vector3(0,-0.318,-0.049), Vector3(0.04,0.07,0.05), 6)
+	_part("hand", hand.finish(), total*2)
+	var leg := Profile.new()
+	leg.profile(Color.WHITE, Vector3.ZERO, [[-0.35,0.066,0.072,0],[-0.16,0.076,0.083,0],[0.02,0.068,0.082,-0.025],[0.33,0.094,0.11,0],[0.45,0.09,0.105,0]])
+	leg.profile(Color("383a44"), Vector3.ZERO, [[-0.425,0.072,0.138,-0.055],[-0.38,0.078,0.14,-0.055],[-0.325,0.064,0.081,0]])
+	_part("leg", leg.finish(), total*2)
 
 
-static func _box(size: Vector3) -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = size
-	return b
-
-
-func _part(name: String, mesh: PrimitiveMesh, count: int) -> void:
-	mesh.material = MeshUtil.vertex_color_mat()
+func _part(name: String, mesh: Mesh, count: int) -> void:
 	var buf := PackedFloat32Array()
 	buf.resize(count * 16)
 	_parts[name] = {"mm": MeshUtil.multimesh(self, mesh, count, true), "buf": buf}
@@ -74,6 +77,7 @@ func _part(name: String, mesh: PrimitiveMesh, count: int) -> void:
 func fill(p: Vector2) -> void:
 	_refresh_near(p)
 	_spawn_some(p, 10.0, 400)
+	_draw()
 
 
 func _refresh_near(p: Vector2) -> void:
@@ -93,8 +97,8 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 		if crossers < CROSSERS and not _near_xwalks.is_empty():
 			var x: Dictionary = _near_xwalks.pick_random()
 			if x.mid.distance_to(p) >= min_dist and peds.filter(func(o): return o.xw == x).size() < 2:
-				_spawn_crosser(x)
-				crossers += 1
+				if _spawn_crosser(x):
+					crossers += 1
 		if walkers >= WALKERS and crossers >= CROSSERS:
 			return
 
@@ -134,14 +138,37 @@ func _spawn_walker(c: Dictionary) -> void:
 	peds.append(n)
 
 
-func _spawn_crosser(x: Dictionary) -> void:
+## 只使用能銜接對側人行道的穿越道。離開路口後沿人行道走到街廓末端。
+func _exit_path(target: Vector2, across: Vector2) -> Curve2D:
+	var best := 6.0
+	var path := Curve2D.new()
+	for c in _near_curbs:
+		for end in [0, -1]:
+			if c.pts[end].distance_to(target) > best + SIDEWALK or not _walkable(c):
+				continue
+			var delta: Vector2 = c.path[end] - target
+			if delta.length() >= best or delta.dot(across) < 0:
+				continue
+			best = delta.length()
+			path.clear_points()
+			path.add_point(target)
+			for i in c.path.size():
+				path.add_point(c.path[i if end == 0 else -1-i])
+	return path
+
+
+func _spawn_crosser(x: Dictionary) -> bool:
 	var at_a := randf() < 0.5
 	var n := _new_ped(x.a if at_a else x.b)
 	n.xw = x
 	n.target = x.b if at_a else x.a
 	n.moving = false
 	n.dir = (n.target - n.pos).normalized()
+	n.exit_path = _exit_path(n.target, n.dir)
+	if n.exit_path.point_count == 0:
+		return false
 	peds.append(n)
+	return true
 
 
 func step(dt: float, player_pos: Vector2) -> void:
@@ -155,9 +182,12 @@ func step(dt: float, player_pos: Vector2) -> void:
 		if n.pos.distance_to(player_pos) > RANGE:
 			peds.remove_at(i)
 			continue
-		if n.xw == null:
+		if n.has("path"):
 			n.s += n.sign * n.speed * dt
-			if n.s < 0.0 or n.s > n.len:   # 走到底就回頭
+			if n.s < 0.0 or n.s > n.len:
+				if n.xw != null:
+					peds.remove_at(i)
+					continue
 				n.sign = -n.sign
 				n.s = clampf(n.s, 0.0, n.len)
 			var p: Vector2 = n.path.sample_baked(n.s)
@@ -166,15 +196,14 @@ func step(dt: float, player_pos: Vector2) -> void:
 				n.dir = ahead.normalized()
 			n.pos = p
 		elif not n.moving:
-			n.moving = _signals.state(n.xw.walk) == "G"
+			n.moving = _signals.can_cross(n.xw.walk, n.pos.distance_to(n.target) / n.speed)
 		else:
-			var to: Vector2 = n.target - n.pos
-			if to.length() < 0.3:   # 到對面了，等下一個綠燈再走回去
-				n.moving = false
-				n.target = n.xw.a if n.target == n.xw.b else n.xw.b
-			else:
-				n.dir = to.normalized()
-				n.pos += n.dir * minf(n.speed * dt, to.length())
+			n.pos = n.pos.move_toward(n.target, n.speed * dt)
+			if n.pos == n.target:
+				n.path = n.exit_path
+				n.len = n.path.get_baked_length()
+				n.s = 0.0
+				n.sign = 1.0
 		if n.moving:
 			n.phase += n.speed * dt * 5.0
 	_draw()
@@ -193,12 +222,14 @@ func _draw() -> void:
 			var side := -1.0 if k == 0 else 1.0
 			var hip := Transform3D(Basis(Vector3.RIGHT, side * swing), Vector3(side * 0.09, 0.9, 0))
 			_put("leg", i * 2 + k, body * hip * Transform3D(Basis(), Vector3(0, -0.425, 0)), n.pants)
-			var shoulder := Transform3D(Basis(Vector3.RIGHT, -side * swing), Vector3(side * 0.235, 1.4, 0))
-			_put("arm", i * 2 + k, body * shoulder * Transform3D(Basis(), Vector3(0, -0.26, 0)), n.shirt)
+			var shoulder := Transform3D(Basis(Vector3.RIGHT, -side * swing), Vector3(side * 0.207, 1.37, 0))
+			var arm := body * shoulder * Transform3D(Basis(), Vector3(0, -0.22, 0))
+			_put("arm", i * 2 + k, arm, n.shirt)
+			_put("hand", i * 2 + k, arm, n.skin)
 	for name in _parts:
 		var p: Dictionary = _parts[name]
 		p.mm.buffer = p.buf
-		p.mm.visible_instance_count = peds.size() * (2 if name in ["arm", "leg"] else 1)
+		p.mm.visible_instance_count = peds.size() * (2 if name in ["arm", "hand", "leg"] else 1)
 
 
 func _put(part: String, i: int, xf: Transform3D, color: Color) -> void:

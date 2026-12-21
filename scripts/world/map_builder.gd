@@ -34,6 +34,7 @@ static func build(root: Node3D, m: LaneMap) -> void:
 	plane.subdivide_depth = int(plane.size.y / 40.0)
 	var ground := MeshUtil.box(root, Vector3.ONE, Vector3((g[0] + g[2]) / 2, 0, (g[1] + g[3]) / 2), SIDEWALK)
 	ground.mesh = plane
+	ground.material_override = _paving_mat()
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var asphalt := TiledMesh.new()
 	for r in m.data.roads:
@@ -59,7 +60,28 @@ static func build(root: Node3D, m: LaneMap) -> void:
 
 	_curbs(root, m.data.curbs)
 	_props(root, m.data.curbs)
+	preload("res://scripts/world/road_signs.gd").new().build(root, m)
 	_buildings(root, m.data.buildings)
+
+
+static func _paving_mat() -> StandardMaterial3D:
+	var img := Image.create(128, 128, false, Image.FORMAT_RGB8)
+	img.fill(Color("524f4a"))
+	for row in 8:
+		for col in 5:
+			var x := col * 32 - (row % 2) * 16
+			var tile := Rect2i(x, row * 16, 31, 15).intersection(Rect2i(0, 0, 128, 128))
+			if tile.has_area():
+				var tint := sin(row * 17 + (col % 4) * 11) * 0.045
+				img.fill_rect(tile, SIDEWALK.lightened(tint))
+	img.generate_mipmaps()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.uv1_world_triplanar = true
+	mat.uv1_triplanar = true
+	mat.uv1_scale = Vector3.ONE / 2.4
+	mat.roughness = 1.0
+	return mat
 
 
 ## 瀝青：灰階雜訊調出輕微深淺，世界座標貼圖，接縫看不出來
@@ -72,6 +94,7 @@ static func _asphalt_mat() -> StandardMaterial3D:
 		for x in img.get_width():
 			var k := lerpf(0.85, 1.12, img.get_pixel(x, y).r)
 			img.set_pixel(x, y, ASPHALT * k)
+	img.generate_mipmaps()
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = ImageTexture.create_from_image(img)
 	mat.uv1_triplanar = true
@@ -189,11 +212,18 @@ static func _tree_mesh() -> ArrayMesh:
 	trunk.radial_segments = 5
 	trunk.rings = 1
 	var crown := SphereMesh.new()
-	crown.radius = 1.6
-	crown.height = 2.6
-	crown.radial_segments = 7
-	crown.rings = 3
-	return _compose([[trunk, Vector3(0, 1.3, 0), Color(0.36, 0.27, 0.2)], [crown, Vector3(0, 3.6, 0), Color(0.3, 0.52, 0.28)]])
+	crown.radius = 1.22
+	crown.height = 2.1
+	crown.radial_segments = 6
+	crown.rings = 2
+	var mesh := _compose([[trunk, Vector3(0, 1.3, 0), Color("594132")]])
+	# 三簇樹葉合併成同一個表面，保留每區塊一次繪製樹冠。
+	var leaves := _tool()
+	for center in [Vector3(-0.56, 3.32, 0.12), Vector3(0.6, 3.55, -0.24), Vector3(0.05, 4.32, 0.18)]:
+		leaves.append_from(crown, 0, Transform3D(Basis(), center))
+	leaves.commit(mesh)
+	mesh.surface_set_material(1, MeshUtil.mat(Color("417950")))
+	return mesh
 
 
 ## 台灣常見單臂路燈：灰色燈桿、燈臂伸向車道（區域 +x）

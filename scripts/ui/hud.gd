@@ -19,11 +19,24 @@ var _map: MiniMap
 var _fps: Label
 
 
+static func panel_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("091d30eb")
+	style.border_color = Color("74e5ce")
+	style.border_width_left = 5
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 22
+	style.content_margin_right = 18
+	style.content_margin_top = 12
+	style.content_margin_bottom = 12
+	return style
+
+
 func _ready() -> void:
-	_label = _rich(Vector2(20, -150), Vector2(900, 140))
+	_label = _rich(Vector2(20, -150), Vector2(850, 132))
 	_label.anchor_top = 1.0
 	_label.anchor_bottom = 1.0
-	_help = _rich(Vector2(20, 20), Vector2(760, 260))
+	_help = _rich(Vector2(20, 20), Vector2(850, 310))
 	_help.text = HELP
 	_help.visible = false
 	_hint = Label.new()
@@ -57,7 +70,7 @@ func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
 	r.add_theme_font_size_override("normal_font_size", 20)
 	r.add_theme_font_size_override("bold_font_size", 22)
 	r.add_theme_color_override("default_color", Color.WHITE)
-	r.add_theme_constant_override("outline_size", 6)
+	r.add_theme_stylebox_override("normal", panel_style())
 	r.add_theme_color_override("font_outline_color", Color.BLACK)
 	add_child(r)
 	return r
@@ -92,24 +105,27 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 	if car:
 		parts.append(_ind("前霧", "green", c.fog_front))
 		parts.append(_ind("後霧", "orange", c.fog_rear))
-	parts.append("[color=white]引擎[/color]" if c.engine_on else "[color=red]引擎未發動[/color]")
+	parts.append("[color=white]引擎[/color]" if c.engine_on else "[color=#ff8176]引擎未發動[/color]")
 	parts.append(_ind("手煞車" if car else "腳架", "red", c.parked))
 	if not c.belt:
-		parts.append("[color=red]未繫安全帶[/color]" if car else "[color=red]未戴安全帽[/color]")
+		parts.append("[color=#ff8176]未繫安全帶[/color]" if car else "[color=#ff8176]未戴安全帽[/color]")
 	if c.door_open:
-		parts.append("[color=red]車門開[/color]")
+		parts.append("[color=#ff8176]車門開[/color]")
 	if c.trunk_open:
 		parts.append("[color=yellow]後車廂開[/color]")
 	if c.horn:
 		parts.append("[color=yellow]叭！[/color]")
-	_hint.text = "" if _started else _next_step(v)
+	_hint.text = "" if _started or _help.visible else _next_step(v)
 	if _fps.visible:
 		_fps.text = "FPS %d　繪製 %d　三角形 %dk" % [Engine.get_frames_per_second(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
 	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
-	_label.text = "[b]%d km/h[/b]　車道：%s\n%s\n[color=gray]F1 按鍵說明　Enter 停妥後結算（測試模式：所有違規都會記錄）[/color]" % [
-		roundi(absf(v.speed) * 3.6), lane_txt, "  ".join(parts)]
+	var direction := "[color=#ffcc70]倒車[/color]" if v.speed < -0.05 else ""
+	var display := "[font_size=30][b]%d[/b][/font_size] km/h　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]F1 按鍵說明　Enter 停妥後結算（測試模式：所有違規都會記錄）[/color]" % [
+		roundi(absf(v.speed) * 3.6), direction, lane_txt, "  ".join(parts)]
+	if _label.text != display:
+		_label.text = display
 
 
 ## 開場提示：依序帶玩家完成上路前的動作，只顯示下一步
@@ -131,4 +147,4 @@ func _next_step(v: Vehicle) -> String:
 
 
 func _ind(text: String, color: String, on: bool) -> String:
-	return "[color=%s]%s[/color]" % [color if on else "#444444", text]
+	return "[color=%s]%s[/color]" % [color if on else "#8599ab", text]
