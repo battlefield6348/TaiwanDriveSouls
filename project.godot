@@ -9,5 +9,9 @@ config/features=PackedStringArray("4.8")
 window/size/viewport_width=1600
 window/size/viewport_height=900
 
+[gui]
+
+theme/custom_font="res://fonts/default_font.tres"
+
 [rendering]
 renderer/rendering_method="forward_plus"
