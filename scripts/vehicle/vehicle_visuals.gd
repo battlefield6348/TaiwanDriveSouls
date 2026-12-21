@@ -17,6 +17,8 @@ const SEATS_BACK := 0.32   # 模型前座離儀表板太近（眼睛會在椅背
 const WHEEL_BACK := 0.1    # 方向盤往駕駛拉近（模型座標）
 const BODY_SCALE := Vector3(1.2, 1.115, 1.765)
 const WHEEL_R := 0.34
+const SCOOTER_WHEEL_R := 0.22
+const SCOOTER_AXLES := [[Vector3(0, 0.22, -0.62), true], [Vector3(0, 0.22, 0.6), false]]   # [輪軸位置, 前輪]
 const PAINT := Color(0.88, 0.37, 0.27)   # 對照 Kenney 色票的車身紅
 const SKIRT := Color(0.42, 0.43, 0.51)
 const LINER := Color(0.6, 0.58, 0.55)
@@ -112,8 +114,28 @@ static func _sedan_trim(m: Profile) -> void:
 		m.tube(TRIM, Vector3(side*0.881,0.401,-0.911), Vector3(side*0.881,0.401,0.911), 0.026, 0.026)
 
 
-## NPC 用：把 Kenney 車型（車身＋四輪）烘成單一網格，比例與玩家車相同，給 MultiMesh 一次畫完
-static func bake_car(scene: PackedScene) -> ArrayMesh:
+## 單一輪胎（軸朝 x），NPC 的輪子用 MultiMesh 另外畫才能轉動
+static func wheel(r: float, width: float) -> ArrayMesh:
+	var m := Profile.new()
+	_wheel_mesh(m, Vector3.ZERO, r, width)
+	return m.finish()
+
+
+## 車型四個輪子的輪軸位置（車頭朝 -z）：[[位置, 前輪], ...]
+static func car_axles(scene: PackedScene) -> Array:
+	var model: Node3D = scene.instantiate()
+	var turn := Basis(Vector3.UP, PI)
+	var out := []
+	for n in model.get_children():
+		if n.name.begins_with("wheel-"):
+			out.append([turn * _axle(n.position), n.name.begins_with("wheel-front")])
+	model.free()
+	return out
+
+
+## NPC 用：把 Kenney 車型（車身＋四輪）烘成單一網格，比例與玩家車相同，給 MultiMesh 一次畫完；
+## with_wheels 為 false 時不含輪子（輪子另外畫）
+static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
 	var model: Node3D = scene.instantiate()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -126,7 +148,8 @@ static func bake_car(scene: PackedScene) -> ArrayMesh:
 		if not n is MeshInstance3D:
 			continue
 		if n.name.begins_with("wheel-"):
-			_wheel_mesh(wheels, turn * _axle(n.position), WHEEL_R, 0.113)
+			if with_wheels:
+				_wheel_mesh(wheels, turn * _axle(n.position), WHEEL_R, 0.113)
 			continue
 		var xf := Transform3D(Basis.from_scale(BODY_SCALE), Vector3.ZERO) * (n as Node3D).transform
 		for i in n.mesh.get_surface_count():
@@ -139,14 +162,14 @@ static func bake_car(scene: PackedScene) -> ArrayMesh:
 
 
 ## 玩家、重播與 NPC 共用車殼。只有 NPC 烘入固定車燈。
-static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := true, fixed_lights := true) -> ArrayMesh:
+static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := true, fixed_lights := true, with_wheels := true) -> ArrayMesh:
 	var m := Profile.new()
 	var dark := Color("202431")
 	var metal := Color("98a6b0")
 	var rubber := Color("161822")
-	for z in [-0.62, 0.6]:
-		var center := Vector3(0,0.22,z)
-		_wheel_mesh(m, center, 0.22, 0.063)
+	if with_wheels:
+		for a in SCOOTER_AXLES:
+			_wheel_mesh(m, a[0], SCOOTER_WHEEL_R, 0.063)
 	m.profile(paint, Vector3.ZERO, [[0.3,0.14,0.29,0.38],[0.51,0.24,0.37,0.44],[0.71,0.277,0.455,0.411],[0.8,0.2,0.37,0.39]], 14)
 	m.profile(dark, Vector3.ZERO, [[0.76,0.213,0.392,0.38],[0.82,0.224,0.397,0.38],[0.87,0.19,0.34,0.38]], 14)
 	m.profile(paint, Vector3.ZERO, [[0.235,0.188,0.49,-0.115],[0.32,0.246,0.54,-0.1],[0.36,0.224,0.51,-0.1]])
@@ -388,8 +411,15 @@ func _cluster(p: Node3D) -> void:
 
 func _scooter(p: Node3D, interior: bool) -> void:
 	var shell := MeshInstance3D.new()
-	shell.mesh = bake_scooter(PAINT, Color("345275"), Color.TRANSPARENT, not interior, false)
+	shell.mesh = bake_scooter(PAINT, Color("345275"), Color.TRANSPARENT, not interior, false, false)
 	p.add_child(shell)
+	var tire := wheel(SCOOTER_WHEEL_R, 0.063)
+	for a in SCOOTER_AXLES:   # 輪子獨立節點，才能滾動、前輪轉向
+		var w := MeshInstance3D.new()
+		w.mesh = tire
+		w.position = a[0]
+		p.add_child(w)
+		_wheels.append({"node": w, "front": a[1]})
 	if not interior:
 		var gear := Profile.new()
 		_add_helmet(gear, Color("eeeae1"))
@@ -429,7 +459,7 @@ func apply(snap: Dictionary) -> void:
 	_last_t = snap.t
 	var sp: Dictionary = Vehicle.SPECS[snap.kind]
 	var s: float = snap.get("steer", 0.0)
-	_spin += snap.speed / WHEEL_R * dt
+	_spin += snap.speed / (WHEEL_R if snap.kind == "car" else SCOOTER_WHEEL_R) * dt
 	for w in _wheels:
 		w.node.rotation = Vector3(-_spin, s * sp.lock if w.front else 0.0, 0)
 	if _wheel:

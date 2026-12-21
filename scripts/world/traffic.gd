@@ -46,6 +46,9 @@ var _next_id := 0
 var _car_pick: Array = []  # 依出現比例展開的車型索引
 var _scooter_kinds: Array = []
 var _waits: Array = []     # 待轉區：{pos, dir, group, exit: 車道索引}
+var _tires: Array = []     # 輪子 MultiMesh：[汽車輪, 機車輪]，各 {mm, buf, r}
+const WHEELBASE := {false: 2.7, true: 1.3}   # 由行駛曲率推前輪轉向角用
+const MAX_STEER := 0.6
 const TWO_STAGE_P := 0.4   # 有待轉區的車道，機車選擇兩段式左轉的機率
 
 
@@ -85,16 +88,23 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 	for i in _lane.size():
 		_next.append(_options(i, by_start))
 	for model in CAR_MODELS:
-		var mesh := VehicleVisuals.bake_car(load("res://assets/vehicles/%s.glb" % model))
-		var box := mesh.get_aabb()
+		var scene: PackedScene = load("res://assets/vehicles/%s.glb" % model)
+		var mesh := VehicleVisuals.bake_car(scene, false)
+		var box := VehicleVisuals.bake_car(scene).get_aabb()   # 半寬半長含輪子
 		for k in CAR_MODELS[model]:
 			_car_pick.append(_kinds.size())
 		_add_kind(mesh, Vector2(box.size.x / 2, box.size.z / 2), MAX_CARS, false)
+		_kinds[-1].axles = VehicleVisuals.car_axles(scene)
 		_kinds[-1].name = MODEL_NAMES[model]
 	for c in SCOOTERS:
 		_scooter_kinds.append(_kinds.size())
-		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2]), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
+		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
 		_kinds[-1].name = "機車"
+		_kinds[-1].axles = VehicleVisuals.SCOOTER_AXLES
+	for t in [[VehicleVisuals.WHEEL_R, 0.113, MAX_CARS * 4], [VehicleVisuals.SCOOTER_WHEEL_R, 0.063, MAX_SCOOTERS * 2]]:
+		var buf := PackedFloat32Array()
+		buf.resize(t[2] * 12)
+		_tires.append({"mm": MeshUtil.multimesh(self, VehicleVisuals.wheel(t[0], t[1]), t[2]), "buf": buf, "r": t[0]})
 
 
 func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
@@ -220,7 +230,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": 0.9 if scooter else 0.0,
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
-		"go": false, "halt": 0.0, "two": 0,
+		"go": false, "halt": 0.0, "two": 0, "spin": 0.0, "steer": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0}
 	_next_id += 1
 	_choose(n)
@@ -309,7 +319,9 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		if not _advance(n):
 			npcs.remove_at(i)
 			continue
+		var yaw0 := atan2(-n.dir.x, -n.dir.y)
 		_place(n)
+		_roll_wheels(n, angle_difference(yaw0, atan2(-n.dir.x, -n.dir.y)), n.speed * dt, dt)
 	_draw()
 
 
@@ -406,6 +418,15 @@ func _cross_clear(n: Dictionary, me: int, obs: Array) -> bool:
 	return true
 
 
+## 輪子滾動角度依行駛距離累計；前輪轉向角由這一幀的轉向量（曲率 × 軸距）推算並平滑
+func _roll_wheels(n: Dictionary, dyaw: float, ds: float, dt: float) -> void:
+	n.spin = fmod(n.spin + ds / _tires[1 if n.scooter else 0].r, TAU)
+	var want := 0.0
+	if ds > 0.005:
+		want = clampf(atan(dyaw / ds * WHEELBASE[n.scooter]), -MAX_STEER, MAX_STEER)
+	n.steer = lerpf(n.steer, want, minf(1.0, dt * 8.0))
+
+
 static func _stop_speed(dist: float) -> float:
 	return sqrt(2.0 * BRAKE * maxf(dist, 0.0))
 
@@ -482,6 +503,7 @@ func _draw() -> void:
 	var counts := []
 	counts.resize(_kinds.size())
 	counts.fill(0)
+	var tire_counts := [0, 0]
 	for n in npcs:
 		var k: Dictionary = _kinds[n.kind]
 		var c: int = counts[n.kind]
@@ -489,11 +511,22 @@ func _draw() -> void:
 			continue
 		var yaw := atan2(-n.dir.x, -n.dir.y)
 		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, n.roll)   # 倒地時繞車身縱軸翻倒
-		MeshUtil.mm_put(k.buf, c, Transform3D(basis, Vector3(n.pos.x, 0.35 * sin(n.roll), n.pos.y)))
+		var body := Transform3D(basis, Vector3(n.pos.x, 0.35 * sin(n.roll), n.pos.y))
+		MeshUtil.mm_put(k.buf, c, body)
 		counts[n.kind] = c + 1
+		var t: int = 1 if n.scooter else 0
+		for a in k.axles:   # 與玩家車相同：先繞 y 轉向，再繞輪軸 x 滾動
+			if tire_counts[t] >= _tires[t].mm.instance_count:
+				break
+			var wb := Basis(Vector3.UP, n.steer if a[1] else 0.0) * Basis(Vector3.RIGHT, -n.spin)
+			MeshUtil.mm_put(_tires[t].buf, tire_counts[t], body * Transform3D(wb, a[0]))
+			tire_counts[t] += 1
 	for i in _kinds.size():
 		_kinds[i].mm.buffer = _kinds[i].buf
 		_kinds[i].mm.visible_instance_count = counts[i]
+	for t in 2:
+		_tires[t].mm.buffer = _tires[t].buf
+		_tires[t].mm.visible_instance_count = tire_counts[t]
 
 
 ## 玩家車身（中心、車頭方向、半寬半長）撞到的 NPC 車，沒有回傳空字典
@@ -556,12 +589,13 @@ func poses() -> PackedFloat32Array:
 	return out
 
 
-## 重播用：目前畫面上所有 NPC 車的位置
+## 重播用：目前畫面上所有 NPC 車（車身各車型、再接兩種輪子）的位置
 func snapshot() -> Array:
-	return _kinds.map(func(k): return [k.mm.visible_instance_count, k.buf.duplicate()])
+	return (_kinds + _tires).map(func(k): return [k.mm.visible_instance_count, k.buf.duplicate()])
 
 
 func show_snapshot(snap: Array) -> void:
-	for i in _kinds.size():
-		_kinds[i].mm.buffer = snap[i][1]
-		_kinds[i].mm.visible_instance_count = snap[i][0]
+	var all := _kinds + _tires
+	for i in mini(all.size(), snap.size()):
+		all[i].mm.buffer = snap[i][1]
+		all[i].mm.visible_instance_count = snap[i][0]

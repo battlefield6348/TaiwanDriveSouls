@@ -438,7 +438,8 @@ func test_traffic(path: String) -> void:
 			odo += n.speed / 60
 		for n in t.npcs:
 			var g: String = t._lane[n.lane].group
-			if n.link and n.s < n.speed / 60 + 0.01 and g != "" and sig.state(g) == "R":
+			# 從待轉區駛出（two == 3）看的是橫向綠燈，所屬車道仍是原方向，不算
+			if n.link and n.two != 3 and n.s < n.speed / 60 + 0.01 and g != "" and sig.state(g) == "R":
 				red_runs += 1
 		if f % 30 == 0:
 			for a in t.npcs.size():
