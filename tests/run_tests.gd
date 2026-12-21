@@ -22,6 +22,7 @@ func _initialize() -> void:
 	for path in CITY_MAPS:
 		test_city_map(path)
 		test_traffic(path)
+	test_rear_traffic("res://maps/city_1.json")
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -406,6 +407,61 @@ func test_city_map(path: String) -> void:
 
 
 # ---------- NPC ----------
+
+## 玩家停在車道中：後車閃燈按喇叭後換道繞過；玩家急煞：跟太近的後車追撞，保持距離的不會
+func test_rear_traffic(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var lane := -1
+	for i in t._lane.size():   # 找一條又長又直、有左側同向車道的最外側車道
+		var l: Dictionary = t._lane[i]
+		if l.n >= 2 and l.i == l.n - 1 and l.len > 150.0 and l.start.distance_to(l.end) > l.len - 1.0:
+			lane = i
+			break
+	check(lane >= 0, "應找得到測試用的直線多車道")
+	var c: Curve2D = t._lane[lane].curve
+	var dir: Vector2 = t._lane[lane].start_dir
+	var me := {"pos": c.sample_baked(70.0), "dir": dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
+	t._spawn(lane, 40.0, false)
+	var n: Dictionary = t.npcs[0]
+	n.tailgate = false
+	var honked := false
+	for f in 900:   # 15 秒
+		t.step(1.0 / 60, me, PackedVector2Array())
+		honked = honked or n.flash > 0.0
+		t.npcs = t.npcs.filter(func(x): return x.id == n.id)   # 只留這台，避免補進來的車干擾
+	check(honked, "被擋住的後車應閃燈按喇叭")
+	check(n.lane != lane, "後車應換到隔壁車道繞過")
+	check((n.pos - me.pos).dot(dir) > 0.0, "後車換道後應開過玩家（相對位置 %.1f）" % (n.pos - me.pos).dot(dir))
+	check(t.take_rear_end().is_empty(), "換道繞過不應追撞")
+	for tailgate in [true, false]:
+		t.npcs.clear()
+		t._lead_hist.clear()
+		me.speed = 12.0
+		me.pos = c.sample_baked(40.0)
+		t._spawn(lane, 30.0, false)
+		var b: Dictionary = t.npcs[0]
+		b.s = 40.0 - 2.25 - b.half.y - 2.0   # 車型隨機，依車長放在玩家後方 2m
+		t._place(b)
+		b.tailgate = tailgate
+		b.speed = 12.0
+		b.vmax = 14.0
+		var hit := false
+		for f in 300:   # 前 2 秒同速前進，再用玩家的煞車力道（15m/s²）急煞
+			if f > 120:
+				me.speed = maxf(0.0, me.speed - 15.0 / 60)
+			me.pos += dir * me.speed / 60
+			t.step(1.0 / 60, me, PackedVector2Array())
+			t.npcs = t.npcs.filter(func(x): return x.id == b.id)
+			var rear := t.take_rear_end()   # 每幀都要取走，不能放在 or 後面被短路
+			hit = hit or not rear.is_empty()
+		check(hit == tailgate, "急煞時%s的後車%s追撞" % ["跟太近" if tailgate else "保持距離", "應" if tailgate else "不應"])
+	t.free()
+	sig.free()
+
 
 func test_traffic(path: String) -> void:
 	var m := LaneMap.load_json(path)

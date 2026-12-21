@@ -3,6 +3,8 @@ extends Node3D
 ## NPC 汽車與機車：沿車道行駛（含對向車道），路口依所在車道選直行或轉彎（左轉走最左道、
 ## 右轉走最右道），看號誌、跟車，前方有車、行人或玩家就減速停下。
 ## 只在玩家附近模擬，太遠就回收、再到別處補；同車型用一個 MultiMesh 畫。
+## 被玩家擋在後面會閃大燈、按喇叭，旁邊同向車道有空檔就打方向燈換道繞過；
+## 跟玩家跟太近的車看到玩家煞車要反應時間，玩家急煞可能被追撞。
 
 const RANGE := 260.0       # 離玩家超過就回收
 const SPAWN_MIN := 80.0    # 行駛中補車不在眼前憑空出現
@@ -31,6 +33,13 @@ const CROSS_LOOK := 25.0   # 支線道起步前看路口多遠內有沒有車
 const GIVE_UP := 8.0       # 等太久就硬切（避免整個路口卡死）
 const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
 const STUCK := 8.0         # 在路口內互卡超過這麼久就暫時忽略其他 NPC
+const REACT := 0.8         # 看到玩家減速到開始反應的時間
+const TAILGATE := 0.25     # 跟車太近的駕駛比例
+const ANNOY := 2.0         # 被玩家擋住停下幾秒開始閃燈按喇叭
+const PASS := 3.5          # 被擋幾秒開始找空檔換道
+const HONK_GAP := 4.0
+const SHIFT_SPEED := 1.2   # 換道時橫移速度 m/s
+const AMBER := Color(1, 0.6, 0.1)
 
 var npcs: Array = []
 var _map: LaneMap
@@ -43,6 +52,13 @@ var _nearby: Array = []    # 玩家附近的車道索引
 var _refresh := 0.0
 var _kinds: Array = []     # 車型：{mm, buf, half, scooter, name}
 var _next_id := 0
+var _by_slot := {}         # "路段方向:車道序" -> 車道索引，換道找隔壁車道用
+var _player := {}          # 本幀玩家 {pos, dir, half, speed}
+var _lead_hist := PackedFloat32Array()   # 玩家近 REACT 秒的車速，後車照延遲後的車速反應
+var _rear_end: Dictionary = {}
+var _player_obs := 0       # 玩家在障礙物清單裡的位置（迴圈中會回收 NPC，不能用 npcs.size()）
+var _lamps: Dictionary     # 閃大燈與方向燈：{mm, buf}
+var _horns: Array = []     # AudioStreamPlayer3D
 var _car_pick: Array = []  # 依出現比例展開的車型索引
 var _scooter_kinds: Array = []
 var _waits: Array = []     # 待轉區：{pos, dir, group, exit: 車道索引}
@@ -72,6 +88,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
 			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
 		_ids[d.id] = i
+		_by_slot["%s:%d" % [key, int(d.i)]] = i
 		if not by_start.has(d.j0):
 			by_start[d.j0] = []
 		by_start[d.j0].append(i)
@@ -105,6 +122,23 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		var buf := PackedFloat32Array()
 		buf.resize(t[2] * 12)
 		_tires.append({"mm": MeshUtil.multimesh(self, VehicleVisuals.wheel(t[0], t[1]), t[2]), "buf": buf, "r": t[0]})
+	var lamp_mat := StandardMaterial3D.new()
+	lamp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lamp_mat.vertex_color_use_as_albedo = true
+	var box := BoxMesh.new()
+	box.material = lamp_mat
+	var lamp_count := (MAX_CARS + MAX_SCOOTERS) * 2
+	var lamp_buf := PackedFloat32Array()
+	lamp_buf.resize(lamp_count * 16)
+	_lamps = {"mm": MeshUtil.multimesh(self, box, lamp_count, true), "buf": lamp_buf}
+	var horn := _horn_sound()
+	for k in 3:
+		var a := AudioStreamPlayer3D.new()
+		a.stream = horn
+		a.unit_size = 12.0
+		a.max_distance = 120.0
+		add_child(a)
+		_horns.append(a)
 
 
 func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
@@ -231,7 +265,9 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
 		"go": false, "halt": 0.0, "two": 0, "spin": 0.0, "steer": 0.0,
-		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0}
+		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0,
+		"side0": 0.9 if scooter else 0.0, "tailgate": not scooter and randf() < TAILGATE, "by_player": false,
+		"annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0}
 	_next_id += 1
 	_choose(n)
 	_place(n)
@@ -274,8 +310,12 @@ func _place(n: Dictionary) -> void:
 	n.pos = p + Vector2(-n.dir.y, n.dir.x) * n.side
 
 
-## player：{pos, dir, half}；peds：行人位置
+## player：{pos, dir, half, speed}；peds：行人位置
 func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
+	_player = player
+	_lead_hist.append(player.get("speed", 0.0))
+	if _lead_hist.size() > int(REACT / maxf(dt, 0.001)):
+		_lead_hist.remove_at(0)
 	_refresh -= dt
 	if _refresh <= 0.0:
 		_refresh = 1.0
@@ -285,6 +325,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	var obs: Array = []
 	for n in npcs:
 		obs.append([n.pos, n.half, n])
+	_player_obs = obs.size()
 	obs.append([player.pos, player.half, null])
 	for p in peds:
 		obs.append([p, Vector2(0.3, 0.3), null])
@@ -320,8 +361,13 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			npcs.remove_at(i)
 			continue
 		var yaw0 := atan2(-n.dir.x, -n.dir.y)
+		n.side = move_toward(n.side, n.side0, SHIFT_SPEED * dt)
+		_react_to_player(n, dt)
 		_place(n)
 		_roll_wheels(n, angle_difference(yaw0, atan2(-n.dir.x, -n.dir.y)), n.speed * dt, dt)
+		if _rear_end.is_empty() and n.speed > 1.0 and (player.pos - n.pos).dot(n.dir) > 0.0 \
+				and Geom.obb_overlap(n.pos, n.dir, n.half, player.pos, player.dir, player.half):
+			_rear_end = n
 	_draw()
 
 
@@ -348,6 +394,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 				want = minf(want, _stop_speed(left - 1.0))
 		want = minf(want, _yield_speed(n, me, obs, left))
 	var right := Vector2(-n.dir.y, n.dir.x)
+	n.by_player = false
 	for j in obs.size():
 		if j == me:
 			continue
@@ -371,9 +418,21 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			continue
 		if absf(rel.dot(right)) > n.half.x + o[1].x + 0.3:
 			continue
+		if j == _player_obs:   # 玩家：照 REACT 秒前的車速跟車，跟太近的人急煞時會來不及
+			var lead: float = maxf(0.0, _lead_hist[0] * _player.dir.dot(n.dir)) if not _lead_hist.is_empty() else 0.0
+			var margin: float = 0.6 if n.tailgate else 2.0 + 1.5 * n.speed   # 一般駕駛約 1.5 秒車距
+			var gap: float = along - n.half.y - o[1].y - margin
+			# 距離不夠就比前車慢一點把距離拉開；夠的話照「前車速度＋剩餘距離煞得住」的車速跟
+			var v_follow := sqrt(lead * lead + 2.0 * HARD_BRAKE * gap) if gap >= 0.0 else maxf(0.0, lead + gap)
+			if v_follow < want:
+				want = v_follow
+				n.by_player = true
+				n.jam = false
+			continue
 		var v := _stop_speed(along - n.half.y - o[1].y - 2.0)
 		if v < want:
 			want = v
+			n.by_player = false
 			n.jam = other != null and (n.link or other.link)   # 路口內互卡才算，紅燈前排隊不算
 	return want
 
@@ -425,6 +484,111 @@ func _roll_wheels(n: Dictionary, dyaw: float, ds: float, dt: float) -> void:
 	if ds > 0.005:
 		want = clampf(atan(dyaw / ds * WHEELBASE[n.scooter]), -MAX_STEER, MAX_STEER)
 	n.steer = lerpf(n.steer, want, minf(1.0, dt * 8.0))
+
+
+## 被玩家擋住停下：閃大燈、按喇叭，再久就找隔壁同向車道換過去
+func _react_to_player(n: Dictionary, dt: float) -> void:
+	n.flash = maxf(0.0, n.flash - dt)
+	n.blink = maxf(0.0, n.blink - dt)
+	n.honk = maxf(0.0, n.honk - dt)
+	if not n.by_player or n.speed > 1.0 or _player.get("speed", 0.0) > 1.0:
+		n.annoy = 0.0
+		return
+	n.annoy += dt
+	if n.annoy > ANNOY and n.honk <= 0.0:
+		n.honk = HONK_GAP
+		n.flash = 1.2
+		_play_horn(n.pos)
+	if n.annoy > PASS and not n.link and absf(n.side - n.side0) < 0.1:
+		_change_lane(n)
+
+
+func _change_lane(n: Dictionary) -> void:
+	var l: Dictionary = _lane[n.lane]
+	for di in [1, -1]:   # 先往外側（右）再往內側
+		var k = _by_slot.get("%s:%d" % [l.key, l.i + di])
+		if k == null:
+			continue
+		var c: Curve2D = _lane[k].curve
+		var s2 := c.get_closest_offset(n.pos)
+		if _lane[k].len - s2 < 25.0 or not _lane_clear(k, s2):
+			continue
+		var p := c.sample_baked(s2)
+		var d := (c.sample_baked(minf(s2 + 1.0, _lane[k].len)) - p).normalized()
+		n.side = (n.pos - p).dot(Vector2(-d.y, d.x))   # 從目前位置橫移過去
+		n.lane = k
+		n.curve = c
+		n.len = _lane[k].len
+		n.s = s2
+		n.annoy = 0.0
+		n.blink = 3.0
+		n.blink_dir = di
+		_choose(n)
+		return
+
+
+## 隔壁車道在 s 前後有沒有空檔（其他 NPC 與玩家都算）
+func _lane_clear(k: int, s: float) -> bool:
+	for o in npcs:
+		if o.lane == k and not o.link and o.s > s - 12.0 and o.s < s + 15.0:
+			return false
+	var c: Curve2D = _lane[k].curve
+	var ps := c.get_closest_offset(_player.pos)
+	return not (c.sample_baked(ps).distance_to(_player.pos) < 2.5 and ps > s - 12.0 and ps < s + 15.0)
+
+
+## 這一幀是否有 NPC 追撞玩家（取走後清空）
+func take_rear_end() -> Dictionary:
+	var n := _rear_end
+	_rear_end = {}
+	return n
+
+
+## 被玩家擋住、已經在按喇叭的後車
+func blocked_behind() -> Dictionary:
+	for n in npcs:
+		if n.annoy > ANNOY and not n.crashed:
+			return n
+	return {}
+
+
+## 玩家正後方 dist 公尺內最近的 NPC 車
+func follower(pos: Vector2, dir: Vector2, dist: float) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := dist
+	for n in npcs:
+		var rel: Vector2 = pos - n.pos
+		var along := rel.dot(dir)
+		if along > 0.0 and along < best_d and absf(rel.dot(Vector2(-dir.y, dir.x))) < 1.8 and n.dir.dot(dir) > 0.8:
+			best = n
+			best_d = along
+	return best
+
+
+func _play_horn(at: Vector2) -> void:
+	for a in _horns:
+		if not a.playing:
+			a.global_position = Vector3(at.x, 1.0, at.y)
+			a.play()
+			return
+
+
+## 兩個音高的汽車喇叭聲，程式產生，不用音檔
+static func _horn_sound() -> AudioStreamWAV:
+	var rate := 22050
+	var data := PackedByteArray()
+	var n := int(rate * 0.5)
+	data.resize(n * 2)
+	for i in n:
+		var t := float(i) / rate
+		var env := minf(1.0, minf(t / 0.02, (0.5 - t) / 0.05))
+		var v := tanh(2.5 * (sin(TAU * 415.0 * t) + sin(TAU * 523.0 * t))) * 0.35 * env
+		data.encode_s16(i * 2, int(v * 32767))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	return w
 
 
 static func _stop_speed(dist: float) -> float:
@@ -527,6 +691,31 @@ func _draw() -> void:
 	for t in 2:
 		_tires[t].mm.buffer = _tires[t].buf
 		_tires[t].mm.visible_instance_count = tire_counts[t]
+	_draw_lamps()
+
+
+## 閃大燈（車頭兩盞白燈，每 0.15 秒亮暗）與換道方向燈（車頭車尾琥珀色，每 0.4 秒）
+func _draw_lamps() -> void:
+	var count := 0
+	var cap: int = _lamps.mm.instance_count
+	for n in npcs:
+		var yaw := atan2(-n.dir.x, -n.dir.y)
+		var body := Transform3D(Basis(Vector3.UP, yaw), Vector3(n.pos.x, 0, n.pos.y))
+		var hx: float = n.half.x - 0.2
+		var hy: float = n.half.y + 0.02
+		var y := 1.0 if n.scooter else 0.62
+		if n.flash > 0.0 and fmod(n.flash, 0.3) > 0.15:
+			for sx in ([0.0] if n.scooter else [-hx, hx]):
+				if count < cap:
+					MeshUtil.mm_put(_lamps.buf, count, body * Transform3D(Basis.from_scale(Vector3(0.3, 0.14, 0.05)), Vector3(sx, y, -hy)), Color(1, 1, 0.92))
+					count += 1
+		if n.blink > 0.0 and fmod(n.blink, 0.8) > 0.4:
+			for z in [-hy, hy]:
+				if count < cap:
+					MeshUtil.mm_put(_lamps.buf, count, body * Transform3D(Basis.from_scale(Vector3(0.14, 0.12, 0.05)), Vector3(n.blink_dir * (n.half.x - 0.05), y, z)), AMBER)
+					count += 1
+	_lamps.mm.buffer = _lamps.buf
+	_lamps.mm.visible_instance_count = count
 
 
 ## 玩家車身（中心、車頭方向、半寬半長）撞到的 NPC 車，沒有回傳空字典
@@ -589,13 +778,13 @@ func poses() -> PackedFloat32Array:
 	return out
 
 
-## 重播用：目前畫面上所有 NPC 車（車身各車型、再接兩種輪子）的位置
+## 重播用：目前畫面上所有 NPC 車（車身各車型、再接兩種輪子，最後一筆是車燈）的位置
 func snapshot() -> Array:
-	return (_kinds + _tires).map(func(k): return [k.mm.visible_instance_count, k.buf.duplicate()])
+	return (_kinds + _tires + [_lamps]).map(func(k): return [k.mm.visible_instance_count, k.buf.duplicate()])
 
 
 func show_snapshot(snap: Array) -> void:
-	var all := _kinds + _tires
+	var all: Array = _kinds + _tires + [_lamps]
 	for i in mini(all.size(), snap.size()):
 		all[i].mm.buffer = snap[i][1]
 		all[i].mm.visible_instance_count = snap[i][0]
