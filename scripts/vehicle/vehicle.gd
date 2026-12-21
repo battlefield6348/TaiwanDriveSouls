@@ -7,16 +7,16 @@ signal moved(prev: Dictionary, cur: Dictionary)
 
 const SPECS := {
 	"car": {"max": 22.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "steer": 1.4, "rev_max": 4.0,
-		"size": Vector3(1.8, 1.45, 4.5), "eye": Vector3(-0.37, 1.2, 0.05)},
+		"size": Vector3(1.8, 1.45, 4.5), "eye": Vector3(-0.37, 1.2, 0.25)},
 	"scooter": {"max": 16.0, "accel": 5.0, "brake": 13.0, "drag": 1.5, "steer": 2.0, "rev_max": 0.0,
 		"size": Vector3(0.6, 1.2, 1.75), "eye": Vector3(0, 1.5, 0.3)},
 }
 # 後照鏡：鏡面位置、鏡面大小、取景相機位置、取景朝向（PI＝正後方）
 const MIRRORS := {
 	"car": [
-		{"quad": Vector3(-1.0, 1.05, -0.84), "size": Vector2(0.2, 0.13), "cam": Vector3(-1.0, 1.05, -0.9), "yaw": PI - 0.12},
-		{"quad": Vector3(1.0, 1.05, -0.84), "size": Vector2(0.2, 0.13), "cam": Vector3(1.0, 1.05, -0.9), "yaw": PI + 0.12},
-		{"quad": Vector3(0, 1.42, -0.5), "size": Vector2(0.26, 0.07), "cam": Vector3(0, 1.3, 1.45), "yaw": PI},
+		{"quad": Vector3(-0.95, 0.96, -0.79), "size": Vector2(0.18, 0.11), "cam": Vector3(-1.0, 1.0, -0.9), "yaw": PI - 0.12},
+		{"quad": Vector3(0.95, 0.96, -0.79), "size": Vector2(0.18, 0.11), "cam": Vector3(1.0, 1.0, -0.9), "yaw": PI + 0.2},
+		{"quad": Vector3(0, 1.32, -0.3), "size": Vector2(0.26, 0.07), "cam": Vector3(0, 1.3, 1.45), "yaw": PI},
 	],
 	"scooter": [
 		{"quad": Vector3(-0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "cam": Vector3(-0.3, 1.34, -0.55), "yaw": PI - 0.1},
@@ -35,6 +35,7 @@ var cam: Camera3D
 var clock := 0.0
 var _brake_light := false
 var _rev_armed := false
+var _steer_input := 0.0
 var _mirrors: Array = []   # {vp, cam, marker}
 
 
@@ -51,11 +52,11 @@ func _ready() -> void:
 	cs.shape = shape
 	cs.position.y = spec.size.y / 2 + 0.15   # 底部離地，可壓過緣石
 	add_child(cs)
-	visuals = VehicleVisuals.build(self, kind)
+	visuals = VehicleVisuals.build(self, kind, true)
 	cam = Camera3D.new()
 	cam.position = spec.eye
 	cam.near = 0.05
-	cam.fov = 75
+	cam.fov = 78   # 座位往後移、視野放寬，右後照鏡才看得到
 	add_child(cam)
 	cam.current = true
 	for m in MIRRORS[kind]:
@@ -147,6 +148,7 @@ func _physics_process(dt: float) -> void:
 	var gas := _key(KEY_W)
 	var brake := _key(KEY_S)
 	var steer := (1.0 if _key(KEY_A) else 0.0) - (1.0 if _key(KEY_D) else 0.0)
+	_steer_input = steer
 	controls.horn = _key(KEY_H)
 	var can_drive := controls.engine_on and not controls.parked and not controls.door_open
 	# 倒車：停住後「放開 S 再按住」才倒，避免紅燈踩著煞車就往後退
@@ -186,5 +188,5 @@ func snapshot() -> Dictionary:
 		"half_len": spec.size.z / 2, "turn": controls.turn, "turn_age": controls.turn_age,
 		"hazard": controls.hazard, "fog_front": controls.fog_front, "fog_rear": controls.fog_rear,
 		"high": controls.high_beam(), "brake": _brake_light, "reverse": speed < -0.05,
-		"engine": controls.engine_on, "belt": controls.belt,
+		"engine": controls.engine_on, "belt": controls.belt, "parked": controls.parked, "steer": _steer_input,
 	}
