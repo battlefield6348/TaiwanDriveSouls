@@ -1,0 +1,28 @@
+# 用法（在專案根目錄）：
+#   docker compose -f docker/compose.yml run --rm test     # 跑測試
+#   docker compose -f docker/compose.yml run --rm export   # 匯出網頁版到 build/web
+#   docker compose -f docker/compose.yml up -d web         # http://localhost:8080
+services:
+  test:
+    build: .
+    image: taiwandrivesouls-godot:4.8
+    volumes: [ "..:/project" ]
+    command: >
+      sh -c "godot --headless --path . --import &&
+             godot --headless --path . --script res://tests/run_tests.gd &&
+             godot --headless --path . --script res://tests/smoke_test.gd"
+
+  export:
+    build: .
+    image: taiwandrivesouls-godot:4.8
+    volumes: [ "..:/project" ]
+    command: >
+      sh -c "godot --headless --path . --import &&
+             mkdir -p build/web &&
+             godot --headless --path . --export-release Web build/web/index.html &&
+             test -f build/web/index.wasm"
+
+  web:
+    image: nginx:alpine
+    ports: [ "8080:80" ]
+    volumes: [ "../build/web:/usr/share/nginx/html:ro" ]
