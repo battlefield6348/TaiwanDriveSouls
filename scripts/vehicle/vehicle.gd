@@ -103,6 +103,10 @@ func stopped() -> bool:
 func _unhandled_input(e: InputEvent) -> void:
 	if not input_enabled:
 		return
+	# 瀏覽器只允許在點擊後鎖定滑鼠
+	if e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		cam.rotation.y = clampf(cam.rotation.y - e.relative.x * MOUSE_SENS, deg_to_rad(-120), deg_to_rad(120))
 		cam.rotation.x = clampf(cam.rotation.x - e.relative.y * MOUSE_SENS, -0.7, 0.45)
