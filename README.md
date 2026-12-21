@@ -23,7 +23,11 @@ godot --path . --script res://tests/screenshot.gd -- <資料夾>    # 截圖（�
 
 ## 地圖
 
-測試路口由 `tools/gen_test_map.py` 產生 `maps/test_intersection.json`（`python3 tools/gen_test_map.py`）。
+預設地圖為大安區（`maps/daan.json`），選車畫面按 M 可切換到測試路口。
+
+- 大安區：`python3 tools/import_daan.py` 從 OSM（Overpass）與臺北市號誌時制開放資料產生，原始資料快取在 `data_raw/`（不進版控，`--refresh` 重新下載）。車道、標線依道路等級推算，尚未依現場校正。
+- 測試路口：`python3 tools/gen_test_map.py` 產生 `maps/test_intersection.json`。
+
 規則的罰則、法條、說明在 `data/rules.json`。
 
 ## 網頁版
@@ -36,3 +40,9 @@ godot --path . --script res://tests/screenshot.gd -- <資料夾>    # 截圖（�
 ## 授權
 
 中文字型為思源黑體 Noto Sans TC，採 SIL Open Font License 1.1（見 `fonts/OFL.txt`）。
+
+地圖資料：
+- © OpenStreetMap contributors，採 Open Database License 1.0（https://www.openstreetmap.org/copyright）。
+- 臺北市政府交通局「臺北市路口號誌時制計畫」，依政府資料開放授權條款第 1 版釋出（https://data.gov.tw/license）。
+
+遊戲內選車畫面也會顯示資料來源。
