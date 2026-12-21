@@ -39,6 +39,22 @@ static func box(parent: Node, size: Vector3, pos: Vector3, color: Color, m: Mate
 	return mi
 
 
+## 圓形燈面（號誌鏡面）：半徑 r、厚 depth 的圓柱，軸朝區域 +Z（basis 決定朝向）
+static func lens(parent: Node, r: float, depth: float, pos: Vector3, basis: Basis, m: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = depth
+	cm.radial_segments = 24
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = m
+	mi.transform = Transform3D(basis * Basis(Vector3.RIGHT, PI / 2), pos)
+	parent.add_child(mi)
+	return mi
+
+
 ## 合併網格用：把一個方塊的三角形加進 SurfaceTool（需另外設材質）
 static func add_box(st: SurfaceTool, size: Vector3, xf: Transform3D) -> void:
 	var h := size / 2

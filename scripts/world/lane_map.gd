@@ -10,6 +10,7 @@ var lanes: Array = []       # {id, type, center: PackedVector2Array}
 var stop_lines: Array = []  # {id, kind, group, ctrl, a, b, dir: Vector2}；ctrl：無號誌路口的 stop／yield／flash_red
 var boxes: Array = []       # 網狀線範圍（PackedVector2Array）
 var hatches: Array = []     # 槽化線範圍（PackedVector2Array）
+var waits: Array = []       # 機慢車待轉區範圍（PackedVector2Array）
 var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: []}
 
 
@@ -29,12 +30,15 @@ static func load_json(path: String) -> LaneMap:
 		var a := Vector2(s.a[0], s.a[1])
 		var b := Vector2(s.b[0], s.b[1])
 		m.stop_lines.append({"id": s.id, "kind": s.kind, "group": s.group, "ctrl": String(s.get("ctrl", "")),
+			"two_stage": bool(s.get("two_stage", false)),
 			"a": a, "b": b, "dir": Vector2(s.dir[0], s.dir[1])})
 		m._index("stops", m.stop_lines.size() - 1, PackedVector2Array([a, b]))
 	for bx in parsed.get("boxes", []):
 		m.boxes.append(Geom.to_pts(bx.pts))
 	for h in parsed.get("hatches", []):
 		m.hatches.append(Geom.to_pts(h.pts))
+	for w in parsed.get("waits", []):
+		m.waits.append(Geom.to_pts(w.pts))
 	return m
 
 

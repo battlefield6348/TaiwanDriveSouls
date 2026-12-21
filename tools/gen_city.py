@@ -33,6 +33,8 @@ POLE_CLEAR = 0.8               # 號誌燈桿離路面邊緣的最小距離
 MEDIAN_W = 2.0                 # 中央分隔島路段：兩向車道之間的寬度（島＋兩側單黃線）
 NOSE = 6.0                     # 路口端島頭前的槽化線長度
 ISLAND_IN = 0.3                # 島緣離兩向車道邊緣（單黃線畫在島外 0.2m）
+WAIT_ROOM = 3.0                # 有機車兩段式左轉的路口，範圍往外擴（放待轉區）
+WAIT_L = 2.5                   # 待轉區沿機車候轉方向的長度
 CURB_STEP = 1.0                # 路緣取樣間距
 GRID = 20.0                    # 路緣計算用的空間格大小
 HALF = 600.0                   # 地圖半寬
@@ -188,6 +190,11 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     signal_of = {n: None for n in junction if len(sig_roads[n]) >= 2 and degree[n] >= 3}
     unsig = plan_unsignalized(edges, junction, signal_of, degree, rng)
     radius = {n: (half_w[n] + 1.0 if n in junction else 0.0) for n in degree}
+    # 機車兩段式左轉（安全規則 §99-1-2：同向三車道以上）：號誌路口有這種進入方向時擴大路口範圍，
+    # 待轉區放在進入車道右前方、橫向道路的車道上，不擋到直行車
+    two_stage = {n for e in edges for n, k in ((e["b"], e["f"]), (e["a"], e["b_lanes"])) if k >= 3 and n in signal_of}
+    for n in two_stage:
+        radius[n] += WAIT_ROOM
     back = crosswalk_setback(edges, radius, signal_of)
     # 路口端到路段本體的距離：號誌路口含（往外退過的）行人穿越道與 0.5m 間隔
     def clear(idx, n):
@@ -383,6 +390,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         off = rng.randrange(int(sum(c["t"] for c in cycle)))
         out["signals"].append({"id": jid, "cycle": cycle, "offset": off, "heads": heads})
         main_axis[n] = axes
+    out["waits"] = []
+    for n in sorted(two_stage & set(approaches), key=str):
+        wait_boxes(out, paved, n, nodes[n], approaches[n], radius[n], back)
     # 穿越某條路的行人，跟「與這條路垂直」的車流同時通行
     out["crosswalks"] = []
     for c in crosswalks:
@@ -447,6 +457,70 @@ RANK = {"trunk": 5, "primary": 4, "secondary": 3, "tertiary": 2, "unclassified":
 def road_rank(e):
     """道路等級，同級再比車道數（安全規則 §102-1-2：支線道讓幹線道、少線道讓多線道）。"""
     return (RANK.get(e["hw"].replace("_link", ""), 0), e["f"] + e["b_lanes"])
+
+
+def wait_boxes(out, paved, n, center, apps, radius, back):
+    """機慢車左轉待轉區（設置規則 §191：白色長方形、線寬 15cm，可寫「待轉」）。
+    同向三車道以上的進入方向 A：機車直行到右前方，在左方來的橫向車流 B 的外側車道上候轉，B 綠燈時再走。
+    框的近邊離 A 的車道延長線 0.3m（不擋直行車），沿 B 方向不超過 B 的行人穿越道。
+    A 的停止線標 two_stage、車道標 wait（待轉區索引），路邊立遵20（§65）。"""
+    for a in apps:
+        if len(a["lanes"]) < 3:
+            continue
+        dA = a["dir"]
+        left = (dA[1], -dA[0])
+        bs = [b for b in apps if dot2(b["dir"], left) > 0.85]
+        if not bs:
+            continue
+        b = bs[0]
+        dB = b["dir"]
+        W = min(len(b["lanes"]), 2) * LANE_W - 0.6
+        la = a["gap"] + a["w"] + 0.3 + WAIT_L / 2
+        lb = b["gap"] + b["w"] - W / 2 - 0.3
+        # 兩線交點：center + rt(dA)*la + dA*t = center + rt(dB)*lb + dB*u
+        p0, p1 = add(center, mul(right_of(dA), la)), add(center, mul(right_of(dB), lb))
+        den = dA[0] * dB[1] - dA[1] * dB[0]
+        if abs(den) < 0.5:
+            continue
+        v = sub(p1, p0)
+        t = (v[0] * dB[1] - v[1] * dB[0]) / den
+        P = add(p0, mul(dA, t))
+        along_b = -dot2(sub(P, center), dB)   # P 在 B 進入方向上離路口中心多遠
+        if along_b + WAIT_L / 2 > radius + back[(b["edge"], n)] - 0.3:
+            continue
+        rb = right_of(dB)
+        corners = [add(add(P, mul(dB, sx * WAIT_L / 2)), mul(rb, sy * W / 2)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        if any(paved.dist_in(q) < 0.3 for q in corners):
+            continue
+        exits = [l for l in out["lanes"] if l["j0"] == str(n) and not l["no_scooter"]
+                 and dot2(norm(sub(l["center"][1], l["center"][0])), dB) > 0.9]
+        if not exits:
+            continue
+        ex = max(exits, key=lambda l: l["i"])
+        k = len(out["waits"])
+        out["waits"].append({"pts": [r2(q) for q in corners], "pos": r2(P), "dir": [round(dB[0], 4), round(dB[1], 4)],
+                             "group": b["lanes"][0]["group"], "exit": ex["id"]})
+        for ln in a["lanes"]:
+            ln["wait"] = k
+        for st in a["stops"]:
+            st["two_stage"] = True
+        for side in (-1, 1):
+            out["paints"].append(_paint(add(P, mul(rb, side * (W / 2 - 0.075))), 0.15, WAIT_L, dB))
+            out["paints"].append(_paint(add(P, mul(dB, side * (WAIT_L / 2 - 0.075))), W, 0.15, dB))
+        for side, ch in ((-0.6, "待"), (0.6, "轉")):
+            q = add(P, mul(rb, side))
+            out["arrows"].append({"pos": r2(q), "dir": [round(dB[0], 4), round(dB[1], 4)], "text": ch, "size": [1.0, 1.4]})
+        # 遵20 立在 A 停止線前 20m 的右側路邊
+        st0 = a["stops"][0]
+        mid = mul(add(st0["a"], st0["b"]), 0.5)
+        base = add(center, mul(dA, dot2(sub(mid, center), dA) - 20.0))
+        q = roadside(paved, base, dA, a["gap"] + a["w"])
+        if q:
+            out["signs"].append({"kind": "two_stage", "pos": r2(q), "dir": [round(dA[0], 4), round(dA[1], 4)]})
+
+
+def dot2(a, b):
+    return a[0] * b[0] + a[1] * b[1]
 
 
 def median_island(out, idx, pts, mid, s0, s1, hatch_a, hatch_b):
@@ -887,7 +961,10 @@ def make_cycle(apps, rng):
     out = []
     for g in phases:
         red = {h: "R" for h in phases}
-        out.append({"t": int(18 + 6 * lanes.get(g, 0) + rng.randrange(8)), **red, g: "G"})
+        # 遊戲節奏：綠燈 8 秒＋每車道 3 秒（上限 25 秒），兩時相路口紅燈約 20～30 秒（實際號誌週期常見 90～150 秒）
+        # 紅燈最長約 45 秒：等其他 k-1 個時相（各綠燈＋黃 3＋全紅 2）輪完，每相綠燈至少 8 秒
+        cap = max(8, min(25, int(43 / (len(phases) - 1) - 5)))
+        out.append({"t": min(cap, int(8 + 3 * lanes.get(g, 0) + rng.randrange(4))), **red, g: "G"})
         out.append({"t": 3, **red, g: "Y"})
         out.append({"t": 2, **red})
     return out

@@ -57,7 +57,8 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		var pos := Vector2(a.pos[0], a.pos[1])
 		var dir := Vector2(a.dir[0], a.dir[1])
 		if a.has("text"):
-			_paint(a.text, _pose(pos, dir), Vector2(1.0, 2.5))
+			var size: Array = a.get("size", [1.0, 2.5])
+			_paint(a.text, _pose(pos, dir), Vector2(size[0], size[1]))
 		else:
 			_arrow(pos, dir, a.turns)
 	for g in map.data.get("signs", []):
@@ -219,11 +220,17 @@ func _glyph(word: String, pose: Transform3D, height: float, color: Color) -> voi
 	MapBuilder._put(markings[key], Geom.v2(pose.origin), pose)
 
 
-## 遵1 停車再開（§58：八角形紅底白字白邊）、遵2 讓路（§59：倒三角形白底紅邊黑字），立在停止線右側路邊
+## 遵1 停車再開（§58：八角形紅底白字白邊）、遵2 讓路（§59：倒三角形白底紅邊黑字），立在停止線右側路邊；
+## 遵20 機慢車兩段左轉立在停止線前 20m
 func _regulatory(pose: Transform3D, kind: String) -> void:
 	_box(pose, Vector3(0,1.2,0), Vector3(0.081,2.4,0.081), STEEL)
 	var face := pose.translated_local(Vector3(0,2.3,0.055))
-	if kind == "stop":
+	if kind == "two_stage":   # 遵20 機慢車兩段左轉（§65）：藍底圓形；圖案簡化為白字
+		_face(face, Color.WHITE, 0.45, 24)
+		_face(face.translated_local(Vector3(0,0,0.012)), Color("12449b"), 0.41, 24)
+		_glyph("兩段", face.translated_local(Vector3(0,0.1,0.03)), 0.2, Color.WHITE)
+		_glyph("左轉", face.translated_local(Vector3(0,-0.13,0.03)), 0.2, Color.WHITE)
+	elif kind == "stop":
 		_face(face, Color.WHITE, 0.45, 8, PI/8)
 		_face(face.translated_local(Vector3(0,0,0.012)), RED, 0.41, 8, PI/8)
 		_glyph("停", face.translated_local(Vector3(0,0,0.03)), 0.42, Color.WHITE)

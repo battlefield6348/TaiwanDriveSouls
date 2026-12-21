@@ -45,6 +45,8 @@ var _kinds: Array = []     # 車型：{mm, buf, half, scooter, name}
 var _next_id := 0
 var _car_pick: Array = []  # 依出現比例展開的車型索引
 var _scooter_kinds: Array = []
+var _waits: Array = []     # 待轉區：{pos, dir, group, exit: 車道索引}
+const TWO_STAGE_P := 0.4   # 有待轉區的車道，機車選擇兩段式左轉的機率
 
 
 func setup(m: LaneMap, signals: SignalSystem) -> void:
@@ -63,13 +65,16 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		_lane.append({"curve": c, "len": c.get_baked_length(), "j0": d.j0, "j1": d.j1, "i": int(d.i), "n": int(d.n),
 			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i,
-			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")),
+			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
 			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
 		_ids[d.id] = i
 		if not by_start.has(d.j0):
 			by_start[d.j0] = []
 		by_start[d.j0].append(i)
+	for w in m.data.get("waits", []):
+		_waits.append({"pos": Vector2(w.pos[0], w.pos[1]), "dir": Vector2(w.dir[0], w.dir[1]), "group": w.group,
+			"exit": _ids.get(w.exit, -1)})
 	var rightmost := {}   # 路段＋方向 -> 最外側車道
 	for i in _lane.size():
 		var k: String = _lane[i].key
@@ -215,7 +220,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": 0.9 if scooter else 0.0,
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
-		"go": false, "halt": 0.0,
+		"go": false, "halt": 0.0, "two": 0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0}
 	_next_id += 1
 	_choose(n)
@@ -225,7 +230,15 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 
 func _choose(n: Dictionary) -> void:
 	var opts: Array = _next[n.lane]
-	if n.scooter:   # 兩段式左轉還沒做，機車先不左轉
+	n.two = 0
+	var w: int = _lane[n.lane].wait
+	if n.scooter and w >= 0 and _waits[w].exit >= 0 and randf() < TWO_STAGE_P:
+		# 兩段式左轉：1＝往待轉區、2＝在待轉區候轉、3＝橫向綠燈後駛出
+		n.two = 1
+		n.next = _waits[w].exit
+		n.next_turn = 0
+		return
+	if n.scooter:   # 沒有待轉區的路口，機車不左轉
 		var no_left := opts.filter(func(o): return o.turn != -1)
 		if not no_left.is_empty():
 			opts = no_left
@@ -246,6 +259,8 @@ func _place(n: Dictionary) -> void:
 	var d := c.sample_baked(s + 1.0) - p if s + 1.0 <= n.len else p - c.sample_baked(s - 1.0)
 	if d.length() > 0.01:
 		n.dir = d.normalized()
+	if n.two == 2 and s >= n.len - 0.5:   # 在待轉區內轉向候轉方向
+		n.dir = _waits[_lane[n.lane].wait].dir
 	n.pos = p + Vector2(-n.dir.y, n.dir.x) * n.side
 
 
@@ -304,6 +319,10 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 	n.jam = false
 	if n.link:
 		if n.turn != 0:
+			want = minf(want, TURN_SPEED)
+		if n.two == 2 and (n.len - n.s > 1.0 or _signals.state(_waits[_lane[n.lane].wait].group) != "G"):
+			want = minf(want, _stop_speed(n.len - n.s - 0.3))   # 開進待轉區停在框內；橫向綠燈才起步
+		elif n.two == 2:
 			want = minf(want, TURN_SPEED)
 	else:
 		var left: float = n.len - n.s
@@ -394,6 +413,22 @@ static func _stop_speed(dist: float) -> float:
 ## 走到車道或路口連接曲線的盡頭就換到下一段；沒有下一段回傳 false（回收）
 func _advance(n: Dictionary) -> bool:
 	while n.s > n.len:
+		if n.link and n.two == 2:   # 待轉區候轉：橫向綠燈才走，接到目標車道
+			if _signals.state(_waits[_lane[n.lane].wait].group) != "G":
+				n.s = n.len
+				n.speed = 0.0
+				n.want = 0.0
+				return true
+			var wt: Dictionary = _waits[_lane[n.lane].wait]
+			var c2 := Curve2D.new()
+			c2.bake_interval = 1.0
+			for q in link_points(wt.pos, wt.dir, _lane[n.next].start, _lane[n.next].start_dir):
+				c2.add_point(q[0], q[1], q[2])
+			n.s -= n.len
+			n.curve = c2
+			n.len = c2.get_baked_length()
+			n.two = 3
+			continue
 		# 兩次速度掃描之間可能轉紅，進入路口前再確認一次。
 		if not n.link and (_signals.state(_lane[n.lane].group) == "R" or (_lane[n.lane].ctrl in ["stop", "flash_red", "yield"] and not n.go)):
 			n.s = n.len
@@ -415,6 +450,16 @@ func _advance(n: Dictionary) -> bool:
 				return false
 			n.link = true
 			n.turn = n.next_turn
+			if n.two == 1:   # 直行進待轉區（車頭先朝原方向，候轉時再轉向）
+				var wt: Dictionary = _waits[_lane[n.lane].wait]
+				var c1 := Curve2D.new()
+				c1.bake_interval = 1.0
+				for q in link_points(_lane[n.lane].end, _lane[n.lane].end_dir, wt.pos, _lane[n.lane].end_dir):
+					c1.add_point(q[0], q[1], q[2])
+				n.curve = c1
+				n.len = c1.get_baked_length()
+				n.two = 2
+				continue
 			n.curve = _link(n.lane, n.next)
 			n.len = n.curve.get_baked_length()
 	return true

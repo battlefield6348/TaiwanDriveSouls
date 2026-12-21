@@ -29,6 +29,8 @@ var _halt_front := Vector2.INF   # 最近一次停住時的車頭位置
 var _halt_t := -INF
 var _box_done := false
 var _curb_done := false
+var _two_stage := {}          # 機車越過兩段式左轉路口的停止線：{dir, t}
+var _wait_done := false
 
 
 func _init(rule_data: Dictionary, lane_map: LaneMap, state_fn: Callable) -> void:
@@ -52,6 +54,8 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	_check_red_light(f1, f2, cur, out)
 	_check_box(p2, cur, out)
 	_check_hatch(p2, cur, out)
+	_check_two_stage(p2, fwd, cur, out)
+	_check_wait_box(p2, cur, out)
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
@@ -76,6 +80,8 @@ func _check_red_light(f1: Vector2, f2: Vector2, s: Dictionary, out: Array) -> vo
 		if l.kind == "car" or (f2 - f1).dot(l.dir) <= 0 or not Geom.crosses(f1, f2, l.a, l.b):
 			continue
 		intersections += 1
+		if l.two_stage and s.kind == "scooter":
+			_two_stage = {"dir": l.dir, "t": s.t}
 		if signal_state.call(l.group) == "R":
 			_emit("red_light", s, out)
 		elif (l.ctrl == "stop" or l.ctrl == "flash_red") and not _halted_at(l, s.t):
@@ -111,6 +117,40 @@ func _check_red_curb(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> voi
 			return
 	_curb_done = true
 	_emit("red_curb_stop", s, out)
+
+
+## 兩段式左轉路口：機車越過停止線後 20 秒內車頭轉向左方（與原方向的左側夾角 < 37°），
+## 轉過去時不在待轉區內＝直接左轉
+func _check_two_stage(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
+	if _two_stage.is_empty():
+		return
+	if s.t - _two_stage.t > 20.0:
+		_two_stage = {}
+		return
+	var d: Vector2 = _two_stage.dir
+	if fwd.dot(Vector2(d.y, -d.x)) < 0.8:
+		return
+	_two_stage = {}
+	if not _in_any(map.waits, p):
+		_emit("scooter_direct_left", s, out)
+
+
+## 汽車在待轉區內停住超過 1 秒
+func _check_wait_box(p: Vector2, s: Dictionary, out: Array) -> void:
+	if absf(s.speed) > STOP_SPEED:
+		_wait_done = false
+		return
+	if _stopped_for < 1.0 or _wait_done or not _in_any(map.waits, p):
+		return
+	_wait_done = true
+	_emit("car_in_wait_box", s, out)
+
+
+static func _in_any(polys: Array, p: Vector2) -> bool:
+	for poly in polys:
+		if poly[0].distance_squared_to(p) < 400.0 and Geometry2D.is_point_in_polygon(p, poly):
+			return true
+	return false
 
 
 ## 車身中心進入槽化線範圍（設置規則 §171：禁止跨越）

@@ -140,6 +140,29 @@
    "report_chance": 0,
    "verified": false,
    "explain": "槽化線用來引導車輛循指示路線行駛，禁止跨越或壓線行駛，也不得在上面停車。分隔島前的黃色斜紋區就是槽化線。"
+  },
+  "scooter_direct_left": {
+   "name": "機車未依規定兩段式左轉",
+   "law": "處罰條例 §48 第1項第2款；安全規則 §99 第1項第2款；設置規則 §65",
+   "vehicles": ["scooter"],
+   "fine": {"scooter": 600},
+   "points": 1,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.2,
+   "explain": "同向三車道以上的道路，或設有「機慢車兩段左轉」標誌的路口，機車要先直行到右前方的待轉區，轉向後等橫向道路綠燈再走，不得直接左轉。"
+  },
+  "car_in_wait_box": {
+   "name": "汽車停在機慢車待轉區",
+   "law": "處罰條例 §60 第2項第3款（推定）；設置規則 §191",
+   "vehicles": ["car"],
+   "fine": {"car": 900},
+   "points": 0,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.1,
+   "verified": false,
+   "explain": "待轉區是給機車兩段式轉彎候轉用的，汽車不得停在框內。"
   }
  }
 }

@@ -157,8 +157,7 @@ func _add_head(st: SurfaceTool, h: Dictionary) -> void:
 	_add_counter(st, h.group, Transform3D(basis, head + Vector3(0, 5.6, 0)).translated_local(Vector3(-2.35, 0, 0)), 0.8, false)
 	var x := -1.0
 	for c in ["R", "Y", "G"]:
-		var lamp := MeshUtil.box(self, Vector3(0.6, 0.6, 0.1), head + basis * Vector3(x, 5.6, 0.28), COLORS[c], _lamps[group][c])
-		lamp.basis = basis
+		MeshUtil.lens(self, 0.3, 0.1, head + basis * Vector3(x, 5.6, 0.28), basis, _lamps[group][c])
 		x += 1.0
 
 
@@ -171,8 +170,7 @@ func _add_flasher(st: SurfaceTool, f: Dictionary) -> void:
 	var pole := Vector3(f.pole[0], 0, f.pole[1])
 	MeshUtil.add_box(st, Vector3(0.2, 4.6, 0.2), Transform3D(basis, pole + Vector3(0, 2.3, 0)))
 	MeshUtil.add_box(st, Vector3(0.6, 0.6, 0.35), Transform3D(basis, pole + basis * Vector3(0, 4.3, 0.28)))
-	var lamp := MeshUtil.box(self, Vector3(0.42, 0.42, 0.06), pole + basis * Vector3(0, 4.3, 0.48), COLORS[c], _flash[c])
-	lamp.basis = basis
+	MeshUtil.lens(self, 0.21, 0.06, pole + basis * Vector3(0, 4.3, 0.48), basis, _flash[c])
 
 
 ## 共桿標誌（設置規則 §18：同向至多三面，禁制在上）：燈桿上掛最高速限（限5，§85 號誌路口遠端），

@@ -272,6 +272,28 @@ func test_rules() -> void:
 	check(ids == ["cross_channel"], "開進槽化線應違規一次，得到 %s" % [ids])
 	e.map.hatches.clear()
 
+	# 兩段式左轉：南臂停止線當成三車道以上的路口。機車越線後直接左轉（朝西）→ 違規；
+	# 直行到右前方待轉區、在框內轉向再走 → 合法；汽車停在待轉區 → 違規
+	var west := PI / 2 if Geom.forward_of(PI / 2).x < 0 else -PI / 2
+	var moto := {"kind": "scooter", "half_len": 0.95}
+	e = _engine()
+	for l in e.map.stop_lines:
+		l.two_stage = true
+	ids = _drive(e, Vector2(4.95, 20), Vector2(4.95, 4), 0.0, moto)
+	ids += _drive(e, Vector2(4.95, 4), Vector2(-10, 4), west, moto, 10.0, 60)
+	check(ids == ["scooter_direct_left"], "機車直接左轉應違規，得到 %s" % [ids])
+	e = _engine()
+	for l in e.map.stop_lines:
+		l.two_stage = true
+	e.map.waits.append(PackedVector2Array([Vector2(8, -6), Vector2(11, -6), Vector2(11, -3), Vector2(8, -3)]))
+	ids = _drive(e, Vector2(4.95, 20), Vector2(9.5, -4.5), 0.0, moto)
+	ids += _drive(e, Vector2(9.5, -4.5), Vector2(9.5, -4.5), west, moto.merged({"speed": 0.0}), 10.0, 20)
+	ids += _drive(e, Vector2(9.5, -4.5), Vector2(-20, -4.5), west, moto, 12.0, 60)
+	check(ids.is_empty(), "機車在待轉區轉向應合法，得到 %s" % [ids])
+	ids = _drive(e, Vector2(9.5, -4.5), Vector2(9.5, -4.5), west, {"speed": 0.0}, 100.0, 40)
+	check(ids == ["car_in_wait_box"], "汽車停在待轉區應違規，得到 %s" % [ids])
+	e.map.waits.clear()
+
 	# 晴天開霧燈：每次開啟只算一次；機車不適用
 	_signal = "G"
 	e = _engine()
@@ -368,6 +390,8 @@ func test_city_map(path: String) -> void:
 	check(not m.boxes.is_empty() and not m.data.yield_lines.is_empty(), "%s 應有網狀線與讓路線" % path)
 	check(m.lines.any(func(l): return l.style == "red"), "%s 應有路口紅線" % path)
 	check(m.data.curbs.any(func(c): return c.get("island", false)) and not m.hatches.is_empty(), "%s 應有中央分隔島與槽化線" % path)
+	check(not m.waits.is_empty() and m.stop_lines.any(func(l): return l.two_stage), "%s 應有兩段式左轉待轉區" % path)
+	check(m.data.signs.any(func(g): return g.kind == "two_stage"), "%s 應有遵20 標誌" % path)
 	var sp: Array = m.data.spawn.pos
 	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "%s 出生點應在車道上" % path)
 	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越
