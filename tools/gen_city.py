@@ -30,6 +30,9 @@ XWALK = 3.0                    # 行人穿越道寬
 BOX = 3.3                      # 機慢車停等區縱深
 DEAD_END_GAP = 18.0            # 死巷末端與其他道路中心線的最小距離
 POLE_CLEAR = 0.8               # 號誌燈桿離路面邊緣的最小距離
+MEDIAN_W = 2.0                 # 中央分隔島路段：兩向車道之間的寬度（島＋兩側單黃線）
+NOSE = 6.0                     # 路口端島頭前的槽化線長度
+ISLAND_IN = 0.3                # 島緣離兩向車道邊緣（單黃線畫在島外 0.2m）
 CURB_STEP = 1.0                # 路緣取樣間距
 GRID = 20.0                    # 路緣計算用的空間格大小
 HALF = 600.0                   # 地圖半寬
@@ -154,6 +157,10 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                                   "marked": marked, "name": t.get("name", "")})
                 start = i
 
+    # 中央分隔島：雙向各 2 車道以上的主、次要幹道；mid 為中線到最內側車道邊緣的距離
+    for e in edges:
+        e["median"] = e["b_lanes"] >= 2 and e["f"] >= 2 and e["hw"].replace("_link", "") in MAJOR
+        e["mid"] = MEDIAN_W / 2 if e["median"] else (0.15 if e["b_lanes"] else 0.0)
     degree = Counter()
     for i, e in enumerate(edges):
         e["idx"] = i
@@ -161,7 +168,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         degree[e["b"]] += 1
     half_w = defaultdict(float)
     for e in edges:
-        w = (e["f"] + e["b_lanes"]) * LANE_W / 2 + (0.15 if e["b_lanes"] else 0)
+        w = (e["f"] + e["b_lanes"]) * LANE_W / 2 + e["mid"]
         for n in (e["a"], e["b"]):
             half_w[n] = max(half_w[n], w)
     # 路口：三條路以上交會，或兩條路以銳角相接（轉角也要有路口面與轉彎曲線）
@@ -195,6 +202,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         touching[e["b"]].append((norm(sub(e["pts"][-2], e["pts"][-1])), e))
     out["arrows"] = []
     out["yield_lines"] = []
+    out["hatches"] = []              # 槽化線範圍
+    out["noses"] = []                # 島頭（黃黑相間）
+    islands = []                     # 分隔島外緣，路緣產生後再加進 curbs
     pending_signs = []               # 遵1／遵2 的位置要等路面範圍建好才找得到人行道（路邊）
     flash_apps = defaultdict(list)   # 閃光號誌路口 -> 各進入方向
     approaches = defaultdict(list)   # 號誌路口 -> [(進入方向, 道路等級權重, 群組設定用)]
@@ -204,8 +214,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         pts = e["pts"]
         L = poly_len(pts)
         out["roads"].append({"pts": [r2(p) for p in pts],
-                             "wl": round(e["b_lanes"] * LANE_W + 0.15 if e["b_lanes"] else e["f"] * LANE_W / 2, 2),
-                             "wr": round(e["f"] * LANE_W + 0.15 if e["b_lanes"] else e["f"] * LANE_W / 2, 2)})
+                             "wl": round(edge_widths(e)[0], 2), "wr": round(edge_widths(e)[1], 2)})
         two_way = e["b_lanes"] > 0
         for direction, n_lanes, end, begin in ((1, e["f"], e["b"], e["a"]), (-1, e["b_lanes"], e["a"], e["b"])):
             if n_lanes == 0:
@@ -222,7 +231,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                 continue
             body = cut(path, s0, s1)
             front = cut(path, s0, L - stop_s)   # 禁行機車車道沒有停等區，停在前面那條停止線
-            gap = 0.15 if two_way else -n_lanes * LANE_W / 2
+            gap = e["mid"] if two_way else -n_lanes * LANE_W / 2
             eid = f"e{idx}{'f' if direction == 1 else 'b'}"
             group_lanes = []
             # 路口端每條車道可走的方向（L 左、S 直、R 右）；非路口端（死巷、直線接續）不限
@@ -308,7 +317,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         if two_way and e["marked"]:
             s0 = clear(idx, e["a"])
             s1 = L - clear(idx, e["b"])
-            if s1 - s0 > 4.0:
+            if s1 - s0 > 4.0 and e["median"]:
+                islands += median_island(out, idx, pts, e["mid"], s0, s1, e["a"] in junction, e["b"] in junction)
+            elif s1 - s0 > 4.0:
                 out["lines"].append({"id": f"e{idx}_c", "pts": [r2(p) for p in cut(pts, s0, s1)],
                                      "style": "double_yellow" if e["hw"].replace("_link", "") in MAJOR else "yellow_dashed"})
         # 行人穿越道（號誌路口端）
@@ -318,8 +329,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             s_mid = radius[end] + back[(idx, end)] + XWALK / 2 + 0.25
             p, d = point_at(pts, s_mid if d_sign == 1 else L - s_mid)
             rt = right_of(d)
-            wl = e["b_lanes"] * LANE_W + 0.15 if two_way else e["f"] * LANE_W / 2
-            wr = e["f"] * LANE_W + 0.15 if two_way else e["f"] * LANE_W / 2
+            wl, wr = edge_widths(e)
             stripes = []
             x = -wl + 0.5
             while x < wr - 0.3:
@@ -334,7 +344,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         # 轉角做圓角之後，r 的圓盤會蓋到轉角人行道，所以中央只鋪到最寬道路的半寬，其餘由路面與轉角圓角補齊
         out["junctions"].append({"pos": r2(nodes[n]), "r": round(r, 2), "pave": round(half_w[n], 2)})
     trims = [(max(jr.get(e["a"], 0.0), clear(i, e["a"])), max(jr.get(e["b"], 0.0), clear(i, e["b"]))) for i, e in enumerate(edges)]
-    out["curbs"] = make_curbs(edges, out["roads"], out["junctions"], trims)
+    out["curbs"] = make_curbs(edges, out["roads"], out["junctions"], trims) + islands
     out["lines"] += red_curb_lines(edges, out["roads"], trims, degree)
 
     # 號誌：依進入方向與主軸的夾角分 A（30° 內）、B（60° 以上）、C（斜向）時相
@@ -439,6 +449,42 @@ def road_rank(e):
     return (RANK.get(e["hw"].replace("_link", ""), 0), e["f"] + e["b_lanes"])
 
 
+def median_island(out, idx, pts, mid, s0, s1, hatch_a, hatch_b):
+    """中央分隔島（s0～s1 為兩端停止線之間）。島兩側各劃單黃實線（設置規則 §165：距島 ≥ 10cm）；
+    路口端島頭前 NOSE 公尺劃黃色槽化線（§171：斜紋線寬 20cm、間隔 30cm、斜 45°），島頭漆黃黑相間（條文待查）。
+    路段太短放不下島時整段劃槽化線。回傳島的外緣（封閉路緣，島在行進方向右側）。"""
+    yl = mid - 0.1
+    for side, tag in ((1, "r"), (-1, "l")):
+        out["lines"].append({"id": f"e{idx}_m{tag}", "pts": [r2(p) for p in offset(cut(pts, s0, s1), side * yl)],
+                             "style": "yellow_solid"})
+
+    def hatch(a, b):
+        pa, da = point_at(pts, a)
+        pb, db = point_at(pts, b)
+        poly = [add(pa, mul(right_of(da), -yl)), add(pb, mul(right_of(db), -yl)),
+                add(pb, mul(right_of(db), yl)), add(pa, mul(right_of(da), yl))]
+        out["hatches"].append({"pts": [r2(q) for q in poly], "dir": [round(da[0], 4), round(da[1], 4)]})
+
+    a0 = s0 + (NOSE if hatch_a else 0.5)
+    b1 = s1 - (NOSE if hatch_b else 0.5)
+    if b1 - a0 < 8.0:
+        hatch(s0, s1)
+        return []
+    if hatch_a:
+        hatch(s0, a0)
+    if hatch_b:
+        hatch(b1, s1)
+    h = mid - ISLAND_IN
+    body = cut(pts, a0, b1)
+    left, right = offset(body, -h), offset(body, h)
+    for at_end, p, q, d in ((hatch_a, left[0], right[0], norm(sub(body[0], body[1]))),
+                            (hatch_b, right[-1], left[-1], norm(sub(body[-1], body[-2])))):
+        if at_end:   # 路段之間直接相接處（非路口）島只是斷開，不漆島頭
+            out["noses"].append({"a": r2(p), "b": r2(q), "out": [round(d[0], 4), round(d[1], 4)]})
+    loop = left + list(reversed(right)) + [left[0]]
+    return [{"pts": [r2(p) for p in loop], "major": False, "island": True}]
+
+
 RED_LEN = 10.0   # 路口紅線長度（安全規則 §111-1-2：交岔路口 10 公尺內不得臨時停車）
 RED_IN = 0.3     # 紅線離路面邊緣
 
@@ -540,7 +586,7 @@ def unsignalized_furniture(out, paved, nodes, edges, touching, plans, jr, pendin
         if out["boxes"] and not plans[n]["box"]:
             break
         major = plans[n]["major"]
-        hw = lambda e: (e["f"] + e["b_lanes"]) * LANE_W / 2 + (0.15 if e["b_lanes"] else 0)
+        hw = lambda e: (e["f"] + e["b_lanes"]) * LANE_W / 2 + e["mid"]
         m = next(t[0] for t in touching[n] if t[1]["idx"] in major)
         others = [t for t in touching[n] if t[1]["idx"] not in major]
         c = min(others, key=lambda t: abs(m[0] * t[0][0] + m[1] * t[0][1]))[0]
@@ -574,7 +620,7 @@ def add_arrows(out, lane, turns, first=5.0):
 def edge_widths(e):
     """路段左右半寬 (wl, wr)，與輸出的 roads 相同。"""
     if e["b_lanes"]:
-        return e["b_lanes"] * LANE_W + 0.15, e["f"] * LANE_W + 0.15
+        return e["b_lanes"] * LANE_W + e["mid"], e["f"] * LANE_W + e["mid"]
     return e["f"] * LANE_W / 2, e["f"] * LANE_W / 2
 
 

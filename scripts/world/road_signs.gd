@@ -66,6 +66,11 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		_yield_line(Vector2(y.a[0], y.a[1]), Vector2(y.b[0], y.b[1]), Vector2(y.dir[0], y.dir[1]))
 	for bx in map.data.get("boxes", []):
 		_grid(Geom.to_pts(bx.pts), Vector2(bx.dir[0], bx.dir[1]))
+	for h in map.data.get("hatches", []):
+		var poly := Geom.to_pts(h.pts)
+		_stripes(yellows.at(poly[0]), poly, Vector2(h.dir[0], h.dir[1]).rotated(PI / 4), 0.2, 0.5)
+	for n in map.data.get("noses", []):
+		_nose(Vector2(n.a[0], n.a[1]), Vector2(n.b[0], n.b[1]), Vector2(n.out[0], n.out[1]))
 	frames.commit(root, MeshUtil.vertex_color_mat(), true)
 	arrows.commit(root, MapBuilder._flat_mat(Color(0.95, 0.95, 0.95)))
 	yellows.commit(root, MapBuilder._flat_mat(YELLOW))
@@ -263,17 +268,38 @@ func _grid(poly: PackedVector2Array, main: Vector2) -> void:
 		var inward := (c - (p + q) / 2).normalized() * 0.2
 		MeshUtil.add_ground_quad(st, p, q, q + inward, p + inward, y)
 	for d: Vector2 in [main.rotated(PI / 4), main.rotated(-PI / 4)]:
-		var n := d.orthogonal()
-		var lo := INF
-		var hi := -INF
-		for p in poly:
-			lo = minf(lo, (p - c).dot(n))
-			hi = maxf(hi, (p - c).dot(n))
-		var t := lo + 0.75
-		while t < hi:
-			var mid: Vector2 = c + n * t
-			for piece in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([mid - d * 60.0, mid + d * 60.0]), poly):
-				var p0: Vector2 = piece[0]
-				var p1: Vector2 = piece[piece.size() - 1]
-				MeshUtil.add_ground_quad(st, p0 - n * 0.05, p1 - n * 0.05, p1 + n * 0.05, p0 + n * 0.05, y)
-			t += 1.5
+		_stripes(st, poly, d, 0.1, 1.5)
+
+
+## 多邊形內沿 d 方向的平行斜紋：線寬 width，每 pitch 公尺一條
+static func _stripes(st: SurfaceTool, poly: PackedVector2Array, d: Vector2, width: float, pitch: float) -> void:
+	var c := Vector2.ZERO
+	for p in poly:
+		c += p
+	c /= poly.size()
+	var n := d.orthogonal()
+	var lo := INF
+	var hi := -INF
+	for p in poly:
+		lo = minf(lo, (p - c).dot(n))
+		hi = maxf(hi, (p - c).dot(n))
+	var t := lo + pitch / 2
+	while t < hi:
+		var mid: Vector2 = c + n * t
+		for piece in Geometry2D.intersect_polyline_with_polygon(PackedVector2Array([mid - d * 60.0, mid + d * 60.0]), poly):
+			var p0: Vector2 = piece[0]
+			var p1: Vector2 = piece[piece.size() - 1]
+			MeshUtil.add_ground_quad(st, p0 - n * width / 2, p1 - n * width / 2, p1 + n * width / 2, p0 + n * width / 2, 0.031)
+		t += pitch
+
+
+## 島頭立面漆黃黑相間（條文待查）：a→b 為島頭那一邊，out 朝外（朝路口）
+func _nose(a: Vector2, b: Vector2, out: Vector2) -> void:
+	var w := a.distance_to(b)
+	var n := 6
+	var pose := Transform3D(Basis(Vector3.UP, atan2(out.x, out.y)), Vector3(a.x, 0, a.y))
+	var u := a.direction_to(b)
+	for k in n:
+		var p := a + u * w * (k + 0.5) / n + out * 0.02
+		var xf := Transform3D(pose.basis, Vector3(p.x, 0, p.y))
+		_box(xf, Vector3(0, MapBuilder.CURB_H / 2 + 0.01, 0), Vector3(w / n, MapBuilder.CURB_H + 0.02, 0.03), Color.GOLD if k % 2 == 0 else INK)

@@ -51,6 +51,7 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 		_halt_t = cur.t
 	_check_red_light(f1, f2, cur, out)
 	_check_box(p2, cur, out)
+	_check_hatch(p2, cur, out)
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
@@ -110,6 +111,14 @@ func _check_red_curb(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> voi
 			return
 	_curb_done = true
 	_emit("red_curb_stop", s, out)
+
+
+## 車身中心進入槽化線範圍（設置規則 §171：禁止跨越）
+func _check_hatch(p: Vector2, s: Dictionary, out: Array) -> void:
+	for poly in map.hatches:
+		if poly[0].distance_squared_to(p) < 400.0 and Geometry2D.is_point_in_polygon(p, poly):
+			_emit("cross_channel", s, out)
+			return
 
 
 ## 網狀線範圍內停住超過 BOX_SEC（車身中心在範圍內）

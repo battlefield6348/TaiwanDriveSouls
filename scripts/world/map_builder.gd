@@ -139,6 +139,12 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 		var inner := _densify(Geom.to_pts(c.pts))
 		var outer := _offset(inner, CURB_W)
 		_strip(tiles, inner, outer, CURB_H)
+		if c.get("island", false):   # 中央分隔島：封閉外緣，島面與路緣同高
+			var ring := Geom.to_pts(c.pts)
+			ring.remove_at(ring.size() - 1)
+			var tri := Geometry2D.triangulate_polygon(ring)
+			for t in range(0, tri.size(), 3):
+				MeshUtil.add_ground_tri(tiles.at(ring[tri[t]]), ring[tri[t]], ring[tri[t + 1]], ring[tri[t + 2]], CURB_H)
 		for i in inner.size() - 1:
 			var a := Vector3(inner[i].x, 0, inner[i].y)
 			var b := Vector3(inner[i + 1].x, 0, inner[i + 1].y)
@@ -163,7 +169,7 @@ static func _props(root: Node3D, curbs: Array) -> void:
 	var trees := {}
 	var lights := {}
 	for c in curbs:
-		if c.get("corner", false):
+		if c.get("corner", false) or c.get("island", false):
 			continue
 		var pts := Geom.to_pts(c.pts)
 		for hit in _along(pts, 11.0, 4.0):
@@ -350,6 +356,8 @@ static func _line(white: TiledMesh, yellow: TiledMesh, l: Dictionary, red: Tiled
 			_stroke(yellow, pts, -PAIR_GAP, false)
 		"yellow_dashed":
 			_stroke(yellow, pts, 0.0, true)
+		"yellow_solid":   # 分隔島兩側的單黃實線（§165）
+			_stroke(yellow, pts, 0.0, false)
 		"red":   # 禁止臨時停車線（§169）
 			if red:
 				_stroke(red, pts, 0.0, false)

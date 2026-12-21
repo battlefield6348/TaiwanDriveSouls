@@ -263,6 +263,15 @@ func test_rules() -> void:
 	ids = _drive(e, Vector2(4.6, -30), Vector2(4.6, -30), 0.0, {"speed": 0.0}, 20.0, 100)
 	check(ids.is_empty(), "在車道中間停住不算靠邊停，得到 %s" % [ids])
 
+	# 槽化線：車身中心開進斜紋區違規一次；旁邊經過不算
+	e = _engine()
+	e.map.hatches.append(PackedVector2Array([Vector2(-1, -60), Vector2(1, -60), Vector2(1, -54), Vector2(-1, -54)]))
+	ids = _drive(e, Vector2(4.95, -40), Vector2(4.95, -70), 0.0)
+	check(ids.is_empty(), "沒碰到槽化線不應違規，得到 %s" % [ids])
+	ids = _drive(e, Vector2(0, -50), Vector2(0, -65), 0.0, {}, 30.0)
+	check(ids == ["cross_channel"], "開進槽化線應違規一次，得到 %s" % [ids])
+	e.map.hatches.clear()
+
 	# 晴天開霧燈：每次開啟只算一次；機車不適用
 	_signal = "G"
 	e = _engine()
@@ -358,6 +367,7 @@ func test_city_map(path: String) -> void:
 		check(kinds.has(k), "%s 應有 %s 的標誌或閃光號誌" % [path, k])
 	check(not m.boxes.is_empty() and not m.data.yield_lines.is_empty(), "%s 應有網狀線與讓路線" % path)
 	check(m.lines.any(func(l): return l.style == "red"), "%s 應有路口紅線" % path)
+	check(m.data.curbs.any(func(c): return c.get("island", false)) and not m.hatches.is_empty(), "%s 應有中央分隔島與槽化線" % path)
 	var sp: Array = m.data.spawn.pos
 	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "%s 出生點應在車道上" % path)
 	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越
