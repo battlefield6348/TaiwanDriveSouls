@@ -1,0 +1,139 @@
+class_name RuleEngine
+## 每個物理幀比對前後兩個車輛狀態，找出違規。規則的說明、罰則在 data/rules.json；
+## 這裡只放可重用的判定器（越線、號誌、方向燈、燈光）。
+##
+## 車輛狀態 snapshot：{t, pos: Vector3, yaw, speed, kind, half_len, turn, turn_age, hazard, fog_front, fog_rear}
+
+const SIGNAL_MIN_AGE := 1.0   # 跨線時方向燈至少已亮幾秒（遊戲判定，法規僅寫「先顯示」）
+const CLEAR_DIST := 1.0       # 跨線後車身中心離線多遠才算變換完成
+const DEDUPE_SEC := 360.0     # 同一規定 6 分鐘內未經路口只罰一次
+const STOP_SPEED := 0.3
+const OVERHANG_MAX := 4.0     # 越過自己停止線多遠內算「停等越線」（再往前就是進入路口）
+
+var rules: Dictionary
+var map: LaneMap
+var signal_state: Callable    # func(group: String) -> "R" / "Y" / "G"
+var intersections := 0        # 經過路口次數（越過進入路口的停止線）
+var _last := {}               # rule_id -> {t, inter}
+var _watch := {}              # 變換車道中：{pts, dir}
+var _stopped_for := 0.0
+var _overhang_done := false
+var _fog_done := false
+
+
+func _init(rule_data: Dictionary, lane_map: LaneMap, state_fn: Callable) -> void:
+	rules = rule_data.rules
+	map = lane_map
+	signal_state = state_fn
+
+
+## 回傳本幀成立的違規：[{id, t, pos, yaw}]
+func step(prev: Dictionary, cur: Dictionary) -> Array:
+	var out: Array = []
+	var dt: float = cur.t - prev.t
+	var p1 := Geom.v2(prev.pos)
+	var p2 := Geom.v2(cur.pos)
+	var fwd := Geom.forward_of(cur.yaw)
+	var f1: Vector2 = p1 + Geom.forward_of(prev.yaw) * prev.half_len
+	var f2: Vector2 = p2 + fwd * cur.half_len
+	_check_red_light(f1, f2, cur, out)
+	_check_overhang(f2, fwd, cur, dt, out)
+	_check_lines(p1, p2, fwd, cur, out)
+	_check_watch(p2, cur, out)
+	_check_fog(cur, out)
+	return out
+
+
+func _emit(id: String, s: Dictionary, out: Array) -> void:
+	if not s.kind in rules[id].vehicles:
+		return
+	var last = _last.get(id)
+	if last and s.t - last.t < DEDUPE_SEC and last.inter == intersections:
+		return
+	_last[id] = {"t": s.t, "inter": intersections}
+	out.append({"id": id, "t": s.t, "pos": s.pos, "yaw": s.yaw})
+
+
+## 車頭越過「進入路口」的停止線（機慢車停止線，或唯一的停止線）
+func _check_red_light(f1: Vector2, f2: Vector2, s: Dictionary, out: Array) -> void:
+	for l in map.stop_lines:
+		if l.kind == "car" or (f2 - f1).dot(l.dir) <= 0 or not Geom.crosses(f1, f2, l.a, l.b):
+			continue
+		intersections += 1
+		if signal_state.call(l.group) == "R":
+			_emit("red_light", s, out)
+
+
+## 紅燈停住超過 1 秒，車頭越過自己車種的停止線（汽車停止線在機慢車停等區後方）
+func _check_overhang(f: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Array) -> void:
+	if absf(s.speed) > STOP_SPEED:
+		_stopped_for = 0.0
+		_overhang_done = false
+		return
+	_stopped_for += dt
+	if _stopped_for < 1.0 or _overhang_done:
+		return
+	var own := "car" if s.kind == "car" else "scooter"
+	for l in map.stop_lines:
+		if l.kind != own or fwd.dot(l.dir) < 0.7 or signal_state.call(l.group) != "R":
+			continue
+		var beyond: float = (f - l.a).dot(l.dir)
+		var along: float = (f - l.a).dot((l.b - l.a).normalized())
+		if beyond > 0 and beyond < OVERHANG_MAX and along > -0.5 and along < l.a.distance_to(l.b) + 0.5:
+			_overhang_done = true
+			_emit("stop_overhang", s, out)
+
+
+func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
+	for l in map.lines:
+		var i := Geom.polyline_crossing(l.pts, p1, p2)
+		if i < 0:
+			continue
+		var a: Vector2 = l.pts[i]
+		var b: Vector2 = l.pts[i + 1]
+		match l.style:
+			"double_yellow":
+				_emit("cross_double_yellow", s, out)
+			"solid", "double_white":
+				_emit("cross_no_change_line", s, out)
+			"single_side":
+				var on_left := Geom.side(a, b, p1) < 0
+				if on_left == (l.dashed_side == "left"):
+					_lane_change(l.pts, a, b, p1, fwd, s, out)
+				else:
+					_emit("cross_no_change_line", s, out)
+			"dashed":
+				_lane_change(l.pts, a, b, p1, fwd, s, out)
+
+
+## 合法可跨的線：方向燈需為移動方向、已亮夠久，並開始監看是否提早關閉
+func _lane_change(pts: PackedVector2Array, a: Vector2, b: Vector2, p1: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
+	var d := b - a
+	if d.dot(fwd) < 0:
+		d = -d
+	var need := -1 if Geom.side(Vector2.ZERO, d, p1 - a) > 0 else 1  # 原本在線右側 → 往左換
+	if s.hazard or s.turn != need or s.turn_age < SIGNAL_MIN_AGE:
+		_emit("lane_change_no_signal", s, out)
+		_watch = {}
+	else:
+		_watch = {"pts": pts, "dir": need}
+
+
+func _check_watch(p: Vector2, s: Dictionary, out: Array) -> void:
+	if _watch.is_empty():
+		return
+	if s.turn != _watch.dir:
+		_emit("signal_off_early", s, out)
+		_watch = {}
+	elif Geom.dist_to_polyline(_watch.pts, p) >= CLEAR_DIST:
+		_watch = {}
+
+
+## 第一版固定晴天：行駛中開霧燈即違規（每次開啟只算一次）
+func _check_fog(s: Dictionary, out: Array) -> void:
+	var on: bool = s.get("fog_front", false) or s.get("fog_rear", false)
+	if not on:
+		_fog_done = false
+	elif absf(s.speed) > 1.0 and not _fog_done:
+		_fog_done = true
+		_emit("fog_light_clear", s, out)
