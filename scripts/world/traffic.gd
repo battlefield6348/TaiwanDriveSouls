@@ -55,12 +55,20 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		var key: String = d.id.get_slice("_", 0)   # 路段＋方向，例如 e12f
 		_lane.append({"curve": c, "len": c.get_baked_length(), "j0": d.j0, "j1": d.j1, "i": int(d.i), "n": int(d.n),
 			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
+			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i,
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
 			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
 		_ids[d.id] = i
 		if not by_start.has(d.j0):
 			by_start[d.j0] = []
 		by_start[d.j0].append(i)
+	var rightmost := {}   # 路段＋方向 -> 最外側車道
+	for i in _lane.size():
+		var k: String = _lane[i].key
+		if not rightmost.has(k) or _lane[i].i > _lane[rightmost[k]].i:
+			rightmost[k] = i
+	for i in _lane.size():
+		_lane[i].right = rightmost[_lane[i].key]
 	for i in _lane.size():
 		_next.append(_options(i, by_start))
 	for model in CAR_MODELS:
@@ -149,7 +157,7 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 		var scooter := cars >= MAX_CARS or (scooters < MAX_SCOOTERS and randf() < 0.45)
 		var li: int = _nearby.pick_random()
 		var l: Dictionary = _lane[li]
-		if scooter and l.i != l.n - 1:   # 機車靠右行駛
+		if scooter and (l.i != l.n - 1 or l.no_scooter):   # 機車靠右行駛，不進禁行機車車道
 			continue
 		var s: float = randf() * l.len
 		var pos: Vector2 = l.curve.sample_baked(s)
@@ -168,10 +176,12 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var l: Dictionary = _lane[lane]
 	var kind: int = _scooter_kinds.pick_random() if scooter else _car_pick.pick_random()
-	var vmax: float = (randf_range(11.0, 14.0) if l.major else randf_range(7.0, 9.5)) * (0.9 if scooter else 1.0)
+	# 多數照速限開，少數略快（速限 km/h → m/s）
+	var pace := randf_range(0.8, 1.08) * (0.9 if scooter else 1.0)   # 習慣開速限的幾成
+	var vmax: float = l.limit / 3.6 * pace
 	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": 0.9 if scooter else 0.0,
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
-		"speed": vmax * 0.7, "vmax": vmax, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
+		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0}
 	_next_id += 1
 	_choose(n)
@@ -190,6 +200,8 @@ func _choose(n: Dictionary) -> void:
 		return
 	var o: Dictionary = opts.pick_random()
 	n.next = o.lane
+	if n.scooter and _lane[o.lane].no_scooter:   # 機車改接最外側車道
+		n.next = _lane[o.lane].right
 	n.next_turn = o.turn
 
 
@@ -319,6 +331,7 @@ func _advance(n: Dictionary) -> bool:
 			n.lane = n.next
 			n.curve = _lane[n.lane].curve
 			n.len = _lane[n.lane].len
+			n.vmax = _lane[n.lane].limit / 3.6 * n.pace
 			_choose(n)
 		else:
 			if n.next == -1:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """檢查地圖的可行駛性：車道中心線與路口連接線（與 traffic.gd 的 _options/_link 相同接法）
-不得碰到路緣隱形牆或房子。
+不得碰到路緣隱形牆或房子；號誌燈桿不得立在路面上（含路口範圍與轉角圓角）。
 
   python3 tools/check_map.py [maps/city_1.json ...]
 
@@ -103,6 +103,50 @@ class Walls:
         return None
 
 
+class Paved:
+    """路面範圍：道路兩側寬度內、路口圓盤內、轉角圓角內側。"""
+    def __init__(self, m):
+        self.roads = defaultdict(list)
+        self.discs = defaultdict(list)
+        self.fans = defaultdict(list)
+        for r in m["roads"]:
+            for a, b in zip(r["pts"], r["pts"][1:]):
+                for k in Walls._cells(a, b, max(r["wl"], r["wr"])):
+                    self.roads[k].append((tuple(a), tuple(b), r["wl"], r["wr"]))
+        for j in m["junctions"]:
+            for k in Walls._cells(j["pos"], j["pos"], j["r"]):
+                self.discs[k].append((tuple(j["pos"]), j["r"]))
+        for c in m["curbs"]:
+            if "ctrl" in c:
+                poly = [tuple(c["ctrl"])] + [tuple(p) for p in c["pts"]]
+                xs, zs = [p[0] for p in poly], [p[1] for p in poly]
+                for k in Walls._cells((min(xs), min(zs)), (max(xs), max(zs)), 0):
+                    self.fans[k].append(poly)
+
+    def dist_in(self, p):
+        """p 在路面內時回傳到路面邊緣的大約距離（>0），不在路面內回傳 0。"""
+        k = (math.floor(p[0] / CELL), math.floor(p[1] / CELL))
+        best = 0.0
+        for a, b, wl, wr in self.roads.get(k, ()):
+            ab = sub(b, a)
+            l2 = dot(ab, ab)
+            if l2 == 0:
+                continue
+            t = dot(sub(p, a), ab) / l2
+            if not 0 <= t <= 1:
+                continue
+            v = sub(p, add(a, mul(ab, t)))
+            side = cross(ab, v)   # >0：行進方向右側（+x 東、-z 北，與 right_of 相同）
+            w = wr if side > 0 else wl
+            best = max(best, w - length(v))
+        for c, r in self.discs.get(k, ()):
+            best = max(best, r - length(sub(p, c)))
+        for poly in self.fans.get(k, ()):
+            if inside(p, poly):
+                best = max(best, 0.1)
+        return best
+
+
 def links(m):
     """重現 traffic.gd 的接法，回傳 [(從車道, 到車道, 轉向)]。"""
     lanes = []
@@ -169,7 +213,16 @@ def check(path):
         pts = bezier(la["end"], add(la["end"], mul(la["end_dir"], k)), sub(lb["start"], mul(lb["start_dir"], k)), lb["start"], STEP)
         kind = {0: "直行", 1: "右轉", -1: "左轉", 2: "迴轉"}[turn]
         scan(pts, ("link", f"{la['id']} → {lb['id']}（{kind}）"))
+    paved = Paved(m)
+    for s in m["signals"]:
+        for h in s["heads"]:
+            d = paved.dist_in(tuple(h["pole"]))
+            if d > 0:
+                problems[("pole", s["id"] + h["group"])] = (tuple(h["pole"]), f"號誌 {h['group']} 的燈桿立在路面上（深入 {d:.1f}m）")
     for (kind, who), (p, what) in sorted(problems.items(), key=lambda x: str(x)):
+        if kind == "pole":
+            print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}")
+            continue
         wall = f"房子 #{who[1]}" if isinstance(who, tuple) else f"路緣 #{who}" + ("（轉角）" if m["curbs"][who].get("corner") else "")
         print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}  撞到 {wall}")
     return len(problems)

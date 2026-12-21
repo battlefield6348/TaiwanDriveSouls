@@ -7,6 +7,8 @@ const GREEN := Color("006448")
 const RED := Color("dc2527")
 const INK := Color("162435")
 const LANE := 3.3
+const YELLOW := Color(1.0, 0.78, 0.1)
+const GLYPH := 64 * 0.026   # TextMesh 一個字的邊長（公尺）
 
 var frames := TiledMesh.new()
 var markings := {}
@@ -26,6 +28,8 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		_paint("慢", pose.translated_local(Vector3(0, 0, 18)))
 		_overhead(pose.translated_local(Vector3(0, 0, 23)), width, "測試路口")
 	for lane in map.data.lanes:
+		if lane.get("no_scooter", false):
+			_no_scooter(Geom.to_pts(lane.center))
 		if not lane.has("i") or lane.i != lane.n - 1:
 			continue
 		var pts := Geom.to_pts(lane.center)
@@ -48,27 +52,61 @@ func build(parent: Node3D, map: LaneMap) -> void:
 			if not light:
 				_paint("慢", frame.translated_local(Vector3(0,0,23)))
 	frames.commit(root, MeshUtil.vertex_color_mat(), true)
-	for word in markings:
+	for key in markings:
+		var parts: PackedStringArray = key.split("|")
 		var mesh := TextMesh.new()
 		mesh.font = FONT
 		mesh.font_size = 64
 		mesh.pixel_size = 0.026
 		mesh.depth = 0.0
-		mesh.text = word
-		mesh.material = MeshUtil.mat(Color.WHITE)
-		MapBuilder._multimesh(root, markings[word], mesh)
+		mesh.text = parts[0]
+		mesh.material = MeshUtil.mat(Color.from_string(parts[1], Color.WHITE))
+		MapBuilder._multimesh(root, markings[key], mesh)
 
 
 static func _pose(pos: Vector2, dir: Vector2) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, atan2(-dir.x, -dir.y)), Vector3(pos.x,0,pos.y))
 
 
-func _paint(word: String, pose: Transform3D) -> void:
-	if not markings.has(word):
-		markings[word] = {}
+## size：字寬、字長（公尺），不給就用預設比例
+func _paint(word: String, pose: Transform3D, size := Vector2.ZERO, color := Color.WHITE) -> void:
+	var key := "%s|%s" % [word, color.to_html(false)]
+	if not markings.has(key):
+		markings[key] = {}
 	pose.origin.y = 0.035
-	pose.basis *= Basis(Vector3.RIGHT, -PI/2) * Basis.from_scale(Vector3(1, 2.4 if word == "慢" else 1.15, 1))
-	MapBuilder._put(markings[word], Geom.v2(pose.origin), pose)
+	var scale := Vector3(1, 2.4 if word == "慢" else 1.15, 1) if size == Vector2.ZERO else Vector3(size.x / GLYPH, size.y / GLYPH, 1)
+	pose.basis *= Basis(Vector3.RIGHT, -PI/2) * Basis.from_scale(scale)
+	MapBuilder._put(markings[key], Geom.v2(pose.origin), pose)
+
+
+## 「禁行機車」標字（設置規則 §178）：黃色變體字，每字寬 1.0m、長 2.5m、字距 1.0m，繪於路段起點，
+## 路段過長時於路段中加繪。縱寫由遠而近（§150）：沿行車方向最先經過「車」，最遠是「禁」。
+func _no_scooter(pts: PackedVector2Array) -> void:
+	var total := 0.0
+	for i in pts.size() - 1:
+		total += pts[i].distance_to(pts[i + 1])
+	var starts := [6.0]
+	if total > 200.0:
+		starts.append(total / 2)
+	for s0 in starts:
+		if s0 + 13.0 > total - 4.0:
+			continue
+		for k in 4:
+			var hit := _at(pts, s0 + 1.25 + k * 3.5)
+			_paint("車機行禁"[k], _pose(hit[0], hit[1]), Vector2(1.0, 2.5), YELLOW)
+
+
+## 多段線上距起點 s 公尺處：[位置, 方向]
+static func _at(pts: PackedVector2Array, s: float) -> Array:
+	for i in pts.size() - 1:
+		var seg := pts[i].distance_to(pts[i + 1])
+		if seg < 0.01:   # 車道中心線偶有重合點，方向會變成零
+			continue
+		if s <= seg or i == pts.size() - 2:
+			var d := pts[i].direction_to(pts[i + 1])
+			return [pts[i] + d * minf(s, seg), d]
+		s -= seg
+	return [pts[-1], Vector2.UP]
 
 
 func _box(pose: Transform3D, pos: Vector3, size: Vector3, color: Color) -> void:

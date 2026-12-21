@@ -20,6 +20,8 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from check_map import Paved
+
 ROOT = Path(__file__).resolve().parent.parent
 
 LANE_W = 3.3
@@ -27,6 +29,7 @@ NO_CHANGE = 30.0               # 號誌路口前禁止變換車道線長度
 XWALK = 3.0                    # 行人穿越道寬
 BOX = 3.3                      # 機慢車停等區縱深
 DEAD_END_GAP = 18.0            # 死巷末端與其他道路中心線的最小距離
+POLE_CLEAR = 0.8               # 號誌燈桿離路面邊緣的最小距離
 CURB_STEP = 1.0                # 路緣取樣間距
 GRID = 20.0                    # 路緣計算用的空間格大小
 HALF = 600.0                   # 地圖半寬
@@ -195,6 +198,8 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                 continue
             path = pts if direction == 1 else list(reversed(pts))
             sig_end = end in signal_of
+            # 單向 3 車道以上的幹道：最外側以外的車道禁行機車（設置規則 §178），這些車道不劃停等區（§174-2）
+            k0 = n_lanes - 1 if n_lanes >= 3 and e["hw"].replace("_link", "") in MAJOR else 0
             box = sig_end and n_lanes >= 2 and e["hw"] in MAJOR
             stop_s = radius.get(end, 0) + XWALK + 0.5 if sig_end else radius.get(end, 0)
             car_s = stop_s + BOX if box else stop_s
@@ -202,19 +207,22 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             if s1 - s0 < 4.0:
                 continue
             body = cut(path, s0, s1)
+            front = cut(path, s0, L - stop_s)   # 禁行機車車道沒有停等區，停在前面那條停止線
             gap = 0.15 if two_way else -n_lanes * LANE_W / 2
             eid = f"e{idx}{'f' if direction == 1 else 'b'}"
             group_lanes = []
             for i in range(n_lanes):
                 # j0/j1：起訖節點，NPC 依此接到下一條車道；i 由左（靠中線）往右數；group：終點的號誌群組
+                # limit：最高速限 km/h；no_scooter：禁行機車車道
                 lane = {"id": f"{eid}_l{i}", "type": "through", "road": e["name"], "hw": e["hw"],
-                        "center": [r2(p) for p in offset(body, gap + (i + 0.5) * LANE_W)],
-                        "j0": str(begin), "j1": str(end), "i": i, "n": n_lanes, "group": ""}
+                        "center": [r2(p) for p in offset(body if i >= k0 else front, gap + (i + 0.5) * LANE_W)],
+                        "j0": str(begin), "j1": str(end), "i": i, "n": n_lanes, "group": "",
+                        "limit": speed_limit(e), "no_scooter": i < k0}
                 out["lanes"].append(lane)
                 group_lanes.append(lane)
             if e["marked"]:
                 for k in range(1, n_lanes):
-                    line = offset(body, gap + k * LANE_W)
+                    line = offset(body if k >= k0 else front, gap + k * LANE_W)
                     blen = poly_len(line)
                     if sig_end and blen > NO_CHANGE + 2:
                         out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in cut(line, 0, blen - NO_CHANGE)], "style": "dashed"})
@@ -224,16 +232,21 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             if sig_end:
                 w = n_lanes * LANE_W
                 stops = []
-                for kind, s in (("scooter", L - stop_s), ("car", L - car_s)) if box else (("all", L - stop_s),):
+                # 每段停止線：(種類, 沿路位置, 左緣, 右緣)，左右緣是從 gap 量起的橫向距離；
+                # 停等區只劃在機車可行駛的車道，禁行機車車道的停止線在前緣
+                x0 = k0 * LANE_W
+                spans = [("scooter", L - stop_s, x0, w), ("car", L - car_s, x0, w)] if box else [("all", L - stop_s, 0.0, w)]
+                if box and k0 > 0:
+                    spans.append(("all", L - stop_s, 0.0, x0))
+                for kind, s, lo, hi in spans:
                     p, d = point_at(path, s)
                     rt = right_of(d)
-                    a, b2 = add(p, mul(rt, gap + 0.1)), add(p, mul(rt, gap + w))
-                    stops.append({"id": f"{eid}_{kind}", "kind": kind, "group": "",
+                    a, b2 = add(p, mul(rt, gap + lo + 0.1)), add(p, mul(rt, gap + hi))
+                    stops.append({"id": f"{eid}_{kind}{'_ns' if kind == 'all' and box else ''}", "kind": kind, "group": "",
                                   "a": r2(a), "b": r2(b2), "dir": [round(d[0], 4), round(d[1], 4)]})
-                    mid = mul(add(a, b2), 0.5)
-                    out["paints"].append(_paint(mid, w, 0.4, d, rot90=True))
+                    out["paints"].append(_paint(mul(add(a, b2), 0.5), hi - lo - 0.1, 0.4, d, rot90=True))
                 if box:
-                    for side in (gap + 0.15, gap + w - 0.1):
+                    for side in (gap + x0 + 0.15, gap + w - 0.1):
                         p, d = point_at(path, L - stop_s - BOX / 2)
                         out["paints"].append(_paint(add(p, mul(right_of(d), side)), 0.15, BOX, d))
                 approaches[end].append({"dir": d_at_end(path), "weight": n_lanes + (3 if e["hw"] in MAJOR else 0),
@@ -270,6 +283,12 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     # 號誌：依進入方向與主軸的夾角分 A（30° 內）、B（60° 以上）、C（斜向）時相
     main_axis = {}
     edge_group = {}   # (路口, 路段) -> 該路段進入路口車流的群組
+    paved = Paved(out)
+    touching = defaultdict(list)   # 節點 -> [(離開路口的方向, 路段)]
+    for e in edges:
+        touching[e["a"]].append((norm(sub(e["pts"][1], e["pts"][0])), e))
+        touching[e["b"]].append((norm(sub(e["pts"][-2], e["pts"][-1])), e))
+    jr_of = {n: radius[n] + (XWALK + 0.5 if n in signal_of else 0.5) for n in signal_of}
     for n, apps in approaches.items():
         jid = f"J{n}"
         main = max(apps, key=lambda a: a["weight"])["dir"]
@@ -284,12 +303,18 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             for ln in a["lanes"]:
                 ln["group"] = group
             edge_group[(n, a["edge"])] = group
-            far = radius[n] + 1.0
-            rt = right_of(d)
-            base = add(nodes[n], mul(d, far))
+            pole, base = place_pole(paved, nodes[n], d, jr_of[n], a["gap"] + a["w"])
+            # 燈桿立在路口對面：速限牌標示直行駛出那條路的速限（設置規則 §85：號誌路口遠端），
+            # 懸臂上的路名牌標示橫向道路（§99）
+            ahead = max(touching[n], key=lambda t: t[0][0] * d[0] + t[0][1] * d[1])
+            side = [t for t in touching[n] if abs(t[0][0] * d[0] + t[0][1] * d[1]) < 0.7 and t[1]["name"]
+                    and t[1]["name"] != edges[a["edge"]]["name"]]
+            cross = min(side, key=lambda t: abs(t[0][0] * d[0] + t[0][1] * d[1]))[1]["name"] if side else ""
             heads.append({"group": group, "yaw": round(math.atan2(-d[0], -d[1]), 4),
-                          "pole": r2(add(base, mul(rt, a["gap"] + a["w"] + 1.5))),
-                          "head": r2(add(base, mul(rt, a["gap"] + a["w"] / 2)))})
+                          "limit": speed_limit(ahead[1]) if ahead[0][0] * d[0] + ahead[0][1] * d[1] > 0.7 else 0,
+                          "cross": cross,
+                          "pole": r2(pole),
+                          "head": r2(add(base, mul(right_of(d), a["gap"] + a["w"] / 2)))})
         cycle = make_cycle(apps, rng)
         off = rng.randrange(int(sum(c["t"] for c in cycle)))
         out["signals"].append({"id": jid, "cycle": cycle, "offset": off, "heads": heads})
@@ -308,6 +333,41 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     out["ground"] = [min(xs) - 50, min(zs) - 50, max(xs) + 50, max(zs) + 50]
     out["spawn"] = pick_spawn(out["lanes"])
     return out
+
+
+def speed_limit(e) -> int:
+    """最高速限（km/h）。依安全規則 §93：沒有速限標誌的道路 50，沒劃車道線與分向線的道路 30；
+    沿河快速道路設 70 的速限標誌。"""
+    base = e["hw"].replace("_link", "")
+    if base == "trunk":
+        return 70
+    return 50 if e["marked"] else 30
+
+
+def place_pole(paved, center, d, jr, right_edge):
+    """號誌燈桿：優先立在路口對面、進入車道的右前方人行道上（從路口範圍外起，沿行進方向往外、
+    往右找第一個四周 POLE_CLEAR 內都不是路面的點；對面道路可能比較寬或沒對齊）。
+    六岔路口對面右側常是另一條斜路，找不到就改立在停止線前、進入道路右側的人行道上。
+    回傳 (燈桿位置, 號誌頭所在橫線的基準點)。"""
+    rt = right_of(d)
+    ring = [(math.cos(k * math.pi / 4) * POLE_CLEAR, math.sin(k * math.pi / 4) * POLE_CLEAR) for k in range(8)]
+
+    def search(sign, alongs):
+        for along in alongs:
+            base = add(center, mul(d, sign * along))
+            x = right_edge + 1.0
+            while x < right_edge + 14.0:
+                p = add(base, mul(rt, x))
+                if paved.dist_in(p) == 0 and all(paved.dist_in(add(p, o)) == 0 for o in ring):
+                    return p, base
+                x += 0.25
+        return None
+
+    found = search(1, [jr + 1.0 + 2 * k for k in range(8)]) or search(-1, [jr + 0.5 + 2 * k for k in range(6)])
+    if found:
+        return found
+    base = add(center, mul(d, jr + 1.0))
+    return add(base, mul(rt, right_edge + 1.5)), base
 
 
 # ---------- 路緣 ----------
