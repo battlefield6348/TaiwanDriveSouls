@@ -58,6 +58,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		_lane.append({"curve": c, "len": c.get_baked_length(), "j0": d.j0, "j1": d.j1, "i": int(d.i), "n": int(d.n),
 			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i,
+			"turns": String(d.get("turns", "")),
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
 			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
 		_ids[d.id] = i
@@ -93,7 +94,7 @@ func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
 
 
 ## 一條車道到了終點能接哪些車道。每個去向只接一條：左轉接最左道、右轉接最右道、直行接同位置；
-## 只有最左道能左轉、最右道能右轉。路口找不到就接前方 30m 內的車道（匯入時略過的短路段），
+## 依車道的指定方向（turns：L 左、S 直、R 右）決定能走哪些，沒有指定時只有最左道能左轉、最右道能右轉。路口找不到就接前方 30m 內的車道（匯入時略過的短路段），
 ## 再沒有就是死巷，迴轉到對向。
 func _options(i: int, by_start: Dictionary) -> Array:
 	var l: Dictionary = _lane[i]
@@ -123,7 +124,10 @@ func _options(i: int, by_start: Dictionary) -> Array:
 		var target: int = ks[0] if turn == -1 else (ks[-1] if turn == 1 else ks[mini(l.i, ks.size() - 1)])
 		var opt := {"lane": target, "turn": turn}
 		all.append(opt)
-		if l.n == 1 or turn == 0 or (turn == -1 and l.i == 0) or (turn == 1 and l.i == l.n - 1):
+		# 車道有指定方向（指向線）就照指定；沒有的話只有最內側能左轉、最外側能右轉
+		var ok: bool = ("LSR"[turn + 1] in l.turns) if l.turns != "" else \
+			(l.n == 1 or turn == 0 or (turn == -1 and l.i == 0) or (turn == 1 and l.i == l.n - 1))
+		if ok:
 			allowed.append(opt)
 	if not allowed.is_empty():
 		return allowed

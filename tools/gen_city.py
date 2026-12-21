@@ -187,6 +187,11 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     out = {"name": name,
            "lines": [], "lanes": [], "stop_lines": [], "paints": [], "roads": [], "junctions": [],
            "buildings": [], "areas": [], "signals": []}
+    touching = defaultdict(list)   # 節點 -> [(離開路口的方向, 路段)]
+    for e in edges:
+        touching[e["a"]].append((norm(sub(e["pts"][1], e["pts"][0])), e))
+        touching[e["b"]].append((norm(sub(e["pts"][-2], e["pts"][-1])), e))
+    out["arrows"] = []
     approaches = defaultdict(list)   # 號誌路口 -> [(進入方向, 道路等級權重, 群組設定用)]
     crosswalks = []                  # 行人穿越道兩端，號誌分組後再決定行人跟哪一組走
 
@@ -215,6 +220,8 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
             gap = 0.15 if two_way else -n_lanes * LANE_W / 2
             eid = f"e{idx}{'f' if direction == 1 else 'b'}"
             group_lanes = []
+            # 路口端每條車道可走的方向（L 左、S 直、R 右）；非路口端（死巷、直線接續）不限
+            turns = assign_turns(n_lanes, exits(touching[end], e, end, d_at_end(path)), rng) if end in junction else None
             for i in range(n_lanes):
                 # j0/j1：起訖節點，NPC 依此接到下一條車道；i 由左（靠中線）往右數；group：終點的號誌群組
                 # limit：最高速限 km/h；no_scooter：禁行機車車道
@@ -222,6 +229,11 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                         "center": [r2(p) for p in offset(body if i >= k0 else front, gap + (i + 0.5) * LANE_W)],
                         "j0": str(begin), "j1": str(end), "i": i, "n": n_lanes, "group": "",
                         "limit": speed_limit(e), "no_scooter": i < k0}
+                if turns:
+                    lane["turns"] = turns[i]
+                    lane["type"] = "left_only" if turns[i] == "L" else ("right_only" if turns[i] == "R" else "through")
+                    if n_lanes >= 2:
+                        add_arrows(out, lane, turns[i])
                 out["lanes"].append(lane)
                 group_lanes.append(lane)
             if e["marked"]:
@@ -292,10 +304,6 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     main_axis = {}
     edge_group = {}   # (路口, 路段) -> 該路段進入路口車流的群組
     paved = Paved(out)
-    touching = defaultdict(list)   # 節點 -> [(離開路口的方向, 路段)]
-    for e in edges:
-        touching[e["a"]].append((norm(sub(e["pts"][1], e["pts"][0])), e))
-        touching[e["b"]].append((norm(sub(e["pts"][-2], e["pts"][-1])), e))
     jr_of = {n: radius[n] + (XWALK + 0.5 if n in signal_of else 0.5) for n in signal_of}
     for n, apps in approaches.items():
         jid = f"J{n}"
@@ -346,6 +354,59 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
     out["ground"] = [min(xs) - 50, min(zs) - 50, max(xs) + 50, max(zs) + 50]
     out["spawn"] = pick_spawn(out["lanes"])
     return out
+
+
+def exits(touch, e_in, node, d_in):
+    """從 e_in 駛入 node 後可以去的方向集合（L／S／R）；只算有車道駛離路口的路，超過 120° 的髮夾彎不算。"""
+    out = set()
+    for away, e2 in touch:
+        if e2 is e_in:
+            continue
+        if not ((e2["a"] == node and e2["f"] > 0) or (e2["b"] == node and e2["b_lanes"] > 0)):
+            continue
+        ang = math.atan2(d_in[0] * away[1] - d_in[1] * away[0], d_in[0] * away[0] + d_in[1] * away[1])
+        if abs(ang) > math.radians(120):
+            continue
+        out.add("S" if abs(ang) < 0.6 else ("R" if ang > 0 else "L"))
+    return out
+
+
+def assign_turns(n, moves, rng):
+    """路口端各車道（由內往外）可走的方向。3 車道以上：最內側左轉專用、中間直行、最外側直右；
+    2 車道：內側直左（一半機率改為左轉專用）、外側直右；沒有直行出口（T 字路口）時內側左、外側右。
+    每個存在的方向都至少有一條車道可走。"""
+    if not moves:
+        return None
+    if n == 1:
+        return ["".join(m for m in "LSR" if m in moves)]
+    if "S" not in moves:
+        half = n // 2
+        lanes = ["L" if i < half or "R" not in moves else "R" for i in range(n)]
+        if "L" not in moves:
+            lanes = ["R"] * n
+        return lanes
+    lanes = ["S"] * n
+    if "L" in moves:
+        lanes[0] = "L" if n >= 3 or rng.random() < 0.5 else "LS"
+    if "R" in moves:
+        lanes[-1] = "SR"
+    return lanes
+
+
+def add_arrows(out, lane, turns):
+    """指向線（設置規則 §188）：停止線前 5m 一組，車道夠長再於 35m 處一組；左轉專用道在兩組之間加
+    「左彎專用」標字（§176，由遠而近縱寫）。位置記在 arrows，畫在 road_signs.gd。"""
+    pts = [tuple(p) for p in lane["center"]]
+    L = poly_len(pts)
+    for back in (5.0, 35.0):
+        if L - back < 6.0:
+            break
+        p, d = point_at(pts, L - back)
+        out["arrows"].append({"pos": r2(p), "dir": [round(d[0], 4), round(d[1], 4)], "turns": turns})
+    if turns == "L" and L > 30.0:
+        for k, ch in enumerate("左彎專用"):
+            p, d = point_at(pts, L - 9.25 - k * 3.5)
+            out["arrows"].append({"pos": r2(p), "dir": [round(d[0], 4), round(d[1], 4)], "text": ch})
 
 
 def edge_widths(e):

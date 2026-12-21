@@ -154,7 +154,7 @@ def links(m):
     for d in m["lanes"]:
         pts = [tuple(p) for p in d["center"]]
         key = d["id"].split("_")[0]
-        lanes.append({"id": d["id"], "pts": pts, "j0": d["j0"], "j1": d["j1"], "i": d["i"], "n": d["n"],
+        lanes.append({"id": d["id"], "pts": pts, "j0": d["j0"], "j1": d["j1"], "i": d["i"], "n": d["n"], "turns": d.get("turns", ""),
                       "key": key, "edge": key[:-1], "start": pts[0], "end": pts[-1],
                       "start_dir": norm(sub(pts[1], pts[0])), "end_dir": norm(sub(pts[-1], pts[-2]))})
     by_start = defaultdict(list)
@@ -182,7 +182,9 @@ def links(m):
             turn = 0 if abs(ang) < 0.6 else (1 if ang > 0 else -1)
             target = ks[0] if turn == -1 else (ks[-1] if turn == 1 else ks[min(l["i"], len(ks) - 1)])
             every.append((target, turn))
-            if l["n"] == 1 or turn == 0 or (turn == -1 and l["i"] == 0) or (turn == 1 and l["i"] == l["n"] - 1):
+            ok = ("LSR"[turn + 1] in l["turns"]) if l["turns"] else \
+                (l["n"] == 1 or turn == 0 or (turn == -1 and l["i"] == 0) or (turn == 1 and l["i"] == l["n"] - 1))
+            if ok:
                 allowed.append((target, turn))
         opts = allowed or every
         if not opts:

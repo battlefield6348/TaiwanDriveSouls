@@ -11,6 +11,7 @@ const YELLOW := Color(1.0, 0.78, 0.1)
 const GLYPH := 64 * 0.026   # TextMesh 一個字的邊長（公尺）
 
 var frames := TiledMesh.new()
+var arrows := TiledMesh.new()   # 路面指向線
 var markings := {}
 var root: Node3D
 
@@ -51,7 +52,15 @@ func build(parent: Node3D, map: LaneMap) -> void:
 			_overhead(frame.translated_local(Vector3(-LANE*(lane.n-1)/2,0,0)), LANE*lane.n, lane.road)
 			if not light:
 				_paint("慢", frame.translated_local(Vector3(0,0,23)))
+	for a in map.data.get("arrows", []):
+		var pos := Vector2(a.pos[0], a.pos[1])
+		var dir := Vector2(a.dir[0], a.dir[1])
+		if a.has("text"):
+			_paint(a.text, _pose(pos, dir), Vector2(1.0, 2.5))
+		else:
+			_arrow(pos, dir, a.turns)
 	frames.commit(root, MeshUtil.vertex_color_mat(), true)
+	arrows.commit(root, MapBuilder._flat_mat(Color(0.95, 0.95, 0.95)))
 	for key in markings:
 		var parts: PackedStringArray = key.split("|")
 		var mesh := TextMesh.new()
@@ -167,3 +176,23 @@ func _overhead(pose: Transform3D, width: float, road: String) -> void:
 	label.transform = panel.translated_local(Vector3(0.47,0,0.14))
 	label.visibility_range_end = 175
 	root.add_child(label)
+
+
+## 指向線（設置規則 §188）：長約 5m，turns 為 L／S／R 的組合。箭身沿車道，直行在前端加箭頭，
+## 左（右）轉從箭身往該側伸出一段再加箭頭；組合方向疊在一起（尺寸待查，暫用此比例）。
+func _arrow(c: Vector2, f: Vector2, turns: String) -> void:
+	var st := arrows.at(c)
+	var r := Vector2(-f.y, f.x)   # 行進方向右側
+	var at := func(along: float, side: float) -> Vector2: return c + f * along + r * side
+	var y := 0.032
+	var top := 0.8 if "S" in turns else 0.6
+	MeshUtil.add_ground_quad(st, at.call(-2.5, -0.1), at.call(-2.5, 0.1), at.call(top, 0.1), at.call(top, -0.1), y)
+	if "S" in turns:
+		MeshUtil.add_ground_tri(st, at.call(0.8, -0.4), at.call(0.8, 0.4), at.call(2.5, 0.0), y)
+	var arm := 0.0 if "S" in turns else 0.4   # 與直行箭頭並存時轉彎臂往後移，才不會疊到箭頭
+	for side in [-1.0, 1.0]:
+		if not ("L" if side < 0 else "R") in turns:
+			continue
+		MeshUtil.add_ground_quad(st, at.call(arm - 0.1, 0.0), at.call(arm + 0.1, 0.0), at.call(arm + 0.1, side * 0.7), at.call(arm - 0.1, side * 0.7), y)
+		MeshUtil.add_ground_tri(st, at.call(arm - 0.4, side * 0.7), at.call(arm + 0.4, side * 0.7), at.call(arm, side * 1.5), y)
+
