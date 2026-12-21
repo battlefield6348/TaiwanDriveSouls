@@ -33,6 +33,9 @@ NO_CHANGE = 30.0               # 號誌路口前禁止變換車道線長度
 XWALK = 3.0                    # 行人穿越道寬
 BOX = 3.3                      # 機慢車停等區縱深
 GAME_HOUR = "1000"             # 遊戲固定白天，取平日 10:00 的時制
+INCLUDE_BUILDINGS = False      # 先專注道路；改 True 即可加回建物（OSM 資料仍在快取）
+CURB_STEP = 1.0                # 路緣取樣間距
+GRID = 20.0                    # 路緣計算用的空間格大小
 
 MAJOR = {"trunk", "primary", "secondary"}
 DRIVABLE = {"trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link",
@@ -333,6 +336,7 @@ def build(refresh: bool) -> dict:
     for n in degree:
         if radius.get(n, 0) > 0:
             out["junctions"].append({"pos": r2(nodes[n]), "r": round(radius[n] + (XWALK + 0.5 if n in signal_of else 0.5), 2)})
+    out["curbs"] = make_curbs(edges, out["roads"], out["junctions"])
 
     # 號誌：每個路口分 A（主幹道軸向）/B 兩組
     for n, apps in approaches.items():
@@ -354,7 +358,7 @@ def build(refresh: bool) -> dict:
         cycle, off = signal_cycle(timing.get(signal_of[n]))
         out["signals"].append({"id": jid, "icid": signal_of[n] or "", "cycle": cycle, "offset": off, "heads": heads})
 
-    for w in buildings:
+    for w in buildings if INCLUDE_BUILDINGS else []:
         pts = [nodes[i] for i in w["nodes"] if i in nodes]
         if len(pts) < 4:
             continue
@@ -383,6 +387,131 @@ def build(refresh: bool) -> dict:
     return out
 
 
+# ---------- 路緣 ----------
+
+def _cells(a, b, pad):
+    x0, x1 = sorted((a[0], b[0]))
+    z0, z1 = sorted((a[1], b[1]))
+    for i in range(math.floor((x0 - pad) / GRID), math.floor((x1 + pad) / GRID) + 1):
+        for j in range(math.floor((z0 - pad) / GRID), math.floor((z1 + pad) / GRID) + 1):
+            yield (i, j)
+
+
+def _cell(p):
+    return (math.floor(p[0] / GRID), math.floor(p[1] / GRID))
+
+
+def _resample(pts, step):
+    L = poly_len(pts)
+    n = max(1, round(L / step))
+    return [point_at(pts, L * k / n)[0] for k in range(n + 1)]
+
+
+def _simplify(pts, tol=0.08):
+    """Douglas-Peucker：直路只留兩端點，減少碰撞形狀。"""
+    if len(pts) < 3:
+        return pts
+    a, b = pts[0], pts[-1]
+    d = norm(sub(b, a))
+    far, idx = 0.0, 0
+    for i in range(1, len(pts) - 1):
+        v = sub(pts[i], a)
+        dist = abs(v[0] * d[1] - v[1] * d[0]) if d != (0.0, 0.0) else length(v)
+        if dist > far:
+            far, idx = dist, i
+    if far <= tol:
+        return [a, b]
+    return _simplify(pts[:idx + 1], tol)[:-1] + _simplify(pts[idx:], tol)
+
+
+def make_curbs(edges, roads, junctions):
+    """沿每條路兩側邊緣產生路緣（人行道一律在行進方向右側），
+    蓋在其他道路或路口範圍內的部分切掉，再把路口轉角兩側的路緣用曲線接起來。"""
+    segs, grid, jgrid = [], defaultdict(list), defaultdict(list)
+    for ri, r in enumerate(roads):
+        pts = r["pts"]
+        for k in range(len(pts) - 1):
+            for c in _cells(pts[k], pts[k + 1], max(r["wl"], r["wr"]) + 1):
+                grid[c].append(len(segs))
+            segs.append((tuple(pts[k]), tuple(pts[k + 1]), r["wl"], r["wr"], ri))
+    for j in junctions:
+        for c in _cells(j["pos"], j["pos"], j["r"]):
+            jgrid[c].append((tuple(j["pos"]), j["r"]))
+
+    def covered(p, own):
+        c = _cell(p)
+        for jp, jr in jgrid[c]:
+            if length(sub(p, jp)) < jr:
+                return True
+        for si in grid[c]:
+            a, b, wl, wr, ri = segs[si]
+            if ri == own:
+                continue
+            d = sub(b, a)
+            l2 = d[0] * d[0] + d[1] * d[1]
+            if l2 < 1e-9:
+                continue
+            t = max(0.0, min(1.0, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2))
+            v = sub(p, add(a, mul(d, t)))
+            side = v[0] * right_of(norm(d))[0] + v[1] * right_of(norm(d))[1]
+            if length(v) < (wr if side > 0 else wl) - 0.2:
+                return True
+        return False
+
+    curbs = []
+    for ri, r in enumerate(roads):
+        pts = [tuple(p) for p in r["pts"]]
+        major = edges[ri]["hw"].replace("_link", "") in MAJOR
+        for edge in (offset(pts, r["wr"]), list(reversed(offset(pts, -r["wl"])))):
+            run = []
+            for p in _resample(edge, CURB_STEP) + [None]:
+                if p is not None and not covered(p, ri):
+                    run.append(p)
+                    continue
+                if len(run) >= 2 and poly_len(run) >= 2.0:
+                    curbs.append({"pts": _simplify(run), "major": major})
+                run = []
+
+    # 路口轉角：駛入路口的路緣末端，接到右手邊最近的駛出路緣起點
+    corners = []
+    for j in junctions:
+        jp, reach = tuple(j["pos"]), j["r"] + 8.0
+        ends = [c for c in curbs if length(sub(c["pts"][-1], jp)) < reach]
+        starts = [c for c in curbs if length(sub(c["pts"][0], jp)) < reach]
+        pairs = []
+        for e in ends:
+            pe, de = e["pts"][-1], norm(sub(e["pts"][-1], e["pts"][-2]))
+            for s in starts:
+                if s is e:
+                    continue
+                ps = s["pts"][0]
+                v = sub(ps, pe)
+                if v[0] * right_of(de)[0] + v[1] * right_of(de)[1] > 0.5 and length(v) < 2 * reach:
+                    pairs.append((length(v), id(e), id(s), pe, de, ps, norm(sub(s["pts"][1], s["pts"][0]))))
+        used = set()
+        for dist, ie, is_, pe, de, ps, ds in sorted(pairs, key=lambda x: x[0]):
+            if ie in used or is_ in used:
+                continue
+            ctrl = _corner_ctrl(pe, de, ps, ds)
+            arc = [add(add(mul(pe, (1 - t) ** 2), mul(ctrl, 2 * t * (1 - t))), mul(ps, t * t)) for t in (k / 8 for k in range(9))]
+            if any(covered(p, -1) for p in arc[2:-2] if length(sub(p, jp)) >= j["r"]):
+                continue
+            used.update((ie, is_))
+            corners.append({"pts": arc, "major": False, "corner": True})
+    return [{**c, "pts": [r2(p) for p in c["pts"]]} for c in curbs + corners]
+
+
+def _corner_ctrl(pe, de, ps, ds):
+    """兩條路緣切線的交點當曲線控制點；平行或交點不合理時用中點。"""
+    den = de[0] * ds[1] - de[1] * ds[0]
+    if abs(den) > 0.1:
+        w = sub(ps, pe)
+        t = (w[0] * ds[1] - w[1] * ds[0]) / den
+        if 0 < t < 40:
+            return add(pe, mul(de, t))
+    return mul(add(pe, ps), 0.5)
+
+
 def d_at_end(path):
     return norm(sub(path[-1], path[-2]))
 
@@ -396,14 +525,14 @@ def _paint(center, w, l, d, rot90=False):
 
 
 def pick_spawn(lanes, road, heading):
-    """在指定道路、往指定方向的車道中，挑離原點（大安森林公園）最近、最外側的一條。"""
+    """在指定幹道、往指定方向、前方 60m 是直路的車道中，挑離原點（大安森林公園）最近、最外側的一條。"""
     best, bd = None, 1e18
     for l in lanes:
         c = l["center"]
         if len(c) < 2 or not l["road"].startswith(road):
             continue
         d = norm(sub(c[1], c[0]))
-        if d[0] * heading[0] + d[1] * heading[1] < 0.9 or poly_len(c) < 40:
+        if d[0] * heading[0] + d[1] * heading[1] < 0.9 or length(sub(c[1], c[0])) < 60 or l["hw"] not in MAJOR:
             continue
         dist = length(c[0]) - int(l["id"].rsplit("_l", 1)[1]) * 0.5
         if dist < bd:
@@ -476,7 +605,7 @@ def main():
     timed = sum(1 for s in m["signals"] if s["icid"])
     print(f"wrote {OUT} ({OUT.stat().st_size // 1024} KB): roads={len(m['roads'])} lanes={len(m['lanes'])} "
           f"lines={len(m['lines'])} stops={len(m['stop_lines'])} signals={len(m['signals'])} (時制 {timed}) "
-          f"buildings={len(m['buildings'])} spawn={m['spawn']}")
+          f"curbs={len(m['curbs'])} buildings={len(m['buildings'])} spawn={m['spawn']}")
 
 
 if __name__ == "__main__":

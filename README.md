@@ -25,7 +25,7 @@ godot --path . --script res://tests/screenshot.gd -- <資料夾>    # 截圖（�
 
 預設地圖為大安區（`maps/daan.json`），選車畫面按 M 可切換到測試路口。
 
-- 大安區：`python3 tools/import_daan.py` 從 OSM（Overpass）與臺北市號誌時制開放資料產生，原始資料快取在 `data_raw/`（不進版控，`--refresh` 重新下載）。車道、標線依道路等級推算，尚未依現場校正。
+- 大安區：`python3 tools/import_daan.py` 從 OSM（Overpass）與臺北市號誌時制開放資料產生，原始資料快取在 `data_raw/`（不進版控，`--refresh` 重新下載）。車道、標線、路緣、行道樹與路燈依道路等級推算，尚未依現場校正。建物預設不產生（`INCLUDE_BUILDINGS`）。
 - 測試路口：`python3 tools/gen_test_map.py` 產生 `maps/test_intersection.json`。
 
 規則的罰則、法條、說明在 `data/rules.json`。
