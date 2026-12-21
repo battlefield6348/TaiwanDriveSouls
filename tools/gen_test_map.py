@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""產生 M0 測試路口地圖 maps/test_intersection.json（格式與 import_daan.py 相同）。
+"""產生 M0 測試路口地圖 maps/test_intersection.json（格式與 gen_city.py 相同）。
 
 座標：遊戲座標 [x, z]（公尺），+x 東、-z 北，路口中心在原點。
 每條路臂先在「南臂」區域座標系（駛入車往 -z 開、駛入車道在 x>0）定義，再旋轉到四個方向。
