@@ -13,6 +13,8 @@ Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
 
 var _label: RichTextLabel
 var _help: RichTextLabel
+var _hint: Label
+var _started := false   # 車子第一次開動後就不再顯示開場提示
 
 
 func _ready() -> void:
@@ -22,6 +24,16 @@ func _ready() -> void:
 	_help = _rich(Vector2(20, 20), Vector2(760, 260))
 	_help.text = HELP
 	_help.visible = false
+	_hint = Label.new()
+	_hint.add_theme_font_size_override("font_size", 30)
+	_hint.add_theme_constant_override("outline_size", 8)
+	_hint.add_theme_color_override("font_outline_color", Color.BLACK)
+	_hint.add_theme_color_override("font_color", Color(1, 0.9, 0.4))
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint.offset_top = 60
+	add_child(_hint)
 
 
 func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
@@ -56,7 +68,7 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 	if car:
 		parts.append(_ind("前霧", "green", c.fog_front))
 		parts.append(_ind("後霧", "orange", c.fog_rear))
-	parts.append(_ind("引擎", "white", c.engine_on))
+	parts.append("[color=white]引擎[/color]" if c.engine_on else "[color=red]引擎未發動[/color]")
 	parts.append(_ind("手煞車" if car else "腳架", "red", c.parked))
 	if not c.belt:
 		parts.append("[color=red]未繫安全帶[/color]" if car else "[color=red]未戴安全帽[/color]")
@@ -66,9 +78,28 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 		parts.append("[color=yellow]後車廂開[/color]")
 	if c.horn:
 		parts.append("[color=yellow]叭！[/color]")
+	_hint.text = "" if _started else _next_step(v)
 	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
 	_label.text = "[b]%d km/h[/b]　車道：%s\n%s\n[color=gray]F1 按鍵說明　Enter 停妥後結算（測試模式：所有違規都會記錄）[/color]" % [
 		roundi(absf(v.speed) * 3.6), lane_txt, "  ".join(parts)]
+
+
+## 開場提示：依序帶玩家完成上路前的動作，只顯示下一步
+func _next_step(v: Vehicle) -> String:
+	var c := v.controls
+	var car := v.kind == "car"
+	if c.door_open:
+		return "按 O 關上車門"
+	if not c.belt:
+		return "按 B 繫上安全帶" if car else "按 B 戴上安全帽"
+	if not c.engine_on:
+		return "按 I 發動引擎"
+	if c.parked:
+		return "按 空白鍵 放下手煞車" if car else "按 空白鍵 收起腳架"
+	if v.stopped():
+		return "按 W 前進（F1 看全部按鍵）"
+	_started = true
+	return ""
 
 
 func _ind(text: String, color: String, on: bool) -> String:
