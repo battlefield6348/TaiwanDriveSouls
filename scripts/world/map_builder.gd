@@ -14,6 +14,7 @@ const WALL_H := 1.2       # 路緣的隱形牆高度，車輛底盤離地 0.15 �
 const PROP_CHUNK := 200.0
 const PROP_RANGE := 220.0
 const LINE_W := 0.12
+const RED_PAINT := Color(0.8, 0.13, 0.15)
 const DASH := 4.0
 const GAP := 6.0
 const PAIR_GAP := 0.12   # 雙線、虛實線兩線中心距的一半
@@ -58,6 +59,7 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	await progress.call("繪製路面標線", 3)
 	var white := TiledMesh.new()
 	var yellow := TiledMesh.new()
+	var red := TiledMesh.new()
 	for index in m.data.paints.size():
 		if index > 0 and index % 1024 == 0:
 			await progress.call("繪製路面標線", 3, float(index) / m.data.paints.size() * 0.6)
@@ -71,9 +73,10 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	for index in m.lines.size():
 		if index % 1024 == 0:
 			await progress.call("繪製路面標線", 3, 0.6 + 0.4 * index / m.lines.size())
-		_line(white, yellow, m.lines[index])
+		_line(white, yellow, m.lines[index], red)
 	white.commit(root, _flat_mat(WHITE))
 	yellow.commit(root, _flat_mat(YELLOW))
+	red.commit(root, _flat_mat(RED_PAINT))
 
 	await progress.call("建置人行道", 4)
 	await _curbs(root, m.data.curbs, progress)
@@ -332,7 +335,7 @@ static func _polygon(st: SurfaceTool, pts: PackedVector2Array, y: float) -> void
 		MeshUtil.add_ground_tri(st, pts[idx[i]], pts[idx[i + 1]], pts[idx[i + 2]], y)
 
 
-static func _line(white: TiledMesh, yellow: TiledMesh, l: Dictionary) -> void:
+static func _line(white: TiledMesh, yellow: TiledMesh, l: Dictionary, red: TiledMesh = null) -> void:
 	var pts: PackedVector2Array = l.pts
 	match l.style:
 		"dashed":
@@ -347,6 +350,9 @@ static func _line(white: TiledMesh, yellow: TiledMesh, l: Dictionary) -> void:
 			_stroke(yellow, pts, -PAIR_GAP, false)
 		"yellow_dashed":
 			_stroke(yellow, pts, 0.0, true)
+		"red":   # 禁止臨時停車線（§169）
+			if red:
+				_stroke(red, pts, 0.0, false)
 		"single_side":
 			var left_dashed: bool = l.dashed_side == "left"
 			_stroke(white, pts, PAIR_GAP, left_dashed)

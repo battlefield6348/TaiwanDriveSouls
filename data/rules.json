@@ -117,6 +117,17 @@
    "report_chance": 0,
    "verified": false,
    "explain": "網狀線範圍內禁止臨時停車，要保持淨空。前方車多過不去時，應在網狀線外等候，不要開進去卡住。"
+  },
+  "red_curb_stop": {
+   "name": "在路口紅線處臨時停車",
+   "law": "處罰條例 §55 第1項第3款；安全規則 §111 第1項第2、3款；設置規則 §169",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 300, "scooter": 300},
+   "points": 0,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "explain": "紅實線為禁止臨時停車線，全日禁止臨時停車；交岔路口 10 公尺內也不得臨時停車。上下客要停到紅線以外。"
   }
  }
 }

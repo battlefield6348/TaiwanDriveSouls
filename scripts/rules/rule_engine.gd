@@ -12,6 +12,9 @@ const OVERHANG_MAX := 4.0     # 越過自己停止線多遠內算「停等越線
 const HALT_BEFORE := 8.0      # 停車再開：車頭停在停止線前這麼遠內才算有停（遊戲判定）
 const HALT_FRESH := 30.0      # 停下後幾秒內越線才算數
 const BOX_SEC := 1.0          # 在網狀線內停住超過幾秒算違規
+const CURB_SEC := 3.0         # 紅線旁停住超過幾秒算臨時停車（遊戲判定）
+const CURB_NEAR := 1.0        # 車身中心離紅線多近算「靠邊停」（在車道中間排隊約 1.4m）
+const QUEUE_LOOK := 25.0      # 前方這麼遠內有自己方向的停止線＝在路口前排隊，不算
 
 var rules: Dictionary
 var map: LaneMap
@@ -25,6 +28,7 @@ var _fog_done := false
 var _halt_front := Vector2.INF   # 最近一次停住時的車頭位置
 var _halt_t := -INF
 var _box_done := false
+var _curb_done := false
 
 
 func _init(rule_data: Dictionary, lane_map: LaneMap, state_fn: Callable) -> void:
@@ -48,6 +52,7 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	_check_red_light(f1, f2, cur, out)
 	_check_box(p2, cur, out)
 	_check_overhang(f2, fwd, cur, dt, out)
+	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
 	_check_watch(p2, cur, out)
 	_check_fog(cur, out)
@@ -83,6 +88,28 @@ func _halted_at(l: Dictionary, t: float) -> bool:
 	var before: float = (l.a - _halt_front).dot(l.dir)
 	var along: float = (_halt_front - l.a).dot((l.b - l.a).normalized())
 	return before > -0.5 and before < HALT_BEFORE and along > -1.5 and along < l.a.distance_to(l.b) + 1.5
+
+
+## 路口紅線（禁止臨時停車線）旁靠邊停住超過 CURB_SEC；前方有自己方向的停止線（路口前排隊）不算
+func _check_red_curb(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
+	if absf(s.speed) > STOP_SPEED:
+		_curb_done = false
+		return
+	if _stopped_for < CURB_SEC or _curb_done:
+		return
+	var near := false
+	for l in map.near("lines", p - Vector2.ONE * CURB_NEAR, p + Vector2.ONE * CURB_NEAR):
+		if l.style == "red" and Geom.dist_to_polyline(l.pts, p) < CURB_NEAR:
+			near = true
+			break
+	if not near:
+		return
+	for l in map.near("stops", p, p + fwd * QUEUE_LOOK):
+		var ahead: float = ((l.a + l.b) / 2 - p).dot(fwd)
+		if fwd.dot(l.dir) > 0.7 and ahead > 0 and ahead < QUEUE_LOOK:
+			return
+	_curb_done = true
+	_emit("red_curb_stop", s, out)
 
 
 ## 網狀線範圍內停住超過 BOX_SEC（車身中心在範圍內）

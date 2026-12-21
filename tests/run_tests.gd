@@ -251,6 +251,18 @@ func test_rules() -> void:
 	check(ids.is_empty(), "網狀線外停車不算，得到 %s" % [ids])
 	e.map.boxes.clear()
 
+	# 路口紅線：駛離路口那側靠邊停 3 秒以上違規；路口前（前方有停止線）排隊不算；在車道中間停不算
+	e = _engine()
+	for red in [PackedVector2Array([Vector2(6.3, -40), Vector2(6.3, -25)]), PackedVector2Array([Vector2(6.3, 16), Vector2(6.3, 30)])]:
+		e.map.lines.append({"id": "red", "pts": red, "style": "red", "dashed_side": ""})
+		e.map._index("lines", e.map.lines.size() - 1, red)
+	ids = _drive(e, Vector2(5.6, -30), Vector2(5.6, -30), 0.0, {"speed": 0.0}, 0.0, 100)
+	check(ids == ["red_curb_stop"], "紅線旁靠邊停應違規一次，得到 %s" % [ids])
+	ids = _drive(e, Vector2(5.6, 20), Vector2(5.6, 20), 0.0, {"speed": 0.0}, 10.0, 100)
+	check(ids.is_empty(), "路口前排隊停在紅線旁不算，得到 %s" % [ids])
+	ids = _drive(e, Vector2(4.6, -30), Vector2(4.6, -30), 0.0, {"speed": 0.0}, 20.0, 100)
+	check(ids.is_empty(), "在車道中間停住不算靠邊停，得到 %s" % [ids])
+
 	# 晴天開霧燈：每次開啟只算一次；機車不適用
 	_signal = "G"
 	e = _engine()
@@ -345,6 +357,7 @@ func test_city_map(path: String) -> void:
 	for k in ["stop", "yield", "Y", "R"]:
 		check(kinds.has(k), "%s 應有 %s 的標誌或閃光號誌" % [path, k])
 	check(not m.boxes.is_empty() and not m.data.yield_lines.is_empty(), "%s 應有網狀線與讓路線" % path)
+	check(m.lines.any(func(l): return l.style == "red"), "%s 應有路口紅線" % path)
 	var sp: Array = m.data.spawn.pos
 	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "%s 出生點應在車道上" % path)
 	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越

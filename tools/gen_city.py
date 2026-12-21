@@ -335,6 +335,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
         out["junctions"].append({"pos": r2(nodes[n]), "r": round(r, 2), "pave": round(half_w[n], 2)})
     trims = [(max(jr.get(e["a"], 0.0), clear(i, e["a"])), max(jr.get(e["b"], 0.0), clear(i, e["b"]))) for i, e in enumerate(edges)]
     out["curbs"] = make_curbs(edges, out["roads"], out["junctions"], trims)
+    out["lines"] += red_curb_lines(edges, out["roads"], trims, degree)
 
     # 號誌：依進入方向與主軸的夾角分 A（30° 內）、B（60° 以上）、C（斜向）時相
     main_axis = {}
@@ -436,6 +437,29 @@ RANK = {"trunk": 5, "primary": 4, "secondary": 3, "tertiary": 2, "unclassified":
 def road_rank(e):
     """道路等級，同級再比車道數（安全規則 §102-1-2：支線道讓幹線道、少線道讓多線道）。"""
     return (RANK.get(e["hw"].replace("_link", ""), 0), e["f"] + e["b_lanes"])
+
+
+RED_LEN = 10.0   # 路口紅線長度（安全規則 §111-1-2：交岔路口 10 公尺內不得臨時停車）
+RED_IN = 0.3     # 紅線離路面邊緣
+
+
+def red_curb_lines(edges, roads, trims, degree):
+    """禁止臨時停車線（設置規則 §169，紅實線寬 10cm）：交岔路口（三條路以上）每條路兩側，
+    從路緣收尾點（停止線、行人穿越道外緣）往外 10m，畫在路面邊緣內 RED_IN。"""
+    out = []
+    for i, e in enumerate(edges):
+        L = poly_len(e["pts"])
+        r = roads[i]
+        for k, (end, t) in enumerate(((e["a"], trims[i][0]), (e["b"], trims[i][1]))):
+            if degree[end] < 3:
+                continue
+            s0, s1 = (t, min(t + RED_LEN, L / 2)) if k == 0 else (max(L - t - RED_LEN, L / 2), L - t)
+            if s1 - s0 < 2.0:
+                continue
+            seg = cut(e["pts"], s0, s1)
+            for side, off in (("r", r["wr"] - RED_IN), ("l", -(r["wl"] - RED_IN))):
+                out.append({"id": f"e{i}_red{k}{side}", "pts": [r2(p) for p in offset(seg, off)], "style": "red"})
+    return out
 
 
 def plan_unsignalized(edges, junction, signal_of, degree, rng):
