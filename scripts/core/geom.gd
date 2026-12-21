@@ -1,0 +1,49 @@
+class_name Geom
+## 俯視平面幾何（Vector2 = 遊戲座標 (x, z)；+x 東、-z 北）。
+
+
+static func v2(v: Vector3) -> Vector2:
+	return Vector2(v.x, v.z)
+
+
+static func forward_of(yaw: float) -> Vector2:
+	# Godot 前方為 -basis.z；basis.z = (sin yaw, 0, cos yaw)
+	return Vector2(-sin(yaw), -cos(yaw))
+
+
+## 點 p 在有向線段 a→b 的哪一側：< 0 左側、> 0 右側（以行進方向為準）
+static func side(a: Vector2, b: Vector2, p: Vector2) -> float:
+	var d := b - a
+	var v := p - a
+	return d.x * v.y - d.y * v.x
+
+
+## 線段 p1→p2 是否穿越線段 q1→q2。0 視為正側，避免多段線頂點重複計算。
+static func crosses(p1: Vector2, p2: Vector2, q1: Vector2, q2: Vector2) -> bool:
+	var a := side(q1, q2, p1) < 0
+	var b := side(q1, q2, p2) < 0
+	var c := side(p1, p2, q1) < 0
+	var d := side(p1, p2, q2) < 0
+	return a != b and c != d
+
+
+## 回傳 p1→p2 穿越的多段線線段索引；沒有則 -1
+static func polyline_crossing(pts: PackedVector2Array, p1: Vector2, p2: Vector2) -> int:
+	for i in pts.size() - 1:
+		if crosses(p1, p2, pts[i], pts[i + 1]):
+			return i
+	return -1
+
+
+static func dist_to_polyline(pts: PackedVector2Array, p: Vector2) -> float:
+	var best := INF
+	for i in pts.size() - 1:
+		best = minf(best, p.distance_to(Geometry2D.get_closest_point_to_segment(p, pts[i], pts[i + 1])))
+	return best
+
+
+static func to_pts(arr: Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in arr:
+		out.append(Vector2(p[0], p[1]))
+	return out
