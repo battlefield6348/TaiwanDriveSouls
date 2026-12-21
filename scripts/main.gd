@@ -302,7 +302,7 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
 		views.append({"type": "npc", "id": car.id, "label": "對方（%s）的行車紀錄器" % traffic.name_of(car)})
 	else:
 		crowd.knock(ped, push)
-		var w := traffic.witness_for(Geom.v2(cur.pos))
+		var w := traffic.witness_for(Geom.v2(cur.pos), -1, [vehicle.get_rid()])
 		if not w.is_empty():
 			views.append(w)
 	violations.append({"id": "crash", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
@@ -312,7 +312,7 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
 ## 檢舉都來自其他車的行車紀錄器：找當時拍得到玩家的 NPC 車；沒有 NPC 的地圖假想同車道後方一台車
 func _pick_witness(v: Dictionary) -> Dictionary:
 	if traffic:
-		var w := traffic.witness_for(Geom.v2(v.pos))
+		var w := traffic.witness_for(Geom.v2(v.pos), -1, [vehicle.get_rid()])
 		if not w.is_empty():
 			return w
 	return {"type": "follow", "label": "後方車輛的行車紀錄器"}

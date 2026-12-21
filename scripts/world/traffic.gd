@@ -378,19 +378,33 @@ func knock(n: Dictionary, push: Vector2) -> void:
 
 
 ## 誰的行車紀錄器拍得到 pos：優先找鏡頭前方 ±40°、50m 內最近的車，沒有就找 60m 內最近的車
-func witness_for(pos: Vector2, exclude := -1) -> Dictionary:
+## 挑一台拍得到玩家的 NPC 車：50m 內、玩家在鏡頭 ±40° 內、中間沒有房子擋住。
+## 玩家越靠近畫面中央、距離越接近 15m 越優先；都拍不到就回傳 {}。
+## skip：射線要略過的碰撞體（玩家自己的車）
+func witness_for(pos: Vector2, exclude := -1, skip: Array = []) -> Dictionary:
+	var space := get_world_3d().direct_space_state
+	var ignore: Array[RID] = []
+	ignore.assign(skip)
 	var best: Dictionary = {}
-	var best_d := INF
+	var best_score := INF
 	for n in npcs:
 		if n.id == exclude or n.crashed:
 			continue
 		var rel: Vector2 = pos - n.pos
 		var d := rel.length()
-		var sees: bool = d > 4.0 and d < 50.0 and rel.normalized().dot(n.dir) > cos(deg_to_rad(40))
-		var score := d if sees else d + 1000.0
-		if score < best_d and d < 60.0:
+		if d < 4.0 or d > 50.0:
+			continue
+		var off := absf(rel.angle_to(n.dir))
+		if off > deg_to_rad(40):
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(Vector3(n.pos.x, 1.4, n.pos.y), Vector3(pos.x, 1.4, pos.y))
+		ray.exclude = ignore
+		if not space.intersect_ray(ray).is_empty():
+			continue
+		var score := off / deg_to_rad(40) + absf(d - 15.0) / 35.0
+		if score < best_score:
 			best = n
-			best_d = score
+			best_score = score
 	if best.is_empty():
 		return {}
 	return {"type": "npc", "id": best.id, "label": "路過%s的行車紀錄器" % _kinds[best.kind].name}

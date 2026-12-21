@@ -6,6 +6,9 @@ extends SubViewport
 ##   follow：沒有 NPC 的地圖，假想一台同車道後方的車。
 
 const HOLD := 0.8   # 每輪播完停留秒數
+const MARK := Color(1.0, 0.25, 0.2)
+## 標記框用的車身半尺寸（左右、高、前後），車身原點在地面
+const HALF := {"car": Vector3(0.95, 1.5, 2.3), "scooter": Vector3(0.45, 1.6, 1.0)}
 
 var label := ""     # 目前視角的名稱，結算畫面顯示用
 var _clip: Array = []
@@ -17,6 +20,8 @@ var _ghost: Node3D
 var _vis: VehicleVisuals
 var _cam: Camera3D
 var _t := 0.0
+var _kind := ""
+var _overlay: Control   # 在別人的行車紀錄器畫面上框出玩家的車
 
 
 func _init() -> void:
@@ -37,6 +42,11 @@ func setup(world: Node3D, kind: String, clip: Array, witness: Dictionary, signal
 	_cam.fov = 70
 	add_child(_cam)
 	_cam.current = true
+	_kind = kind
+	_overlay = Control.new()
+	_overlay.size = size
+	_overlay.draw.connect(_draw_mark)
+	add_child(_overlay)
 	_t = 0.0
 	_show(0.0)
 
@@ -93,6 +103,54 @@ func _show(offset: float) -> void:
 				_dashcam(pose[0], pose[1], 1.4)
 		_:
 			_follow(v)
+	_overlay.queue_redraw()
+
+
+## 框出玩家的車並標「你」；被擋住也照樣框，出了畫面就在邊緣用箭頭指方向
+func _draw_mark() -> void:
+	if not _ghost.visible:
+		return
+	var h: Vector3 = HALF.get(_kind, HALF.car)
+	var xf := _ghost.global_transform
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	var seen := 0
+	for x in [-1, 1]:
+		for y in [0, 1]:
+			for z in [-1, 1]:
+				var p := xf * Vector3(x * h.x, y * h.y, z * h.z)
+				if _cam.is_position_behind(p):
+					continue
+				var q := _cam.unproject_position(p)
+				lo = lo.min(q)
+				hi = hi.max(q)
+				seen += 1
+	var font := _overlay.get_theme_default_font()
+	var screen := Rect2(Vector2.ZERO, Vector2(size))
+	var box := Rect2(lo, hi - lo)
+	if seen == 8 and screen.intersects(box):
+		box = box.grow(6)
+		var arm := clampf(minf(box.size.x, box.size.y) * 0.3, 8, 28)
+		for c in [[box.position, Vector2(1, 1)], [Vector2(box.end.x, box.position.y), Vector2(-1, 1)],
+				[Vector2(box.position.x, box.end.y), Vector2(1, -1)], [box.end, Vector2(-1, -1)]]:
+			_overlay.draw_line(c[0], c[0] + Vector2(arm * c[1].x, 0), MARK, 3)
+			_overlay.draw_line(c[0], c[0] + Vector2(0, arm * c[1].y), MARK, 3)
+		var tag := Vector2(box.get_center().x, maxf(box.position.y - 10, 30))
+		_overlay.draw_string_outline(font, tag + Vector2(-12, 0), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 6, Color.BLACK)
+		_overlay.draw_string(font, tag + Vector2(-12, 0), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, MARK)
+		return
+	# 不在畫面內：從畫面中心朝玩家方向，在邊緣畫箭頭
+	var local := _cam.global_transform.affine_inverse() * xf.origin
+	var dir := Vector2(local.x, -local.y).normalized() if absf(local.x) + absf(local.y) > 0.01 else Vector2.RIGHT
+	if local.z > 0 and absf(local.x) < 0.01:
+		dir = Vector2.DOWN
+	var c := screen.get_center()
+	var reach := minf((c.x - 40) / maxf(absf(dir.x), 0.001), (c.y - 40) / maxf(absf(dir.y), 0.001))
+	var tip := c + dir * reach
+	var side := dir.orthogonal() * 14
+	_overlay.draw_colored_polygon(PackedVector2Array([tip + dir * 18, tip + side, tip - side]), MARK)
+	_overlay.draw_string_outline(font, tip - dir * 26 + Vector2(-12, 9), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, Color.BLACK)
+	_overlay.draw_string(font, tip - dir * 26 + Vector2(-12, 9), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, MARK)
 
 
 ## 行車紀錄器裝在擋風玻璃上緣，朝車頭方向拍
