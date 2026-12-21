@@ -37,6 +37,8 @@ var _brake_light := false
 var _rev_armed := false
 var _steer_input := 0.0
 var _mirrors: Array = []   # {vp, cam, marker}
+var _mirrors_on := true
+var _mirror_turn := 0
 
 
 func setup(k: String) -> void:
@@ -66,12 +68,13 @@ func _ready() -> void:
 
 func _add_mirror(m: Dictionary) -> void:
 	var vp := SubViewport.new()
-	vp.size = Vector2i(int(m.size.x * 1400), int(m.size.y * 1400))
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.size = Vector2i(int(m.size.x * 700), int(m.size.y * 700))
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	add_child(vp)
 	var c := Camera3D.new()
 	c.fov = 30
 	c.near = 0.3
+	c.far = 150.0   # 後照鏡只需要看近處，遠景本來就在霧裡
 	vp.add_child(c)
 	c.current = true
 	var marker := Node3D.new()
@@ -93,8 +96,15 @@ func _add_mirror(m: Dictionary) -> void:
 
 
 func set_mirrors_active(on: bool) -> void:
-	for m in _mirrors:
-		m.vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+	_mirrors_on = on
+
+
+## 每幀只重畫一面後照鏡（輪流），整個場景多畫 1 次而不是 3 次
+func _process(_dt: float) -> void:
+	if not _mirrors_on or _mirrors.is_empty():
+		return
+	_mirror_turn = (_mirror_turn + 1) % _mirrors.size()
+	_mirrors[_mirror_turn].vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func stopped() -> bool:
