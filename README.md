@@ -20,13 +20,22 @@ godot --headless --path . --script res://tests/run_tests.gd     # 幾何、按�
 godot --headless --path . --script res://tests/smoke_test.gd    # 開車 → 違規 → 結算重播
 godot --path . --script res://tests/screenshot.gd -- <資料夾>    # 截圖（需要顯示環境）
 godot --path . --rendering-driver opengl3 --script res://tests/perf.gd   # 效能量測（需要顯示環境）
+python3 tools/check_map.py                                              # 地圖可行駛性：車道與路口轉彎路徑不碰路緣與房子
+```
+
+不想在本機裝 Godot 可用 Docker（見 `docker/compose.yml`）：
+
+```
+docker compose -f docker/compose.yml run --rm test     # 跑測試
+docker compose -f docker/compose.yml run --rm export   # 匯出網頁版到 build/web
+docker compose -f docker/compose.yml up -d web         # http://localhost:8080
 ```
 
 ## 地圖
 
 地圖是程式隨機生成的台灣風格城市（不模擬真實地點），選車畫面按 M 切換：1 號城、2 號城、3 號城、測試路口。
 
-- 城市：`python3 tools/gen_city.py` 以固定種子產生 `maps/city_1.json`～`city_3.json`，每張約 1.2km 見方，混合不規則棋盤街區、斜向大馬路（六岔、八岔路口）、彎曲的舊市區與死巷、成對單行道、沿河的彎曲快速道路；1 號以棋盤為主、2 號多斜路、3 號以舊市區為主。車道、標線、路緣、行道樹與路燈依道路等級推算；人行道後方沿路蓋白色方塊房子（多數 3～5 層、少數高樓，不擋路、不蓋在河岸）。主、次要道路交會處設號誌，依進入方向分時相（斜路另開時相），同一時間只有一個方向綠燈。
+- 城市：`python3 tools/gen_city.py` 以固定種子產生 `maps/city_1.json`～`city_3.json`，每張約 1.2km 見方，混合不規則棋盤街區、斜向大馬路（六岔、八岔路口）、彎曲的舊市區與死巷、成對單行道、沿河的彎曲快速道路；1 號以棋盤為主、2 號多斜路、3 號以舊市區為主。車道、標線、路緣、行道樹與路燈依道路等級推算；人行道後方沿路蓋白色方塊房子（多數 3～5 層、少數高樓，不擋路、不蓋在河岸）。路緣在路口前與停止線同位置收尾，轉角做成圓角讓右轉車道的車轉得過去；舊市區死巷末端離其他道路至少 18m。主、次要道路交會處設號誌，依進入方向分時相（斜路另開時相），同一時間只有一個方向綠燈。
 - 測試路口：`python3 tools/gen_test_map.py` 產生 `maps/test_intersection.json`。
 
 城市地圖有 NPC 汽車、機車與行人（測試路口沒有，違規測試才可重現）：

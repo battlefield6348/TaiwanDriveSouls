@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""檢查地圖的可行駛性：車道中心線與路口連接線（與 traffic.gd 的 _options/_link 相同接法）
+不得碰到路緣隱形牆或房子。
+
+  python3 tools/check_map.py [maps/city_1.json ...]
+
+有問題時印出位置並以非 0 結束。
+"""
+import json
+import math
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CLEAR = 0.6          # 車道/連接線中心到牆面的最小距離（急彎時車身可略擦過路緣）
+STEP = 0.5           # 取樣間距
+CELL = 10.0
+MAJOR = {"trunk", "primary", "secondary"}
+
+
+def sub(a, b): return (a[0] - b[0], a[1] - b[1])
+def add(a, b): return (a[0] + b[0], a[1] + b[1])
+def mul(a, k): return (a[0] * k, a[1] * k)
+def dot(a, b): return a[0] * b[0] + a[1] * b[1]
+def cross(a, b): return a[0] * b[1] - a[1] * b[0]
+def length(a): return math.hypot(a[0], a[1])
+
+
+def norm(a):
+    L = length(a)
+    return (a[0] / L, a[1] / L) if L > 1e-9 else (0.0, 0.0)
+
+
+def seg_dist(p, a, b):
+    ab = sub(b, a)
+    l2 = dot(ab, ab)
+    t = 0.0 if l2 == 0 else max(0.0, min(1.0, dot(sub(p, a), ab) / l2))
+    return length(sub(p, add(a, mul(ab, t))))
+
+
+def inside(p, poly):
+    hit = False
+    for i in range(len(poly)):
+        a, b = poly[i], poly[(i + 1) % len(poly)]
+        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]):
+            hit = not hit
+    return hit
+
+
+def resample(pts, step):
+    out = [pts[0]]
+    for a, b in zip(pts, pts[1:]):
+        L = length(sub(b, a))
+        n = max(1, math.ceil(L / step))
+        out += [add(a, mul(sub(b, a), k / n)) for k in range(1, n + 1)]
+    return out
+
+
+def bezier(p0, c0, c1, p1, step):
+    L = length(sub(p1, p0)) + 1
+    n = max(2, math.ceil(L / step))
+    out = []
+    for k in range(n + 1):
+        t = k / n
+        u = 1 - t
+        out.append((u ** 3 * p0[0] + 3 * u * u * t * c0[0] + 3 * u * t * t * c1[0] + t ** 3 * p1[0],
+                    u ** 3 * p0[1] + 3 * u * u * t * c0[1] + 3 * u * t * t * c1[1] + t ** 3 * p1[1]))
+    return out
+
+
+class Walls:
+    def __init__(self, m):
+        self.segs = defaultdict(list)
+        self.polys = defaultdict(list)
+        for ci, c in enumerate(m["curbs"]):
+            for a, b in zip(c["pts"], c["pts"][1:]):
+                for k in self._cells(a, b, CLEAR):
+                    self.segs[k].append((tuple(a), tuple(b), ci))
+        for bi, b in enumerate(m["buildings"]):
+            pts = [tuple(p) for p in b["pts"]]
+            for a, q in zip(pts, pts[1:] + pts[:1]):
+                for k in self._cells(a, q, CLEAR):
+                    self.segs[k].append((a, q, ("b", bi)))
+            xs, zs = [p[0] for p in pts], [p[1] for p in pts]
+            for k in self._cells((min(xs), min(zs)), (max(xs), max(zs)), 0):
+                self.polys[k].append((pts, bi))
+
+    @staticmethod
+    def _cells(a, b, pad):
+        for i in range(math.floor((min(a[0], b[0]) - pad) / CELL), math.floor((max(a[0], b[0]) + pad) / CELL) + 1):
+            for j in range(math.floor((min(a[1], b[1]) - pad) / CELL), math.floor((max(a[1], b[1]) + pad) / CELL) + 1):
+                yield (i, j)
+
+    def hit(self, p):
+        k = (math.floor(p[0] / CELL), math.floor(p[1] / CELL))
+        for a, b, who in self.segs.get(k, ()):
+            if seg_dist(p, a, b) < CLEAR:
+                return who
+        for poly, bi in self.polys.get(k, ()):
+            if inside(p, poly):
+                return ("b", bi)
+        return None
+
+
+def links(m):
+    """重現 traffic.gd 的接法，回傳 [(從車道, 到車道, 轉向)]。"""
+    lanes = []
+    for d in m["lanes"]:
+        pts = [tuple(p) for p in d["center"]]
+        key = d["id"].split("_")[0]
+        lanes.append({"id": d["id"], "pts": pts, "j0": d["j0"], "j1": d["j1"], "i": d["i"], "n": d["n"],
+                      "key": key, "edge": key[:-1], "start": pts[0], "end": pts[-1],
+                      "start_dir": norm(sub(pts[1], pts[0])), "end_dir": norm(sub(pts[-1], pts[-2]))})
+    by_start = defaultdict(list)
+    for i, l in enumerate(lanes):
+        by_start[l["j0"]].append(i)
+    out = []
+    for i, l in enumerate(lanes):
+        cand = [k for k in by_start[l["j1"]] if lanes[k]["edge"] != l["edge"]]
+        if not cand:
+            for k, o in enumerate(lanes):
+                v = sub(o["start"], l["end"])
+                if o["edge"] != l["edge"] and length(v) < 30 and dot(v, l["end_dir"]) > 0 \
+                        and dot(o["start_dir"], l["end_dir"]) > -0.3:
+                    cand.append(k)
+        by_key = defaultdict(list)
+        for k in cand:
+            by_key[lanes[k]["key"]].append(k)
+        allowed, every = [], []
+        for ks in by_key.values():
+            ks.sort(key=lambda k: lanes[k]["i"])
+            sd = lanes[ks[0]]["start_dir"]
+            ang = math.atan2(cross(l["end_dir"], sd), dot(l["end_dir"], sd))
+            turn = 0 if abs(ang) < 0.6 else (1 if ang > 0 else -1)
+            target = ks[0] if turn == -1 else (ks[-1] if turn == 1 else ks[min(l["i"], len(ks) - 1)])
+            every.append((target, turn))
+            if l["n"] == 1 or turn == 0 or (turn == -1 and l["i"] == 0) or (turn == 1 and l["i"] == l["n"] - 1):
+                allowed.append((target, turn))
+        opts = allowed or every
+        if not opts:
+            opts = [(k, 2) for k in by_start[l["j1"]] if lanes[k]["edge"] == l["edge"] and lanes[k]["i"] == 0][:1]
+        out += [(i, k, t) for k, t in opts]
+    return lanes, out
+
+
+def check(path):
+    m = json.loads(Path(path).read_text(encoding="utf-8"))
+    walls = Walls(m)
+    lanes, conns = links(m) if all("j0" in d for d in m["lanes"]) else (None, [])
+    if lanes is None:   # 測試路口沒有車道接續資料，只查車道中心線
+        lanes = [{"id": d["id"], "pts": [tuple(p) for p in d["center"]]} for d in m["lanes"]]
+    problems = {}
+
+    def scan(pts, what):
+        for p in pts:
+            who = walls.hit(p)
+            if who is not None:
+                k = (what[0], who)
+                if k not in problems:
+                    problems[k] = (p, what[1])
+                return
+
+    for l in lanes:
+        scan(resample(l["pts"], STEP), ("lane", l["id"]))
+    for a, b, turn in conns:
+        la, lb = lanes[a], lanes[b]
+        k = length(sub(la["end"], lb["start"])) * 0.45
+        pts = bezier(la["end"], add(la["end"], mul(la["end_dir"], k)), sub(lb["start"], mul(lb["start_dir"], k)), lb["start"], STEP)
+        kind = {0: "直行", 1: "右轉", -1: "左轉", 2: "迴轉"}[turn]
+        scan(pts, ("link", f"{la['id']} → {lb['id']}（{kind}）"))
+    for (kind, who), (p, what) in sorted(problems.items(), key=lambda x: str(x)):
+        wall = f"房子 #{who[1]}" if isinstance(who, tuple) else f"路緣 #{who}" + ("（轉角）" if m["curbs"][who].get("corner") else "")
+        print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}  撞到 {wall}")
+    return len(problems)
+
+
+def main():
+    files = sys.argv[1:] or sorted(str(p) for p in (ROOT / "maps").glob("*.json"))
+    bad = 0
+    for f in files:
+        print(Path(f).name)
+        n = check(f)
+        print(f"  {'OK' if n == 0 else f'{n} 處問題'}")
+        bad += n
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

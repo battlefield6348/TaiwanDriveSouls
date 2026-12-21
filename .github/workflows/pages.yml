@@ -44,6 +44,9 @@ jobs:
           curl -sSL -o templates.tpz "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
           unzip -q -j templates.tpz 'templates/web_*' 'templates/version.txt' -d ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
 
+      - name: 檢查地圖可行駛性
+        run: python3 tools/check_map.py
+
       - name: 執行測試
         run: |
           G=~/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64

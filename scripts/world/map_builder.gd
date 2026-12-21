@@ -46,6 +46,13 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 		_strip(asphalt, _offset(pts, -r.wl), _offset(pts, r.wr), Y_ROAD)
 	for j in m.data.junctions:
 		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.r, Y_ROAD + 0.002)
+	# 轉角圓角內側（路緣弧線與兩路邊緣交點之間）也是路面，路口圓盤蓋不到的部分補鋪
+	for c in m.data.curbs:
+		if c.has("ctrl"):
+			var tip := Vector2(c.ctrl[0], c.ctrl[1])
+			var arc := Geom.to_pts(c.pts)
+			for i in arc.size() - 1:
+				MeshUtil.add_ground_tri(asphalt.at(tip), tip, arc[i], arc[i + 1], Y_ROAD + 0.001)
 	asphalt.commit(root, _asphalt_mat())
 
 	await progress.call("繪製路面標線", 3)

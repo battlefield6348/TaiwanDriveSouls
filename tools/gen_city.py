@@ -26,6 +26,7 @@ LANE_W = 3.3
 NO_CHANGE = 30.0               # 號誌路口前禁止變換車道線長度
 XWALK = 3.0                    # 行人穿越道寬
 BOX = 3.3                      # 機慢車停等區縱深
+DEAD_END_GAP = 18.0            # 死巷末端與其他道路中心線的最小距離
 CURB_STEP = 1.0                # 路緣取樣間距
 GRID = 20.0                    # 路緣計算用的空間格大小
 HALF = 600.0                   # 地圖半寬
@@ -260,10 +261,11 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> dict:
                 out["paints"].append(_paint(add(p, mul(rt, x)), 0.5, XWALK - 0.5, d))
                 x += 1.0
 
-    for n in degree:
-        if radius.get(n, 0) > 0:
-            out["junctions"].append({"pos": r2(nodes[n]), "r": round(radius[n] + (XWALK + 0.5 if n in signal_of else 0.5), 2)})
-    out["curbs"] = make_curbs(edges, out["roads"], out["junctions"])
+    jr = {n: radius[n] + (XWALK + 0.5 if n in signal_of else 0.5) for n in degree if radius.get(n, 0) > 0}
+    for n, r in jr.items():
+        out["junctions"].append({"pos": r2(nodes[n]), "r": round(r, 2)})
+    trims = [(jr.get(e["a"], 0.0), jr.get(e["b"], 0.0)) for e in edges]
+    out["curbs"] = make_curbs(edges, out["roads"], out["junctions"], trims)
 
     # 號誌：依進入方向與主軸的夾角分 A（30° 內）、B（60° 以上）、C（斜向）時相
     main_axis = {}
@@ -345,9 +347,11 @@ def _simplify(pts, tol=0.08):
     return _simplify(pts[:idx + 1], tol)[:-1] + _simplify(pts[idx:], tol)
 
 
-def make_curbs(edges, roads, junctions):
+def make_curbs(edges, roads, junctions, trims):
     """沿每條路兩側邊緣產生路緣（人行道一律在行進方向右側），
-    蓋在其他道路或路口範圍內的部分切掉，再把路口轉角兩側的路緣用曲線接起來。"""
+    蓋在其他道路或路口範圍內的部分切掉，再把路口轉角兩側的路緣用曲線接起來。
+    trims：每條路兩端沿路要空出的長度（與停止線同位置）。只用路口圓盤切的話，寬路的路緣
+    會一路延伸到轉角，圓角只剩 3m 左右，右轉車道的車一定會擦撞。"""
     segs, grid, jgrid = [], defaultdict(list), defaultdict(list)
     for ri, r in enumerate(roads):
         pts = r["pts"]
@@ -359,9 +363,9 @@ def make_curbs(edges, roads, junctions):
         for c in _cells(j["pos"], j["pos"], j["r"]):
             jgrid[c].append((tuple(j["pos"]), j["r"]))
 
-    def covered(p, own):
+    def covered(p, own, discs=True):
         c = _cell(p)
-        for jp, jr in jgrid[c]:
+        for jp, jr in jgrid[c] if discs else ():
             if length(sub(p, jp)) < jr:
                 return True
         for si in grid[c]:
@@ -383,10 +387,14 @@ def make_curbs(edges, roads, junctions):
     for ri, r in enumerate(roads):
         pts = [tuple(p) for p in r["pts"]]
         major = edges[ri]["hw"].replace("_link", "") in MAJOR
-        for edge in (offset(pts, r["wr"]), list(reversed(offset(pts, -r["wl"])))):
+        ta, tb = trims[ri]
+        for edge, (t0, t1) in ((offset(pts, r["wr"]), (ta, tb)), (list(reversed(offset(pts, -r["wl"]))), (tb, ta))):
             run = []
-            for p in _resample(edge, CURB_STEP) + [None]:
-                if p is not None and not covered(p, ri):
+            samples = _resample(edge, CURB_STEP)
+            L = poly_len(edge)
+            for k, p in enumerate(samples + [None]):
+                s = L * k / max(1, len(samples) - 1)
+                if p is not None and t0 <= s <= L - t1 and not covered(p, ri):
                     run.append(p)
                     continue
                 if len(run) >= 2 and poly_len(run) >= 2.0:
@@ -396,7 +404,7 @@ def make_curbs(edges, roads, junctions):
     # 路口轉角：駛入路口的路緣末端，接到右手邊最近的駛出路緣起點
     corners = []
     for j in junctions:
-        jp, reach = tuple(j["pos"]), j["r"] + 8.0
+        jp, reach = tuple(j["pos"]), j["r"] * 1.5 + 8.0
         ends = [c for c in curbs if length(sub(c["pts"][-1], jp)) < reach]
         starts = [c for c in curbs if length(sub(c["pts"][0], jp)) < reach]
         pairs = []
@@ -415,10 +423,12 @@ def make_curbs(edges, roads, junctions):
                 continue
             ctrl = _corner_ctrl(pe, de, ps, ds)
             arc = [add(add(mul(pe, (1 - t) ** 2), mul(ctrl, 2 * t * (1 - t))), mul(ps, t * t)) for t in (k / 8 for k in range(9))]
-            if any(covered(p, -1) for p in arc[2:-2] if length(sub(p, jp)) >= j["r"]):
+            # 轉角弧線會伸進路口圓盤，所以只檢查有沒有壓到任何路面（含它連接的兩條路）；
+            # 斜向道路的路口若只看圓盤外，弧線會橫越整個路口變成一道牆
+            if any(covered(p, -1, discs=False) for p in arc[1:-1]):
                 continue
             used.update((ie, is_))
-            corners.append({"pts": arc, "major": False, "corner": True})
+            corners.append({"pts": arc, "major": False, "corner": True, "ctrl": r2(ctrl)})
     return [{**c, "pts": [r2(p) for p in c["pts"]]} for c in curbs + corners]
 
 
@@ -642,6 +652,7 @@ def generate(cfg: dict) -> tuple:
         way(ids, hw, name, lanes, ow is not None)
 
     # 舊市區死巷：從彎曲巷道中點往街廓內伸進去，避開斜路經過的街廓
+    road_segs = [(nodes[w["nodes"][k]], nodes[w["nodes"][k + 1]], set(w["nodes"])) for w in ways for k in range(len(w["nodes"]) - 1)]
     for mid, d, axis, idx, a in alley_spots:
         if rng.random() > 0.55:
             continue
@@ -652,9 +663,18 @@ def generate(cfg: dict) -> tuple:
         cell_j = sum(1 for z in zs if z < q[1] + n[1] * 20) - 1
         if (cell_i, cell_j) in diag_cells or not (0 <= cell_i < nx and 0 <= cell_j < nz):
             continue
-        depth = (zs[1] - zs[0] if axis == "h" else xs[1] - xs[0]) * rng.uniform(0.35, 0.42)
-        end = add(q, mul(n, max(32.0, depth)))
-        way([mid, node(end)], "living_street")
+        depth = max(32.0, (zs[1] - zs[0] if axis == "h" else xs[1] - xs[0]) * rng.uniform(0.35, 0.42))
+        # 巷道本身彎進街廓、格點又有抖動，死巷可能伸到對面道路旁邊（路面幾乎相接卻被路緣隔開）：
+        # 縮短到離其他道路至少 DEAD_END_GAP，太短就不做
+        while depth >= 20.0 and any(seg_dist(add(q, mul(n, t)), pa, pb) < DEAD_END_GAP
+                                    for t in range(10, int(depth) + 1, 2) for pa, pb, own in road_segs if mid not in own):
+            depth -= 2.0
+        if depth < 20.0:
+            continue
+        end = add(q, mul(n, depth))
+        tip = node(end)
+        way([mid, tip], "living_street")
+        road_segs.append((q, end, {mid, tip}))   # 之後的死巷也要避開這條
 
     # 沿河快速道路：從地圖左下角繞到右下角，與南北向主、次要道路的延伸段相接
     river = [g[0, nz]]
