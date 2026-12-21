@@ -101,6 +101,7 @@ func spawn(kind: String) -> void:
 	engine = RuleEngine.new(rules_data, map, signals.state)
 	hud = Hud.new()
 	add_child(hud)
+	hud.setup_map(map.data.roads, vehicle)
 
 
 func _process(_delta: float) -> void:

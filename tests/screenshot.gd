@@ -57,6 +57,11 @@ func _daan(out: String) -> void:
 	v.cam.rotation = Vector3.ZERO
 	await process_frame
 	root.get_texture().get_image().save_png(out + "/daan_view.png")
+	main.hud._map.toggle_full()
+	await process_frame
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out + "/daan_fullmap.png")
+	main.hud._map.toggle_full()
 	var top := Camera3D.new()
 	main.add_child(top)
 	top.global_position = v.global_position + Vector3(0, 120, 0)

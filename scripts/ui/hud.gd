@@ -9,12 +9,13 @@ Q/E 左/右方向燈　X 雙黃燈
 K 按住＝閃遠光；連按兩下＝固定/解除遠光
 F/G 前/後霧燈　H 喇叭　T 雨刷
 B 安全帶（機車：安全帽）　O 車門　P 後車廂
-Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
+M 全圖/小地圖　Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
 
 var _label: RichTextLabel
 var _help: RichTextLabel
 var _hint: Label
 var _started := false   # 車子第一次開動後就不再顯示開場提示
+var _map: MiniMap
 
 
 func _ready() -> void:
@@ -51,9 +52,19 @@ func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
 	return r
 
 
+func setup_map(roads: Array, vehicle: Node3D) -> void:
+	_map = MiniMap.new()
+	add_child(_map)
+	_map.setup(roads, vehicle)
+
+
 func _unhandled_input(e: InputEvent) -> void:
-	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F1:
+	if not (e is InputEventKey and e.pressed and not e.echo):
+		return
+	if e.physical_keycode == KEY_F1:
 		_help.visible = not _help.visible
+	elif e.physical_keycode == KEY_M and _map:
+		_map.toggle_full()
 
 
 func show_state(v: Vehicle, lane: Dictionary) -> void:
