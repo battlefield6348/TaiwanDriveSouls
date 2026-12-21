@@ -1,9 +1,10 @@
 extends Node3D
 ## 選地圖與車 → 自由駕駛 → Enter 停妥後結算。
 ## 測試模式：所有違規都記錄（檢舉機率、警察、科技執法在 M2 才加入）。
-## 大安區有 NPC 車輛與行人；撞到就當場結束。
+## 城市地圖（tools/gen_city.py 隨機生成）有 NPC 車輛與行人；撞到就當場結束。
 
-const MAPS := ["res://maps/daan.json", "res://maps/test_intersection.json"]
+const MAPS := ["res://maps/city_1.json", "res://maps/city_2.json", "res://maps/city_3.json", "res://maps/test_intersection.json"]
+const TEST_MAP := 3   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
 
 static var map_index := 0   # 切換地圖時重載場景，用 static 保留選擇

@@ -12,7 +12,7 @@ func check(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
-	load("res://scripts/main.gd").map_index = 1   # 測試路口
+	load("res://scripts/main.gd").map_index = load("res://scripts/main.gd").TEST_MAP
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await main.menu_ready

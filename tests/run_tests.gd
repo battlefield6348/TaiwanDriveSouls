@@ -19,8 +19,9 @@ func _initialize() -> void:
 	test_steering()
 	test_rules()
 	test_signals()
-	test_daan_map()
-	test_traffic()
+	for path in CITY_MAPS:
+		test_city_map(path)
+		test_traffic(path)
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -278,9 +279,20 @@ func test_signals() -> void:
 	sig.free()
 
 
-func test_daan_map() -> void:
-	var m := LaneMap.load_json("res://maps/daan.json")
-	check(m.lanes.size() > 1000 and m.lines.size() > 500, "大安區地圖應有大量車道與標線")
+const CITY_MAPS := ["res://maps/city_1.json", "res://maps/city_2.json", "res://maps/city_3.json"]
+
+
+func test_city_map(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	check(m.lanes.size() > 400 and m.lines.size() > 400, "%s 應有足夠的車道與標線" % path)
+	var three: int = m.data.signals.filter(func(s): return s.cycle[0].has("C")).size()
+	check(three > 0, "%s 應有斜路造成的三時相路口" % path)
+	var multi_green := 0
+	for sg in m.data.signals:
+		for c in sg.cycle:
+			if c.values().count("G") > 1:   # 不同方向的車流同時綠燈會互撞
+				multi_green += 1
+	check(multi_green == 0, "%s 同一時間只能有一個方向綠燈（%d 處）" % [path, multi_green])
 	var groups := {}
 	for s in m.data.signals:
 		for h in s.heads:
@@ -288,7 +300,7 @@ func test_daan_map() -> void:
 	var orphan := m.stop_lines.filter(func(s): return not groups.has(s.group))
 	check(orphan.is_empty(), "每條停止線都應對應到號誌群組（孤兒 %d 條）" % orphan.size())
 	var sp: Array = m.data.spawn.pos
-	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "出生點應在車道上")
+	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "%s 出生點應在車道上" % path)
 	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越
 	var l: Dictionary = m.lines[m.lines.size() / 2]
 	var mid: Vector2 = (l.pts[0] + l.pts[1]) / 2
@@ -302,8 +314,8 @@ func test_daan_map() -> void:
 
 # ---------- NPC ----------
 
-func test_traffic() -> void:
-	var m := LaneMap.load_json("res://maps/daan.json")
+func test_traffic(path: String) -> void:
+	var m := LaneMap.load_json(path)
 	var sig := SignalSystem.new()
 	sig.setup(m.data.signals)
 	var t := Traffic.new()
@@ -318,7 +330,7 @@ func test_traffic() -> void:
 			if o.turn == -1 and l.i != 0 and t._next[i].any(func(x): return x.turn == 0):
 				bad_left += 1
 	check(bad_left == 0, "只有最左車道能左轉（違反 %d 筆）" % bad_left)
-	check(stuck < t._lane.size() * 0.05, "接不到下一條車道的應少於 5%%（%d 條）" % stuck)
+	check(stuck == 0, "%s 每條車道都應接得到下一條或能迴轉（%d 條接不到）" % [path, stuck])
 	var s: Dictionary = m.data.spawn
 	var me := {"pos": Vector2(s.pos[0], s.pos[1]), "dir": Geom.forward_of(s.yaw), "half": Vector2(0.9, 2.25)}
 	t.fill(me.pos)
