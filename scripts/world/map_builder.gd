@@ -366,16 +366,17 @@ static func _piece(tiles: TiledMesh, a: Vector2, b: Vector2) -> void:
 static func _buildings(root: Node3D, list: Array) -> void:
 	if list.is_empty():
 		return
-	var st := _tool()
+	var tiles := TiledMesh.new()   # 分塊才能剔除看不到與太遠的房子
 	var faces := PackedVector3Array()
 	for b in list:
 		var pts := Geom.to_pts(b.pts)
 		var h: float = b.h
-		var shade := 0.55 + fmod(h, 7.0) * 0.04
-		st.set_color(Color(shade, shade, shade * 0.96))
 		var center := Vector2.ZERO
 		for p in pts:
 			center += p / pts.size()
+		var st := tiles.at(center)
+		var shade := 0.86 + fmod(h, 5.0) * 0.02   # 白色方塊，依高度略有深淺好分辨相鄰兩棟
+		st.set_color(Color(shade, shade, shade * 0.96))
 		for i in pts.size():
 			var p := pts[i]
 			var q := pts[(i + 1) % pts.size()]
@@ -386,13 +387,10 @@ static func _buildings(root: Node3D, list: Array) -> void:
 			MeshUtil.add_quad(st, v[0], v[1], v[2], v[3], n)
 			faces.append_array([v[0], v[1], v[2], v[0], v[2], v[3]])
 		_polygon(st, pts, h)
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # OSM 建物輪廓繞向不一
-	mi.material_override = mat
-	root.add_child(mi)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # 建物輪廓繞向不一
+	tiles.commit(root, mat, true)
 	var body := StaticBody3D.new()
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true

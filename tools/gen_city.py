@@ -678,18 +678,107 @@ def generate(cfg: dict) -> tuple:
     r = math.radians(cfg["rot"])
     cr, sr = math.cos(r), math.sin(r)
     nodes = {k: (p[0] * cr - p[1] * sr, p[0] * sr + p[1] * cr) for k, p in nodes.items()}
-    return nodes, ways, rng
+    # 給蓋房子用：旋轉回原座標後，是否在河道（快速道路南側）以北
+    def city_side(p):
+        x, z = p[0] * cr + p[1] * sr, -p[0] * sr + p[1] * cr
+        return z < river_z(x) - 20
+    return nodes, ways, rng, city_side
+
+
+# ---------- 房子 ----------
+
+def place_buildings(m: dict, rng: random.Random, city_side) -> list:
+    """沿每段路緣在人行道後方蓋白色方塊：離路緣 4.5m 起，寬 8～22m、深 9～18m，多數 3～5 層、少數高樓。
+    離所有路面與路口至少 3.5m、彼此不重疊、不蓋在河岸那側。"""
+    cell = 40.0
+    segs = defaultdict(list)   # 空間格 -> [(a, b, 半寬)]
+    for r in m["roads"]:
+        hw = max(r["wl"], r["wr"])
+        for a, b in zip(r["pts"], r["pts"][1:]):
+            for c in _cells(a, b, hw + 25):
+                segs[(c[0] * GRID // cell, c[1] * GRID // cell)].append((a, b, hw))
+    discs = [(j["pos"], j["r"]) for j in m["junctions"]]
+    disc_grid = defaultdict(list)
+    for pos, r in discs:
+        disc_grid[(pos[0] // cell, pos[1] // cell)].append((pos, r))
+    placed = defaultdict(list)   # 空間格 -> [(中心, 方向, 半寬, 半深)]
+
+    def key(p):
+        return (p[0] // cell, p[1] // cell)
+
+    def near(grid, p):
+        k = key(p)
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                yield from grid.get((k[0] + dx, k[1] + dz), ())
+
+    def clear(p):
+        for a, b, hw in near(segs, p):
+            if seg_dist(p, a, b) < hw + 3.5:
+                return False
+        return all(length(sub(p, pos)) > r + 3.5 for pos, r in near(disc_grid, p))
+
+    def overlaps(c, d, hw, hd):
+        for c2, d2, hw2, hd2 in near(placed, c):
+            if obb_overlap(c, d, (hw, hd), c2, d2, (hw2, hd2)):
+                return True
+        return False
+
+    out = []
+    for curb in m["curbs"]:
+        if curb.get("corner"):
+            continue
+        pts = curb["pts"]
+        total = poly_len(pts)
+        s = rng.uniform(0, 4)
+        while s < total - 6:
+            w = rng.uniform(8, 22)
+            dep = rng.uniform(9, 18)
+            p, d = point_at(pts, min(s + w / 2, total))
+            rt = right_of(d)   # 人行道在路緣右側
+            c = add(p, mul(rt, 4.5 + dep / 2))
+            hw, hd = w / 2, dep / 2
+            corners = [add(add(c, mul(d, sx * hw)), mul(rt, sz * hd)) for sx in (-1, 1) for sz in (-1, 1)]
+            probe = corners + [c] + [add(c, mul(d, sx * hw)) for sx in (-1, 1)]
+            if city_side(c) and all(clear(q) for q in probe) and not overlaps(c, d, hw + 0.5, hd + 0.5):
+                h = rng.uniform(30, 60) if rng.random() < 0.15 else rng.choice((3, 4, 4, 5, 5)) * 3.2 + rng.uniform(0, 1)
+                order = [corners[0], corners[1], corners[3], corners[2]]
+                out.append({"pts": [r2(q) for q in order], "h": round(h, 1)})
+                placed[key(c)].append((c, d, hw, hd))
+            s += w + rng.uniform(0.5, 3)
+    return out
+
+
+def seg_dist(p, a, b):
+    ab = sub(b, a)
+    l2 = ab[0] * ab[0] + ab[1] * ab[1]
+    t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2))
+    return length(sub(p, add(a, mul(ab, t))))
+
+
+def obb_overlap(c1, f1, h1, c2, f2, h2):
+    """兩個有方向的矩形（中心、長邊方向、(半寬, 半深)）是否重疊：分離軸。"""
+    d = sub(c2, c1)
+    axes = [f1, right_of(f1), f2, right_of(f2)]
+    for ax in axes:
+        r1 = h1[0] * abs(ax[0] * f1[0] + ax[1] * f1[1]) + h1[1] * abs(ax[0] * right_of(f1)[0] + ax[1] * right_of(f1)[1])
+        r2_ = h2[0] * abs(ax[0] * f2[0] + ax[1] * f2[1]) + h2[1] * abs(ax[0] * right_of(f2)[0] + ax[1] * right_of(f2)[1])
+        if abs(d[0] * ax[0] + d[1] * ax[1]) > r1 + r2_:
+            return False
+    return True
 
 
 def main():
     for k, cfg in enumerate(CITIES, 1):
-        nodes, ways, rng = generate(cfg)
+        nodes, ways, rng, city_side = generate(cfg)
         m = build(nodes, ways, cfg["name"], rng)
+        m["buildings"] = place_buildings(m, rng, city_side)
         out = ROOT / "maps" / f"city_{k}.json"
         out.write_text(json.dumps(m, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         print(f"wrote {out.name} ({out.stat().st_size // 1024} KB): roads={len(m['roads'])} lanes={len(m['lanes'])} "
               f"lines={len(m['lines'])} stops={len(m['stop_lines'])} signals={len(m['signals'])} "
-              f"多時相={sum(1 for s in m['signals'] if 'C' in s['cycle'][0])} curbs={len(m['curbs'])} spawn={m['spawn']}")
+              f"多時相={sum(1 for s in m['signals'] if 'C' in s['cycle'][0])} curbs={len(m['curbs'])} "
+              f"buildings={len(m['buildings'])} spawn={m['spawn']}")
 
 
 if __name__ == "__main__":
