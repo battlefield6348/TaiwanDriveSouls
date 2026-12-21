@@ -1,0 +1,186 @@
+class_name Vehicle
+extends CharacterBody3D
+## 玩家車輛：街機式操控（M0 先求好開）、車內第一人稱、可用的後照鏡。
+## 全部操作用鍵盤，滑鼠只負責轉頭看。按鍵見 docs/PLAN.md §4.3。
+
+signal moved(prev: Dictionary, cur: Dictionary)
+
+const SPECS := {
+	"car": {"max": 22.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "steer": 1.4, "rev_max": 4.0,
+		"size": Vector3(1.8, 1.45, 4.5), "eye": Vector3(-0.37, 1.2, 0.05)},
+	"scooter": {"max": 16.0, "accel": 5.0, "brake": 13.0, "drag": 1.5, "steer": 2.0, "rev_max": 0.0,
+		"size": Vector3(0.6, 1.2, 1.75), "eye": Vector3(0, 1.5, 0.3)},
+}
+# 後照鏡：鏡面位置、鏡面大小、取景相機位置、取景朝向（PI＝正後方）
+const MIRRORS := {
+	"car": [
+		{"quad": Vector3(-1.0, 1.05, -0.84), "size": Vector2(0.2, 0.13), "cam": Vector3(-1.0, 1.05, -0.9), "yaw": PI - 0.12},
+		{"quad": Vector3(1.0, 1.05, -0.84), "size": Vector2(0.2, 0.13), "cam": Vector3(1.0, 1.05, -0.9), "yaw": PI + 0.12},
+		{"quad": Vector3(0, 1.42, -0.5), "size": Vector2(0.26, 0.07), "cam": Vector3(0, 1.3, 1.45), "yaw": PI},
+	],
+	"scooter": [
+		{"quad": Vector3(-0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "cam": Vector3(-0.3, 1.34, -0.55), "yaw": PI - 0.1},
+		{"quad": Vector3(0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "cam": Vector3(0.3, 1.34, -0.55), "yaw": PI + 0.1},
+	],
+}
+const MOUSE_SENS := 0.003
+
+var kind := "car"
+var spec: Dictionary
+var controls := VehicleControls.new()
+var speed := 0.0
+var input_enabled := true
+var visuals: VehicleVisuals
+var cam: Camera3D
+var clock := 0.0
+var _brake_light := false
+var _rev_armed := false
+var _mirrors: Array = []   # {vp, cam, marker}
+
+
+func setup(k: String) -> void:
+	kind = k
+	spec = SPECS[k]
+
+
+func _ready() -> void:
+	motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = spec.size - Vector3(0, 0.3, 0)
+	cs.shape = shape
+	cs.position.y = spec.size.y / 2 + 0.15   # 底部離地，可壓過緣石
+	add_child(cs)
+	visuals = VehicleVisuals.build(self, kind)
+	cam = Camera3D.new()
+	cam.position = spec.eye
+	cam.near = 0.05
+	cam.fov = 75
+	add_child(cam)
+	cam.current = true
+	for m in MIRRORS[kind]:
+		_add_mirror(m)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _add_mirror(m: Dictionary) -> void:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(int(m.size.x * 1400), int(m.size.y * 1400))
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(vp)
+	var c := Camera3D.new()
+	c.fov = 30
+	c.near = 0.3
+	vp.add_child(c)
+	c.current = true
+	var marker := Node3D.new()
+	marker.position = m.cam
+	marker.rotation.y = m.yaw
+	add_child(marker)
+	var quad := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = m.size
+	quad.mesh = qm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = vp.get_texture()
+	mat.uv1_scale = Vector3(-1, 1, 1)   # 鏡像左右翻轉
+	quad.material_override = mat
+	quad.position = m.quad
+	add_child(quad)
+	_mirrors.append({"vp": vp, "cam": c, "marker": marker})
+
+
+func set_mirrors_active(on: bool) -> void:
+	for m in _mirrors:
+		m.vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+
+
+func stopped() -> bool:
+	return absf(speed) < 0.3
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not input_enabled:
+		return
+	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		cam.rotation.y = clampf(cam.rotation.y - e.relative.x * MOUSE_SENS, deg_to_rad(-120), deg_to_rad(120))
+		cam.rotation.x = clampf(cam.rotation.x - e.relative.y * MOUSE_SENS, -0.7, 0.45)
+		return
+	if not (e is InputEventKey) or e.echo:
+		return
+	var car := kind == "car"
+	if e.physical_keycode == KEY_K:
+		if e.pressed:
+			controls.press_high(Time.get_ticks_msec() / 1000.0)
+		else:
+			controls.release_high()
+		return
+	if not e.pressed:
+		return
+	match e.physical_keycode:
+		KEY_Q: controls.toggle_turn(-1)
+		KEY_E: controls.toggle_turn(1)
+		KEY_X: controls.hazard = not controls.hazard
+		KEY_F: if car: controls.fog_front = not controls.fog_front
+		KEY_G: if car: controls.fog_rear = not controls.fog_rear
+		KEY_T: if car: controls.wiper = not controls.wiper
+		KEY_B: controls.belt = not controls.belt
+		KEY_I: if stopped(): controls.engine_on = not controls.engine_on
+		KEY_SPACE: if car or stopped(): controls.parked = not controls.parked
+		KEY_O: if car and stopped(): controls.door_open = not controls.door_open
+		KEY_P: if car and stopped(): controls.trunk_open = not controls.trunk_open
+		KEY_ESCAPE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+
+
+func _key(k: Key) -> bool:
+	return input_enabled and Input.is_physical_key_pressed(k)
+
+
+func _physics_process(dt: float) -> void:
+	var prev := snapshot()
+	var gas := _key(KEY_W)
+	var brake := _key(KEY_S)
+	var steer := (1.0 if _key(KEY_A) else 0.0) - (1.0 if _key(KEY_D) else 0.0)
+	controls.horn = _key(KEY_H)
+	var can_drive := controls.engine_on and not controls.parked and not controls.door_open
+	# 倒車：停住後「放開 S 再按住」才倒，避免紅燈踩著煞車就往後退
+	if stopped() and not brake:
+		_rev_armed = true
+	elif speed > 0.5:
+		_rev_armed = false
+	if brake and _rev_armed and can_drive and spec.rev_max > 0 and speed <= 0.3:
+		speed = maxf(speed - spec.accel * 0.5 * dt, -spec.rev_max)
+	elif brake:
+		speed = move_toward(speed, 0, spec.brake * dt)
+	elif gas and can_drive:
+		speed = minf(speed + spec.accel * dt, spec.max) if speed >= -0.3 else move_toward(speed, 0, spec.brake * dt)
+	else:
+		speed = move_toward(speed, 0, spec.drag * dt)
+	if controls.parked:
+		speed = move_toward(speed, 0, spec.brake * dt)
+	_brake_light = brake and speed >= -0.05
+	var yaw_delta: float = steer * spec.steer * dt * clampf(speed / 5.0, -1, 1)  # 低速轉不動
+	rotation.y += yaw_delta
+	controls.update(dt, yaw_delta, steer)
+	velocity = -global_transform.basis.z * speed
+	move_and_slide()
+	if get_slide_collision_count() > 0:
+		speed *= 0.3
+	clock += dt
+	var cur := snapshot()
+	visuals.apply(cur)
+	for m in _mirrors:
+		m.cam.global_transform = m.marker.global_transform
+	moved.emit(prev, cur)
+
+
+func snapshot() -> Dictionary:
+	return {
+		"t": clock, "pos": global_position, "yaw": rotation.y, "speed": speed, "kind": kind,
+		"half_len": spec.size.z / 2, "turn": controls.turn, "turn_age": controls.turn_age,
+		"hazard": controls.hazard, "fog_front": controls.fog_front, "fog_rear": controls.fog_rear,
+		"high": controls.high_beam(), "brake": _brake_light, "reverse": speed < -0.05,
+		"engine": controls.engine_on, "belt": controls.belt,
+	}
