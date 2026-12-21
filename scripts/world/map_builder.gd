@@ -1,11 +1,18 @@
 class_name MapBuilder
-## 依 LaneMap 產生 3D 場景。同材質的東西合併成一個網格（路面、白標線、黃標線、建物），
-## 大安區上萬個物件也只需少量繪製呼叫。
+## 依 LaneMap 產生 3D 場景。同材質的東西合併成一個網格（路面、白標線、黃標線、路緣），
+## 行道樹與路燈用 MultiMesh 分區塊繪製、遠處不畫，大安區上萬個物件也只需少量繪製呼叫。
 ## 標線外觀依設置規則：車道線白虛線段長 4m、間距 6m；分向限制線雙黃實線。
 
 const WHITE := Color(0.95, 0.95, 0.95)
 const YELLOW := Color(1.0, 0.78, 0.1)
-const ASPHALT := Color(0.17, 0.17, 0.18)
+const ASPHALT := Color(0.24, 0.24, 0.26)
+const SIDEWALK := Color(0.4, 0.38, 0.35)
+const CURB := Color(0.55, 0.54, 0.52)
+const CURB_W := 0.25
+const CURB_H := 0.15
+const WALL_H := 1.2       # 路緣的隱形牆高度，車輛底盤離地 0.15 會壓過真實路緣
+const PROP_CHUNK := 200.0
+const PROP_RANGE := 320.0
 const LINE_W := 0.12
 const DASH := 4.0
 const GAP := 6.0
@@ -17,14 +24,21 @@ const Y_LINE := 0.03
 
 static func build(root: Node3D, m: LaneMap) -> void:
 	var g: Array = m.data.ground
-	MeshUtil.solid_box(root, Vector3(g[2] - g[0], 1, g[3] - g[1]), Vector3((g[0] + g[2]) / 2, -0.5, (g[1] + g[3]) / 2), Color(0.42, 0.42, 0.4))
+	var body := MeshUtil.solid_box(root, Vector3(g[2] - g[0], 1, g[3] - g[1]), Vector3((g[0] + g[2]) / 2, -0.5, (g[1] + g[3]) / 2), SIDEWALK)
+	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以畫面改用細分過的平面
+	body.get_child(0).queue_free()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(g[2] - g[0], g[3] - g[1])
+	plane.subdivide_width = int(plane.size.x / 40.0)
+	plane.subdivide_depth = int(plane.size.y / 40.0)
+	MeshUtil.box(root, Vector3.ONE, Vector3((g[0] + g[2]) / 2, 0, (g[1] + g[3]) / 2), SIDEWALK).mesh = plane
 	var asphalt := _tool()
 	for r in m.data.roads:
 		var pts := Geom.to_pts(r.pts)
 		_strip(asphalt, _offset(pts, -r.wl), _offset(pts, r.wr), Y_ROAD)
 	for j in m.data.junctions:
 		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.r, Y_ROAD + 0.002)
-	_commit(root, asphalt, ASPHALT)
+	_commit(root, asphalt, ASPHALT).material_override = _asphalt_mat()
 
 	var white := _tool()
 	var yellow := _tool()
@@ -40,11 +54,159 @@ static func build(root: Node3D, m: LaneMap) -> void:
 	_commit(root, white, WHITE)
 	_commit(root, yellow, YELLOW)
 
-	for a in m.data.get("areas", []):
-		var area := _tool()
-		_polygon(area, Geom.to_pts(a.pts), a.get("h", 0.15))
-		_commit(root, area, Color(a.color))
+	_curbs(root, m.data.curbs)
+	_props(root, m.data.curbs)
 	_buildings(root, m.data.buildings)
+
+
+## 瀝青：灰階雜訊調出輕微深淺，世界座標貼圖，接縫看不出來
+static func _asphalt_mat() -> StandardMaterial3D:
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.05
+	var img := noise.get_seamless_image(128, 128)
+	img.convert(Image.FORMAT_RGB8)
+	for y in img.get_height():
+		for x in img.get_width():
+			var k := lerpf(0.85, 1.12, img.get_pixel(x, y).r)
+			img.set_pixel(x, y, ASPHALT * k)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3.ONE * 0.12
+	mat.roughness = 0.95
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return mat
+
+
+## 路緣：人行道在行進方向右側，路緣石往右側蓋；另做一道隱形牆擋車
+static func _curbs(root: Node3D, curbs: Array) -> void:
+	var st := _tool()
+	var walls := PackedVector3Array()
+	for c in curbs:
+		var inner := Geom.to_pts(c.pts)
+		var outer := _offset(inner, CURB_W)
+		_strip(st, inner, outer, CURB_H)
+		for i in inner.size() - 1:
+			var a := Vector3(inner[i].x, 0, inner[i].y)
+			var b := Vector3(inner[i + 1].x, 0, inner[i + 1].y)
+			var n := Vector3(outer[i].x - inner[i].x, 0, outer[i].y - inner[i].y).normalized() * -1
+			MeshUtil.add_quad(st, a, b, b + Vector3.UP * CURB_H, a + Vector3.UP * CURB_H, n)
+			walls.append_array([a, b, b + Vector3.UP * WALL_H, a, b + Vector3.UP * WALL_H, a + Vector3.UP * WALL_H])
+	_commit(root, st, CURB)
+	if walls.is_empty():
+		return
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(walls)
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	var body := StaticBody3D.new()
+	body.add_child(cs)
+	root.add_child(body)
+
+
+## 行道樹（所有路緣）與路燈（幹道），沿路緣等距擺放，避開兩端（路口附近）
+static func _props(root: Node3D, curbs: Array) -> void:
+	var trees := {}
+	var lights := {}
+	for c in curbs:
+		if c.get("corner", false):
+			continue
+		var pts := Geom.to_pts(c.pts)
+		for hit in _along(pts, 11.0, 4.0):
+			var p: Vector2 = hit[0] + hit[2] * 1.4
+			var h := absf(sin(p.x * 12.9898 + p.y * 78.233))   # 位置決定的亂數，每次載入一樣
+			_put(trees, p, Transform3D(Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (0.8 + h * 0.4)), Vector3(p.x, 0, p.y)))
+		if c.major:
+			for hit in _along(pts, 32.0, 10.0):
+				var p: Vector2 = hit[0] + hit[2] * 0.6
+				var x := Vector3(-hit[2].x, 0, -hit[2].y)   # 燈臂朝向車道
+				_put(lights, p, Transform3D(Basis(x, Vector3.UP, x.cross(Vector3.UP)), Vector3(p.x, 0, p.y)))
+	_multimesh(root, trees, _tree_mesh())
+	_multimesh(root, lights, _light_mesh())
+
+
+## 沿多段線每 spacing 公尺取一點，兩端各留 margin；回傳 [點, 切線, 右側法向量]
+static func _along(pts: PackedVector2Array, spacing: float, margin: float) -> Array:
+	var total := 0.0
+	for i in pts.size() - 1:
+		total += pts[i].distance_to(pts[i + 1])
+	var out := []
+	var want := margin
+	var run := 0.0
+	for i in pts.size() - 1:
+		var seg := pts[i].distance_to(pts[i + 1])
+		var d := (pts[i + 1] - pts[i]) / maxf(seg, 0.001)
+		while want <= run + seg and want <= total - margin:
+			out.append([pts[i] + d * (want - run), d, Vector2(-d.y, d.x)])
+			want += spacing
+		run += seg
+	return out
+
+
+static func _put(chunks: Dictionary, p: Vector2, xf: Transform3D) -> void:
+	var key := Vector2i(floori(p.x / PROP_CHUNK), floori(p.y / PROP_CHUNK))
+	if not chunks.has(key):
+		chunks[key] = []
+	chunks[key].append(xf)
+
+
+static func _multimesh(root: Node3D, chunks: Dictionary, mesh: Mesh) -> void:
+	for key in chunks:
+		var list: Array = chunks[key]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.visibility_range_end = PROP_RANGE
+		root.add_child(mi)
+
+
+## 由基本形狀組成一個多材質網格：[[PrimitiveMesh, 位置, 顏色], ...]
+static func _compose(parts: Array) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	for part in parts:
+		var st := _tool()
+		st.append_from(part[0], 0, Transform3D(Basis(), part[1]))
+		st.commit(mesh)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, MeshUtil.mat(part[2]))
+	return mesh
+
+
+static func _tree_mesh() -> ArrayMesh:
+	var trunk := CylinderMesh.new()
+	trunk.top_radius = 0.1
+	trunk.bottom_radius = 0.16
+	trunk.height = 2.6
+	trunk.radial_segments = 6
+	trunk.rings = 1
+	var crown := SphereMesh.new()
+	crown.radius = 1.6
+	crown.height = 2.6
+	crown.radial_segments = 8
+	crown.rings = 4
+	return _compose([[trunk, Vector3(0, 1.3, 0), Color(0.36, 0.27, 0.2)], [crown, Vector3(0, 3.6, 0), Color(0.3, 0.52, 0.28)]])
+
+
+## 台灣常見單臂路燈：灰色燈桿、燈臂伸向車道（區域 +x）
+static func _light_mesh() -> ArrayMesh:
+	var pole := CylinderMesh.new()
+	pole.top_radius = 0.07
+	pole.bottom_radius = 0.11
+	pole.height = 8.0
+	pole.radial_segments = 8
+	pole.rings = 1
+	var arm := BoxMesh.new()
+	arm.size = Vector3(2.4, 0.09, 0.09)
+	var head := BoxMesh.new()
+	head.size = Vector3(0.7, 0.14, 0.32)
+	var grey := Color(0.55, 0.57, 0.6)
+	return _compose([[pole, Vector3(0, 4.0, 0), grey], [arm, Vector3(1.2, 7.9, 0), grey], [head, Vector3(2.5, 7.85, 0), Color(0.85, 0.86, 0.8)]])
 
 
 static func _tool() -> SurfaceTool:
@@ -153,6 +315,8 @@ static func _piece(st: SurfaceTool, a: Vector2, b: Vector2) -> void:
 
 ## 建物：牆面＋屋頂合併成一個網格，牆面同時做成一個碰撞形狀
 static func _buildings(root: Node3D, list: Array) -> void:
+	if list.is_empty():
+		return
 	var st := _tool()
 	var faces := PackedVector3Array()
 	for b in list:

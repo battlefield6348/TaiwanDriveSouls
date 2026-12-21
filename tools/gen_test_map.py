@@ -113,7 +113,7 @@ def rect(x0, z0, x1, z1):
 
 def main():
     m = {"name": "M0 測試路口", "lines": [], "lanes": [], "paints": [], "stop_lines": [], "roads": [],
-         "junctions": [{"pos": [0, 0], "r": HALF * 1.42}], "buildings": [], "areas": []}
+         "junctions": [{"pos": [0, 0], "r": HALF * 1.42}], "buildings": [], "curbs": []}
     heads = []
     for name in YAW:
         lines, lanes, paints, stops, head, road = arm(name)
@@ -131,12 +131,8 @@ def main():
         for sz in (-1, 1):
             x0, x1 = sorted((sx * HALF, sx * LEN))
             z0, z1 = sorted((sz * HALF, sz * LEN))
-            m["areas"].append({"pts": rect(x0, z0, x1, z1), "h": 0.15, "color": "9e9991"})
-            for i in range(4):
-                for j in range(4):
-                    cx, cz = sx * (26 + i * 30), sz * (26 + j * 30)
-                    h = 12 + ((i * 7 + j * 13 + (sx + 2) * 5 + (sz + 2) * 3) % 9) * 5
-                    m["buildings"].append({"pts": rect(cx - 10, cz - 10, cx + 10, cz + 10), "h": h})
+            # 街廓外框（人行道在行進方向右側＝街廓內側）
+            m["curbs"].append({"pts": rect(x0, z0, x1, z1) + [[x0, z0]], "major": True})
     m["ground"] = [-300, -300, 300, 300]
     m["spawn"] = {"pos": [LANE * 1.5, 130.0], "yaw": 0.0}
     m["attribution"] = []
