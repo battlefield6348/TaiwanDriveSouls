@@ -6,11 +6,11 @@ const KEEP := 6.0
 const PRE := 1.5    # 違規前保留秒數
 const POST := 1.5   # 違規後保留秒數
 
-var frames: Array = []  # {t, veh: snapshot, sig: 號誌時鐘}
+var frames: Array = []  # {t, veh: snapshot, sig: 號誌時鐘, npc: [車流, 行人] 或 null}
 
 
-func push(veh: Dictionary, sig: float) -> void:
-	frames.append({"t": veh.t, "veh": veh, "sig": sig})
+func push(veh: Dictionary, sig: float, npc = null) -> void:
+	frames.append({"t": veh.t, "veh": veh, "sig": sig, "npc": npc})
 	while frames.size() > 1 and veh.t - frames[0].t > KEEP:
 		frames.pop_front()
 

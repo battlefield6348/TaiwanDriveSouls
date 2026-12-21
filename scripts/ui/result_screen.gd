@@ -73,10 +73,12 @@ func _summary() -> String:
 	for v in _violations:
 		fines += int(_rules[v.id].fine.get(_kind, 0))
 	return "違規 %d 筆　罰鍰合計 [b]%d 元[/b]\n記點 0 點（只有警察當場舉發才記點）\n評等：[b]%s[/b]" % [
-		_violations.size(), fines, _grade(fines)]
+		_violations.size(), fines, _grade(fines, _violations.any(func(v): return v.id == "crash"))]
 
 
-static func _grade(fines: int) -> String:
+static func _grade(fines: int, crashed := false) -> String:
+	if crashed:
+		return "F 肇事"
 	if fines == 0:
 		return "S 模範駕駛"
 	if fines <= 1200:

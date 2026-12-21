@@ -83,6 +83,17 @@
    "camera": false,
    "report_chance": 0.2,
    "explain": "霧燈只能在雨天或霧天等視線不清時使用，晴天開霧燈會造成其他用路人眩光。"
+  },
+  "crash": {
+   "name": "肇事（碰撞車輛或行人）",
+   "law": "處罰條例 §62（肇事處置）；致人傷亡另涉刑責",
+   "vehicles": ["car", "scooter"],
+   "fine": {},
+   "points": 0,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "explain": "發生碰撞，遊戲當場結束。實際肇事須停車處置並報警，致人受傷另有刑事責任。"
   }
  }
 }

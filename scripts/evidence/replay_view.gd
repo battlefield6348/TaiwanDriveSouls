@@ -7,6 +7,7 @@ const HOLD := 0.8   # 每輪播完停留秒數
 var _clip: Array = []
 var _witness: Dictionary
 var _signals: SignalSystem
+var _world: Node3D
 var _ghost: Node3D
 var _vis: VehicleVisuals
 var _cam: Camera3D
@@ -23,6 +24,7 @@ func setup(world: Node3D, kind: String, clip: Array, witness: Dictionary, signal
 	_clip = clip
 	_witness = witness
 	_signals = signals
+	_world = world
 	_ghost = Node3D.new()
 	world.add_child(_ghost)
 	_vis = VehicleVisuals.build(_ghost, kind)
@@ -54,10 +56,16 @@ func _show(offset: float) -> void:
 		return
 	var want: float = _clip[0].t + offset
 	var f: Dictionary = _clip[-1]
+	var npc = null   # NPC 位置隔幀才存，用最近一筆
 	for c in _clip:
+		if c.get("npc") != null:
+			npc = c.npc
 		if c.t >= want:
 			f = c
 			break
+	if npc != null and _world.get("traffic") != null:
+		_world.traffic.show_snapshot(npc[0])
+		_world.crowd.show_snapshot(npc[1])
 	var v: Dictionary = f.veh
 	_ghost.global_position = v.pos
 	_ghost.rotation.y = v.yaw

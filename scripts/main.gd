@@ -1,6 +1,7 @@
 extends Node3D
 ## 選地圖與車 → 自由駕駛 → Enter 停妥後結算。
 ## 測試模式：所有違規都記錄（檢舉機率、警察、科技執法在 M2 才加入）。
+## 大安區有 NPC 車輛與行人；撞到就當場結束。
 
 const MAPS := ["res://maps/daan.json", "res://maps/test_intersection.json"]
 const RULES_PATH := "res://data/rules.json"
@@ -15,6 +16,8 @@ var engine: RuleEngine
 var recorder := StateRecorder.new()
 var violations: Array = []   # {id, t, pos, yaw, witness, clip}
 var hud: Hud
+var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
+var crowd: Crowd
 var _chooser: Label
 var _ended := false
 
@@ -103,6 +106,15 @@ func spawn(kind: String) -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup_map(map.data.roads, vehicle)
+	if map.data.lanes[0].has("j1"):   # 有車道連接資料的地圖才放 NPC
+		crowd = Crowd.new()
+		add_child(crowd)
+		crowd.setup(map, signals)
+		crowd.fill(Geom.v2(vehicle.global_position))
+		traffic = Traffic.new()
+		add_child(traffic)
+		traffic.setup(map, signals)
+		traffic.fill(Geom.v2(vehicle.global_position))
 
 
 func _process(_delta: float) -> void:
@@ -113,7 +125,14 @@ func _process(_delta: float) -> void:
 func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	if _ended:
 		return
-	recorder.push(cur, signals.clock)
+	var npc = null
+	if traffic:
+		_step_npcs(prev, cur)
+		if _ended:
+			return
+		if Engine.get_physics_frames() % 2 == 0:   # 重播用的 NPC 位置隔幀存，省記憶體
+			npc = [traffic.snapshot(), crowd.snapshot()]
+	recorder.push(cur, signals.clock, npc)
 	for v in engine.step(prev, cur):
 		v.witness = _pick_witness(v)
 		violations.append(v)
@@ -121,6 +140,21 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	for v in violations:
 		if not v.has("clip") and cur.t >= v.t + StateRecorder.POST:
 			v.clip = recorder.clip_around(v.t)
+
+
+func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
+	var dt: float = cur.t - prev.t
+	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),
+		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2)}
+	crowd.step(dt, me.pos)
+	traffic.step(dt, me, crowd.positions())
+	# 停住被 NPC 碰到不算玩家肇事
+	if absf(cur.speed) > 0.5 and (traffic.hit(me.pos, me.dir, me.half) or crowd.hit(me.pos, me.dir, me.half)):
+		var v := {"id": "crash", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw}
+		recorder.push(cur, signals.clock, [traffic.snapshot(), crowd.snapshot()])
+		v.witness = _pick_witness(v)
+		violations.append(v)
+		finish()
 
 
 ## 測試模式：檢舉人是虛擬的，隨機為路人或後方行車紀錄器
