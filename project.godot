@@ -15,3 +15,4 @@ theme/custom_font="res://fonts/default_font.tres"
 
 [rendering]
 renderer/rendering_method="forward_plus"
+renderer/rendering_method.web="gl_compatibility"
