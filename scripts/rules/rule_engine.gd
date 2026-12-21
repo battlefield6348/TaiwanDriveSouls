@@ -56,7 +56,7 @@ func _emit(id: String, s: Dictionary, out: Array) -> void:
 
 ## 車頭越過「進入路口」的停止線（機慢車停止線，或唯一的停止線）
 func _check_red_light(f1: Vector2, f2: Vector2, s: Dictionary, out: Array) -> void:
-	for l in map.stop_lines:
+	for l in map.near("stops", f1, f2):
 		if l.kind == "car" or (f2 - f1).dot(l.dir) <= 0 or not Geom.crosses(f1, f2, l.a, l.b):
 			continue
 		intersections += 1
@@ -73,9 +73,9 @@ func _check_overhang(f: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Ar
 	_stopped_for += dt
 	if _stopped_for < 1.0 or _overhang_done:
 		return
-	var own := "car" if s.kind == "car" else "scooter"
-	for l in map.stop_lines:
-		if l.kind != own or fwd.dot(l.dir) < 0.7 or signal_state.call(l.group) != "R":
+	var own := "car" if s.kind == "car" else "scooter"   # 只有一條停止線的路口為 "all"，兩種車都適用
+	for l in map.near("stops", f - Vector2.ONE * 5, f + Vector2.ONE * 5):
+		if (l.kind != own and l.kind != "all") or fwd.dot(l.dir) < 0.7 or signal_state.call(l.group) != "R":
 			continue
 		var beyond: float = (f - l.a).dot(l.dir)
 		var along: float = (f - l.a).dot((l.b - l.a).normalized())
@@ -85,7 +85,7 @@ func _check_overhang(f: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Ar
 
 
 func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
-	for l in map.lines:
+	for l in map.near("lines", p1, p2):
 		var i := Geom.polyline_crossing(l.pts, p1, p2)
 		if i < 0:
 			continue
