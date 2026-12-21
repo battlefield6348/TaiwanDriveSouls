@@ -1,0 +1,358 @@
+class_name Traffic
+extends Node3D
+## NPC 汽車與機車：沿車道行駛（含對向車道），路口依所在車道選直行或轉彎（左轉走最左道、
+## 右轉走最右道），看號誌、跟車，前方有車、行人或玩家就減速停下。
+## 只在玩家附近模擬，太遠就回收、再到別處補；同車型用一個 MultiMesh 畫。
+
+const RANGE := 260.0       # 離玩家超過就回收
+const SPAWN_MIN := 80.0    # 行駛中補車不在眼前憑空出現
+const MAX_CARS := 36
+const MAX_SCOOTERS := 28
+const CAR_MODELS := {"sedan": 3, "taxi": 3, "suv": 2, "hatchback-sports": 1, "suv-luxury": 1, "van": 1, "delivery": 1, "truck": 1}
+const SCOOTERS := [   # [車身, 上衣, 安全帽]
+	[Color(0.85, 0.85, 0.82), Color(0.25, 0.35, 0.6), Color(0.9, 0.9, 0.9)],
+	[Color(0.12, 0.12, 0.14), Color(0.75, 0.3, 0.25), Color(0.1, 0.1, 0.1)],
+	[Color(0.3, 0.45, 0.7), Color(0.85, 0.8, 0.55), Color(0.8, 0.2, 0.15)],
+]
+const MAJOR := ["trunk", "primary", "secondary", "tertiary"]
+const ACCEL := 2.5
+const BRAKE := 4.0         # 平常煞停用的減速度
+const HARD_BRAKE := 8.0
+const LOOK := 35.0         # 往前看多遠有沒有障礙
+const TURN_SPEED := 6.0
+const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
+const STUCK := 8.0         # 在路口內互卡超過這麼久就暫時忽略其他 NPC
+
+var npcs: Array = []
+var _map: LaneMap
+var _signals: SignalSystem
+var _lane: Array = []      # 每條車道：{curve, len, j0, j1, i, n, group, key, edge, major, start, start_dir, end, end_dir}
+var _next: Array = []      # 每條車道可接的車道：[{lane, turn}]，turn -1 左、0 直、1 右、2 迴轉
+var _ids := {}             # 車道 id -> 索引
+var _links := {}           # "a>b" -> 路口內的連接曲線
+var _nearby: Array = []    # 玩家附近的車道索引
+var _refresh := 0.0
+var _kinds: Array = []     # 車型：{mm, buf, half, scooter}
+var _car_pick: Array = []  # 依出現比例展開的車型索引
+var _scooter_kinds: Array = []
+
+
+func setup(m: LaneMap, signals: SignalSystem) -> void:
+	_map = m
+	_signals = signals
+	var by_start := {}
+	for i in m.lanes.size():
+		var d: Dictionary = m.data.lanes[i]
+		var pts: PackedVector2Array = m.lanes[i].center
+		var c := Curve2D.new()
+		c.bake_interval = 1.0
+		for p in pts:
+			c.add_point(p)
+		var n := pts.size()
+		var key: String = d.id.get_slice("_", 0)   # 路段＋方向，例如 e12f
+		_lane.append({"curve": c, "len": c.get_baked_length(), "j0": d.j0, "j1": d.j1, "i": int(d.i), "n": int(d.n),
+			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
+			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
+			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
+		_ids[d.id] = i
+		if not by_start.has(d.j0):
+			by_start[d.j0] = []
+		by_start[d.j0].append(i)
+	for i in _lane.size():
+		_next.append(_options(i, by_start))
+	for model in CAR_MODELS:
+		var mesh := VehicleVisuals.bake_car(load("res://assets/vehicles/%s.glb" % model))
+		var box := mesh.get_aabb()
+		for k in CAR_MODELS[model]:
+			_car_pick.append(_kinds.size())
+		_add_kind(mesh, Vector2(box.size.x / 2, box.size.z / 2), MAX_CARS, false)
+	for c in SCOOTERS:
+		_scooter_kinds.append(_kinds.size())
+		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2]), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
+
+
+func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
+	var buf := PackedFloat32Array()
+	buf.resize(count * 12)
+	_kinds.append({"mm": MeshUtil.multimesh(self, mesh, count), "buf": buf, "half": half, "scooter": scooter})
+
+
+## 一條車道到了終點能接哪些車道。每個去向只接一條：左轉接最左道、右轉接最右道、直行接同位置；
+## 只有最左道能左轉、最右道能右轉。路口找不到就接前方 30m 內的車道（匯入時略過的短路段），
+## 再沒有就是死巷，迴轉到對向。
+func _options(i: int, by_start: Dictionary) -> Array:
+	var l: Dictionary = _lane[i]
+	var cand: Array = by_start.get(l.j1, []).filter(func(k): return _lane[k].edge != l.edge)
+	if cand.is_empty():
+		for near_lane in _map.near("lanes", l.end - Vector2.ONE * 30, l.end + Vector2.ONE * 30):
+			var k: int = _ids[near_lane.id]
+			var o: Dictionary = _lane[k]
+			var v: Vector2 = o.start - l.end
+			if o.edge != l.edge and v.length() < 30 and v.dot(l.end_dir) > 0 and o.start_dir.dot(l.end_dir) > -0.3:
+				cand.append(k)
+	var by_key := {}
+	for k in cand:
+		if not by_key.has(_lane[k].key):
+			by_key[_lane[k].key] = []
+		by_key[_lane[k].key].append(k)
+	var allowed: Array = []
+	var all: Array = []
+	for key in by_key:
+		var ks: Array = by_key[key]
+		ks.sort_custom(func(a, b): return _lane[a].i < _lane[b].i)
+		var start_dir: Vector2 = _lane[ks[0]].start_dir
+		var ang := atan2(l.end_dir.cross(start_dir), l.end_dir.dot(start_dir))   # 正值＝右轉
+		var turn := 0 if absf(ang) < 0.6 else (1 if ang > 0 else -1)
+		var target: int = ks[0] if turn == -1 else (ks[-1] if turn == 1 else ks[mini(l.i, ks.size() - 1)])
+		var opt := {"lane": target, "turn": turn}
+		all.append(opt)
+		if l.n == 1 or turn == 0 or (turn == -1 and l.i == 0) or (turn == 1 and l.i == l.n - 1):
+			allowed.append(opt)
+	if not allowed.is_empty():
+		return allowed
+	if not all.is_empty():
+		return all
+	for k in by_start.get(l.j1, []):
+		if _lane[k].edge == l.edge and _lane[k].i == 0:
+			return [{"lane": k, "turn": 2}]
+	return []
+
+
+## 開局時一口氣在玩家周圍放滿車
+func fill(player_pos: Vector2) -> void:
+	_refresh_nearby(player_pos)
+	_spawn_some(player_pos, 15.0, 600)
+
+
+func _refresh_nearby(p: Vector2) -> void:
+	_nearby.clear()
+	for l in _map.near("lanes", p - Vector2.ONE * RANGE, p + Vector2.ONE * RANGE):
+		_nearby.append(_ids[l.id])
+
+
+func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
+	if _nearby.is_empty():
+		return
+	var cars := 0
+	for n in npcs:
+		cars += 0 if n.scooter else 1
+	var scooters := npcs.size() - cars
+	for a in attempts:
+		if cars >= MAX_CARS and scooters >= MAX_SCOOTERS:
+			return
+		var scooter := cars >= MAX_CARS or (scooters < MAX_SCOOTERS and randf() < 0.45)
+		var li: int = _nearby.pick_random()
+		var l: Dictionary = _lane[li]
+		if scooter and l.i != l.n - 1:   # 機車靠右行駛
+			continue
+		var s: float = randf() * l.len
+		var pos: Vector2 = l.curve.sample_baked(s)
+		var d := pos.distance_to(p)
+		if d < min_dist or d > RANGE - 20:
+			continue
+		if npcs.any(func(o): return o.pos.distance_to(pos) < 12.0):
+			continue
+		_spawn(li, s, scooter)
+		if scooter:
+			scooters += 1
+		else:
+			cars += 1
+
+
+func _spawn(lane: int, s: float, scooter: bool) -> void:
+	var l: Dictionary = _lane[lane]
+	var kind: int = _scooter_kinds.pick_random() if scooter else _car_pick.pick_random()
+	var vmax: float = (randf_range(11.0, 14.0) if l.major else randf_range(7.0, 9.5)) * (0.9 if scooter else 1.0)
+	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": 0.9 if scooter else 0.0,
+		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
+		"speed": vmax * 0.7, "vmax": vmax, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
+		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP}
+	_choose(n)
+	_place(n)
+	npcs.append(n)
+
+
+func _choose(n: Dictionary) -> void:
+	var opts: Array = _next[n.lane]
+	if n.scooter:   # 兩段式左轉還沒做，機車先不左轉
+		var no_left := opts.filter(func(o): return o.turn != -1)
+		if not no_left.is_empty():
+			opts = no_left
+	if opts.is_empty():
+		n.next = -1
+		return
+	var o: Dictionary = opts.pick_random()
+	n.next = o.lane
+	n.next_turn = o.turn
+
+
+func _place(n: Dictionary) -> void:
+	var c: Curve2D = n.curve
+	var s: float = n.s
+	var p := c.sample_baked(s)
+	var d := c.sample_baked(s + 1.0) - p if s + 1.0 <= n.len else p - c.sample_baked(s - 1.0)
+	if d.length() > 0.01:
+		n.dir = d.normalized()
+	n.pos = p + Vector2(-n.dir.y, n.dir.x) * n.side
+
+
+## player：{pos, dir, half}；peds：行人位置
+func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
+	_refresh -= dt
+	if _refresh <= 0.0:
+		_refresh = 1.0
+		_refresh_nearby(player.pos)
+	_spawn_some(player.pos, SPAWN_MIN, 4)
+	# 障礙物：[位置, 半寬半長, NPC 本身或 null]；前 npcs.size() 筆與 npcs 同順序
+	var obs: Array = []
+	for n in npcs:
+		obs.append([n.pos, n.half, n])
+	obs.append([player.pos, player.half, null])
+	for p in peds:
+		obs.append([p, Vector2(0.3, 0.3), null])
+	for i in range(npcs.size() - 1, -1, -1):
+		var n: Dictionary = npcs[i]
+		if n.pos.distance_to(player.pos) > RANGE:
+			npcs.remove_at(i)
+			continue
+		n.scan -= dt
+		if n.scan <= 0.0:
+			n.scan = SCAN
+			n.want = _target_speed(n, i, obs)
+		n.ghost = maxf(0.0, n.ghost - dt)
+		if n.jam and n.speed < 0.3:
+			n.wait += dt
+			if n.wait > STUCK:
+				n.ghost = 3.0
+				n.wait = 0.0
+		else:
+			n.wait = 0.0
+		if n.speed < n.want:
+			n.speed = minf(n.want, n.speed + ACCEL * dt)
+		else:
+			n.speed = maxf(n.want, n.speed - HARD_BRAKE * dt)
+		n.s += n.speed * dt
+		if not _advance(n):
+			npcs.remove_at(i)
+			continue
+		_place(n)
+	_draw()
+
+
+## 這一刻想開多快：速限、轉彎、號誌、前方障礙取最小
+func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
+	var want: float = n.vmax
+	n.jam = false
+	if n.link:
+		if n.turn != 0:
+			want = minf(want, TURN_SPEED)
+	else:
+		var left: float = n.len - n.s
+		if n.next_turn != 0:
+			want = minf(want, sqrt(TURN_SPEED * TURN_SPEED + 2.0 * BRAKE * left))
+		var group: String = _lane[n.lane].group
+		if group != "":
+			var st := _signals.state(group)
+			# 黃燈：煞得住就停，太近就過
+			if st == "R" or (st == "Y" and left > n.speed * n.speed / (2.0 * BRAKE) + 2.0):
+				want = minf(want, _stop_speed(left - 1.0))
+	var right := Vector2(-n.dir.y, n.dir.x)
+	for j in obs.size():
+		if j == me:
+			continue
+		var o: Array = obs[j]
+		var other = o[2]
+		if other != null and n.ghost > 0.0 and other.link:   # 互卡時只忽略路口內的車，不穿過排隊的車
+			continue
+		if n.link and other != null and other.link and other.next == n.next:
+			# 匯入同一條車道：離匯入點遠的讓近的
+			var mine: float = n.len - n.s
+			var theirs: float = other.len - other.s
+			if theirs < mine:
+				var v_merge := _stop_speed(mine - theirs - n.half.y - other.half.y - 1.0)
+				if v_merge < want:
+					want = v_merge
+					n.jam = true
+			continue
+		var rel: Vector2 = o[0] - n.pos
+		var along := rel.dot(n.dir)
+		if along <= 0.0 or along > LOOK:
+			continue
+		if absf(rel.dot(right)) > n.half.x + o[1].x + 0.3:
+			continue
+		var v := _stop_speed(along - n.half.y - o[1].y - 2.0)
+		if v < want:
+			want = v
+			n.jam = other != null and (n.link or other.link)   # 路口內互卡才算，紅燈前排隊不算
+	return want
+
+
+static func _stop_speed(dist: float) -> float:
+	return sqrt(2.0 * BRAKE * maxf(dist, 0.0))
+
+
+## 走到車道或路口連接曲線的盡頭就換到下一段；沒有下一段回傳 false（回收）
+func _advance(n: Dictionary) -> bool:
+	while n.s > n.len:
+		n.s -= n.len
+		if n.link:
+			n.link = false
+			n.lane = n.next
+			n.curve = _lane[n.lane].curve
+			n.len = _lane[n.lane].len
+			_choose(n)
+		else:
+			if n.next == -1:
+				return false
+			n.link = true
+			n.turn = n.next_turn
+			n.curve = _link(n.lane, n.next)
+			n.len = n.curve.get_baked_length()
+	return true
+
+
+func _link(a: int, b: int) -> Curve2D:
+	var key := "%d>%d" % [a, b]
+	if not _links.has(key):
+		var la: Dictionary = _lane[a]
+		var lb: Dictionary = _lane[b]
+		var k: float = la.end.distance_to(lb.start) * 0.45
+		var c := Curve2D.new()
+		c.bake_interval = 1.0
+		c.add_point(la.end, Vector2.ZERO, la.end_dir * k)
+		c.add_point(lb.start, -lb.start_dir * k, Vector2.ZERO)
+		_links[key] = c
+	return _links[key]
+
+
+func _draw() -> void:
+	var counts := []
+	counts.resize(_kinds.size())
+	counts.fill(0)
+	for n in npcs:
+		var k: Dictionary = _kinds[n.kind]
+		var c: int = counts[n.kind]
+		if c >= k.mm.instance_count:
+			continue
+		var yaw := atan2(-n.dir.x, -n.dir.y)
+		MeshUtil.mm_put(k.buf, c, Transform3D(Basis(Vector3.UP, yaw), Vector3(n.pos.x, 0, n.pos.y)))
+		counts[n.kind] = c + 1
+	for i in _kinds.size():
+		_kinds[i].mm.buffer = _kinds[i].buf
+		_kinds[i].mm.visible_instance_count = counts[i]
+
+
+## 玩家車身（中心、車頭方向、半寬半長）是否撞到任何 NPC 車
+func hit(c: Vector2, f: Vector2, h: Vector2) -> bool:
+	return npcs.any(func(n): return Geom.obb_overlap(c, f, h, n.pos, n.dir, n.half))
+
+
+## 重播用：目前畫面上所有 NPC 車的位置
+func snapshot() -> Array:
+	return _kinds.map(func(k): return [k.mm.visible_instance_count, k.buf.duplicate()])
+
+
+func show_snapshot(snap: Array) -> void:
+	for i in _kinds.size():
+		_kinds[i].mm.buffer = snap[i][1]
+		_kinds[i].mm.visible_instance_count = snap[i][0]

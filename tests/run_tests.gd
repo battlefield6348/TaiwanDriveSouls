@@ -20,6 +20,7 @@ func _initialize() -> void:
 	test_rules()
 	test_signals()
 	test_daan_map()
+	test_traffic()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -41,6 +42,11 @@ func test_geom() -> void:
 	check(is_equal_approx(Geom.dist_to_polyline(poly, Vector2(3, -5)), 3.0), "點到多段線距離")
 	check(Geom.forward_of(0).is_equal_approx(Vector2(0, -1)), "yaw 0 朝北")
 	check(Geom.forward_of(PI / 2).is_equal_approx(Vector2(-1, 0)), "yaw +90° 朝西（左轉）")
+	var up := Vector2(0, -1)
+	var car := Vector2(0.9, 2.25)
+	check(Geom.obb_overlap(Vector2.ZERO, up, car, Vector2(1.5, 0), up, car), "並排間距 1.5m 的兩車應重疊")
+	check(not Geom.obb_overlap(Vector2.ZERO, up, car, Vector2(2.0, 0), up, car), "並排間距 2m 的兩車不重疊")
+	check(Geom.obb_overlap(Vector2.ZERO, up, car, Vector2(0, -2.6), Vector2(1, 0), car), "前方橫向車輛應重疊")
 
 
 func test_controls() -> void:
@@ -264,3 +270,72 @@ func test_daan_map() -> void:
 	var brute := m.lines.filter(func(x): return Geom.polyline_crossing(x.pts, p1, p2) >= 0).size()
 	var indexed := m.near("lines", p1, p2).filter(func(x): return Geom.polyline_crossing(x.pts, p1, p2) >= 0).size()
 	check(brute >= 1 and brute == indexed, "空間索引應找到所有穿越的標線（暴力 %d、索引 %d）" % [brute, indexed])
+
+
+# ---------- NPC ----------
+
+func test_traffic() -> void:
+	var m := LaneMap.load_json("res://maps/daan.json")
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var bad_left := 0
+	var stuck := 0
+	for i in t._lane.size():
+		var l: Dictionary = t._lane[i]
+		if t._next[i].is_empty():
+			stuck += 1
+		for o in t._next[i]:
+			if o.turn == -1 and l.i != 0 and t._next[i].any(func(x): return x.turn == 0):
+				bad_left += 1
+	check(bad_left == 0, "只有最左車道能左轉（違反 %d 筆）" % bad_left)
+	check(stuck < t._lane.size() * 0.05, "接不到下一條車道的應少於 5%%（%d 條）" % stuck)
+	var s: Dictionary = m.data.spawn
+	var me := {"pos": Vector2(s.pos[0], s.pos[1]), "dir": Geom.forward_of(s.yaw), "half": Vector2(0.9, 2.25)}
+	t.fill(me.pos)
+	check(t.npcs.size() >= 40, "開局應在玩家周圍放滿 NPC（得到 %d）" % t.npcs.size())
+	var red_runs := 0
+	var overlaps := 0
+	var odo := 0.0
+	for f in 1200:   # 20 秒
+		sig.clock += 1.0 / 60
+		t.step(1.0 / 60, me, PackedVector2Array())
+		for n in t.npcs:
+			odo += n.speed / 60
+		for n in t.npcs:
+			var g: String = t._lane[n.lane].group
+			if n.link and n.s < n.speed / 60 + 0.01 and g != "" and sig.state(g) == "R":
+				red_runs += 1
+		if f % 30 == 0:
+			for a in t.npcs.size():
+				for b in range(a + 1, t.npcs.size()):
+					var x: Dictionary = t.npcs[a]
+					var y: Dictionary = t.npcs[b]
+					if x.lane == y.lane and not x.link and not y.link and Geom.obb_overlap(x.pos, x.dir, x.half, y.pos, y.dir, y.half):
+						overlaps += 1
+						print("重疊：", f, " ", x.s, "/", y.s, " ghost ", x.ghost, "/", y.ghost, " speed ", x.speed, "/", y.speed, " scooter ", x.scooter, "/", y.scooter)
+	var avg := odo / 20.0 / t.npcs.size()
+	check(avg > 3.0, "NPC 平均車速應超過 3m/s（得到 %.1f）" % avg)
+	check(red_runs <= 1, "NPC 不應闖紅燈（%d 次）" % red_runs)
+	check(overlaps == 0, "同車道 NPC 不應重疊（%d 次）" % overlaps)
+	t.free()
+	sig.free()
+	# 行人穿越某條路時，那條路上的車必須是紅燈：行人群組不能等於最近停止線的群組
+	var same := 0
+	for x in m.data.crosswalks:
+		var a := Vector2(x.a[0], x.a[1])
+		var b := Vector2(x.b[0], x.b[1])
+		var mid := (a + b) / 2
+		var best: Dictionary = {}
+		var bd := 1e9
+		for st in m.near("stops", mid - Vector2.ONE * 15, mid + Vector2.ONE * 15):
+			if absf(st.dir.dot((b - a).normalized())) > 0.5:   # 只看會開過這條穿越道的車流
+				continue
+			var d := mid.distance_to((st.a + st.b) / 2)
+			if d < bd:
+				bd = d
+				best = st
+		if not best.is_empty() and bd < 12.0 and best.group == x.walk:
+			same += 1
+	check(same == 0, "行人綠燈時，被穿越道路的車流不可同時綠燈（%d 處衝突）" % same)

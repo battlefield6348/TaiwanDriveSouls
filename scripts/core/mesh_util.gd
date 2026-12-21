@@ -91,3 +91,36 @@ static func solid_box(parent: Node, size: Vector3, pos: Vector3, color: Color) -
 	cs.shape = shape
 	body.add_child(cs)
 	return body
+
+
+## 大量同款物件（NPC）用：建立 MultiMesh，資料由呼叫端自己維護的 buffer 一次上傳
+static func multimesh(parent: Node3D, mesh: Mesh, count: int, colors := false) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = colors
+	mm.mesh = mesh
+	mm.instance_count = count
+	mm.visible_instance_count = 0
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	parent.add_child(mi)
+	return mm
+
+
+## 把第 i 個物件的變換（與顏色）寫進 MultiMesh buffer；格式見 MultiMesh.buffer 說明
+static func mm_put(buf: PackedFloat32Array, i: int, xf: Transform3D, color = null) -> void:
+	var k := i * (12 if color == null else 16)
+	var b := xf.basis
+	buf[k] = b.x.x; buf[k + 1] = b.y.x; buf[k + 2] = b.z.x; buf[k + 3] = xf.origin.x
+	buf[k + 4] = b.x.y; buf[k + 5] = b.y.y; buf[k + 6] = b.z.y; buf[k + 7] = xf.origin.y
+	buf[k + 8] = b.x.z; buf[k + 9] = b.y.z; buf[k + 10] = b.z.z; buf[k + 11] = xf.origin.z
+	if color != null:
+		buf[k + 12] = color.r; buf[k + 13] = color.g; buf[k + 14] = color.b; buf[k + 15] = color.a
+
+
+## 頂點色材質（合併網格各部位不同色、或 MultiMesh 每個物件換色）
+static func vertex_color_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.85
+	return m

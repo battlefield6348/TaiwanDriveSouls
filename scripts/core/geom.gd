@@ -47,3 +47,14 @@ static func to_pts(arr: Array) -> PackedVector2Array:
 	for p in arr:
 		out.append(Vector2(p[0], p[1]))
 	return out
+
+
+## 兩個有方向的矩形（中心、車頭方向、半寬半長）是否重疊：分離軸檢查四個軸
+static func obb_overlap(c1: Vector2, f1: Vector2, h1: Vector2, c2: Vector2, f2: Vector2, h2: Vector2) -> bool:
+	var d := c2 - c1
+	for axis in [f1, Vector2(-f1.y, f1.x), f2, Vector2(-f2.y, f2.x)]:
+		var r1 := h1.x * absf(axis.dot(Vector2(-f1.y, f1.x))) + h1.y * absf(axis.dot(f1))
+		var r2 := h2.x * absf(axis.dot(Vector2(-f2.y, f2.x))) + h2.y * absf(axis.dot(f2))
+		if absf(d.dot(axis)) > r1 + r2:
+			return false
+	return true

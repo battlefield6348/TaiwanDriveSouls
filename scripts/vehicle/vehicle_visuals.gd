@@ -82,6 +82,59 @@ func _car(p: Node3D, interior: bool) -> void:
 		_cabin(p)
 
 
+## NPC 用：把 Kenney 車型（車身＋四輪）烘成單一網格，比例與玩家車相同，給 MultiMesh 一次畫完
+static func bake_car(scene: PackedScene) -> ArrayMesh:
+	var model: Node3D = scene.instantiate()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var turn := Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)   # 模型車頭朝 +z，轉成 -z
+	var mat: Material
+	for n in model.get_children():
+		if not n is MeshInstance3D:
+			continue
+		var xf: Transform3D
+		if n.name in ["wheel-front-left", "wheel-front-right", "wheel-back-left", "wheel-back-right"]:
+			var pos := Vector3(n.position.x * BODY_SCALE.x * 1.12, WHEEL_R, n.position.z * BODY_SCALE.z * 1.12)
+			xf = Transform3D(n.basis.scaled(Vector3.ONE * WHEEL_R / 0.3), pos)
+		else:
+			xf = Transform3D(Basis.from_scale(BODY_SCALE), Vector3.ZERO) * n.transform
+		for i in n.mesh.get_surface_count():
+			st.append_from(n.mesh, i, turn * xf)
+			mat = n.mesh.surface_get_material(i)
+	model.free()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, mat)
+	return mesh
+
+
+## NPC 機車連騎士（戴安全帽），合併成單一頂點色網格
+static func bake_scooter(paint: Color, shirt: Color, helmet: Color) -> ArrayMesh:
+	var dark := Color(0.08, 0.08, 0.09)
+	var pants := Color(0.18, 0.2, 0.28)
+	var parts := [
+		[Vector3(0.12, 0.42, 0.42), Vector3(0, 0.21, -0.62), dark],    # 前輪
+		[Vector3(0.12, 0.42, 0.42), Vector3(0, 0.21, 0.6), dark],      # 後輪
+		[Vector3(0.55, 0.42, 1.45), Vector3(0, 0.5, 0.05), paint],     # 車身
+		[Vector3(0.42, 0.1, 0.7), Vector3(0, 0.76, 0.32), dark],       # 座墊
+		[Vector3(0.5, 0.6, 0.12), Vector3(0, 0.82, -0.62), paint],     # 前擋
+		[Vector3(0.66, 0.05, 0.05), Vector3(0, 1.08, -0.55), dark],    # 把手
+		[Vector3(0.36, 0.16, 0.5), Vector3(0, 0.9, 0.12), pants],      # 大腿
+		[Vector3(0.34, 0.4, 0.14), Vector3(0, 0.65, -0.18), pants],    # 小腿
+		[Vector3(0.38, 0.55, 0.24), Vector3(0, 1.25, 0.3), shirt],     # 軀幹
+		[Vector3(0.09, 0.09, 0.6), Vector3(-0.22, 1.25, -0.1), shirt], # 左手
+		[Vector3(0.09, 0.09, 0.6), Vector3(0.22, 1.25, -0.1), shirt],  # 右手
+		[Vector3(0.28, 0.28, 0.3), Vector3(0, 1.68, 0.28), helmet],    # 安全帽
+	]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for p in parts:
+		st.set_color(p[2])
+		MeshUtil.add_box(st, p[0], Transform3D(Basis(), p[1]))
+	var mesh := st.commit()
+	mesh.surface_set_material(0, MeshUtil.vertex_color_mat())
+	return mesh
+
+
 ## 只留窗沿以下的車身（模型座標 y 0.66 ≈ 實際高度 0.9m）
 static func _below_beltline(mesh: Mesh) -> ArrayMesh:
 	if _lower_body:
