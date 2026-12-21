@@ -41,6 +41,8 @@ godot --path . --script res://tests/screenshot.gd -- <資料夾>    # 截圖（�
 
 中文字型為思源黑體 Noto Sans TC，採 SIL Open Font License 1.1（見 `fonts/OFL.txt`）。
 
+汽車外觀為 Kenney「Car Kit」轎車模型（www.kenney.nl），採 CC0 1.0（見 `assets/vehicles/LICENSE-kenney-car-kit.txt`）。
+
 地圖資料：
 - © OpenStreetMap contributors，採 Open Database License 1.0（https://www.openstreetmap.org/copyright）。
 - 臺北市政府交通局「臺北市路口號誌時制計畫」，依政府資料開放授權條款第 1 版釋出（https://data.gov.tw/license）。
