@@ -23,7 +23,8 @@ const Y_LINE := 0.03
 const MAX_PIECE := 25.0   # 長線段切短，才不會整段落在遠處的塊裡被剔除
 
 
-static func build(root: Node3D, m: LaneMap) -> void:
+static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
+	await progress.call("鋪設道路", 2)
 	var g: Array = m.data.ground
 	var body := MeshUtil.solid_box(root, Vector3(g[2] - g[0], 1, g[3] - g[1]), Vector3((g[0] + g[2]) / 2, -0.5, (g[1] + g[3]) / 2), SIDEWALK)
 	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以畫面改用細分過的平面
@@ -37,29 +38,41 @@ static func build(root: Node3D, m: LaneMap) -> void:
 	ground.material_override = _paving_mat()
 	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var asphalt := TiledMesh.new()
-	for r in m.data.roads:
+	for index in m.data.roads.size():
+		if index > 0 and index % 1024 == 0:
+			await progress.call("鋪設道路", 2, float(index) / m.data.roads.size())
+		var r: Dictionary = m.data.roads[index]
 		var pts := Geom.to_pts(r.pts)
 		_strip(asphalt, _offset(pts, -r.wl), _offset(pts, r.wr), Y_ROAD)
 	for j in m.data.junctions:
 		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.r, Y_ROAD + 0.002)
 	asphalt.commit(root, _asphalt_mat())
 
+	await progress.call("繪製路面標線", 3)
 	var white := TiledMesh.new()
 	var yellow := TiledMesh.new()
-	for p in m.data.paints:
+	for index in m.data.paints.size():
+		if index > 0 and index % 1024 == 0:
+			await progress.call("繪製路面標線", 3, float(index) / m.data.paints.size() * 0.6)
+		var p: Dictionary = m.data.paints[index]
 		var c := Vector2(p.center[0], p.center[1])
 		var along := Vector2(sin(p.yaw), cos(p.yaw))   # 區域 z 軸
 		var across := Vector2(along.y, -along.x)
 		var hw: Vector2 = across * p.size[0] / 2
 		var hl: Vector2 = along * p.size[1] / 2
 		MeshUtil.add_ground_quad(white.at(c), c - hw - hl, c + hw - hl, c + hw + hl, c - hw + hl, Y_PAINT)
-	for l in m.lines:
-		_line(white, yellow, l)
+	for index in m.lines.size():
+		if index % 1024 == 0:
+			await progress.call("繪製路面標線", 3, 0.6 + 0.4 * index / m.lines.size())
+		_line(white, yellow, m.lines[index])
 	white.commit(root, _flat_mat(WHITE))
 	yellow.commit(root, _flat_mat(YELLOW))
 
-	_curbs(root, m.data.curbs)
+	await progress.call("建置人行道", 4)
+	await _curbs(root, m.data.curbs, progress)
+	await progress.call("配置行道樹與路燈", 5)
 	_props(root, m.data.curbs)
+	await progress.call("安裝道路標誌", 6)
 	preload("res://scripts/world/road_signs.gd").new().build(root, m)
 	_buildings(root, m.data.buildings)
 
@@ -106,10 +119,13 @@ static func _asphalt_mat() -> StandardMaterial3D:
 
 
 ## 路緣：人行道在行進方向右側，路緣石往右側蓋；另做一道隱形牆擋車
-static func _curbs(root: Node3D, curbs: Array) -> void:
+static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 	var tiles := TiledMesh.new()
 	var walls := PackedVector3Array()
-	for c in curbs:
+	for index in curbs.size():
+		if index > 0 and index % 1024 == 0:
+			await progress.call("建置人行道", 4, float(index) / curbs.size())
+		var c: Dictionary = curbs[index]
 		var inner := _densify(Geom.to_pts(c.pts))
 		var outer := _offset(inner, CURB_W)
 		_strip(tiles, inner, outer, CURB_H)

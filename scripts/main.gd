@@ -27,6 +27,8 @@ var _preview: Camera3D
 var _ended := false
 var _loading := CanvasLayer.new()
 var _stage := Label.new()
+var _loading_title := "台灣駕駛魂"
+var _progress := ProgressBar.new()
 signal menu_ready
 signal driving_ready
 
@@ -44,26 +46,42 @@ func _ready() -> void:
 	_stage.add_theme_font_size_override("font_size", 30)
 	_stage.add_theme_color_override("font_color", Color("74e5ce"))
 	bg.add_child(_stage)
-	await _show_stage("讀取地圖")
+	_progress.set_anchors_preset(Control.PRESET_CENTER)
+	_progress.offset_left = -230
+	_progress.offset_top = 88
+	_progress.size = Vector2(460, 12)
+	_progress.show_percentage = false
+	_progress.step = 0.01
+	_progress.max_value = 8
+	for part in ["background", "fill"]:
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color("203b4e") if part == "background" else Color("74e5ce")
+		style.set_corner_radius_all(6)
+		_progress.add_theme_stylebox_override(part, style)
+	bg.add_child(_progress)
+	await _show_stage("讀取地圖", 1)
 	_build_environment()
 	map = LaneMap.load_json(MAPS[map_index])
 	rules_data = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
-	await _show_stage("建立街道與號誌")
-	MapBuilder.build(self, map)
+	await MapBuilder.build(self, map, _show_stage)
+	await _show_stage("設定交通號誌", 7)
 	signals = SignalSystem.new()
 	add_child(signals)
 	signals.setup(map.data.signals)
 	_show_menu()
-	await _show_stage("準備街景預覽")
+	await _show_stage("準備街景預覽", 8)
+	_progress.value = _progress.max_value
 	_loading.hide()
 	menu_ready.emit()
 
 
-func _show_stage(message: String) -> void:
+func _show_stage(message: String, step: int, fraction := 0.0) -> void:
 	_loading.show()
-	_stage.text = "台灣駕駛魂\n\n%s中…" % message
+	_progress.value = step - 1 + fraction
+	_stage.text = "%s\n\n%d / %d　%s中…" % [_loading_title, step, _progress.max_value, message]
 	# process_frame 在繪製之前觸發，跨兩次確保至少呈現一幀。
-	await get_tree().process_frame
+	if fraction == 0.0:
+		await get_tree().process_frame
 	await get_tree().process_frame
 
 
@@ -178,9 +196,17 @@ func _unhandled_input(e: InputEvent) -> void:
 func spawn(kind: String) -> void:
 	if _loading.visible or vehicle:
 		return
+	_loading_title = "已選擇汽車" if kind == "car" else "已選擇機車"
+	if OS.has_feature("web"):
+		# 讓瀏覽器合成器在 WebGL 忙碌時仍能顯示動態回饋。
+		JavaScriptBridge.get_interface("document").body.setAttribute("data-driving", _loading_title)
 	_chooser.hide()
+	get_viewport().disable_3d = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	await _show_stage("準備汽車" if kind == "car" else "準備機車")
+	var has_traffic: bool = map.data.lanes[0].has("j1")
+	_progress.max_value = 5 if has_traffic else 3
+	# 完成選車，下一步才建立車輛。
+	await _show_stage("載入車輛與儀表", 2)
 	_chooser.queue_free()
 	_preview.clear_current()
 	_preview.queue_free()
@@ -196,19 +222,26 @@ func spawn(kind: String) -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup_map(map.data.roads, vehicle)
-	if map.data.lanes[0].has("j1"):   # 有車道連接資料的地圖才放 NPC
-		await _show_stage("建立行人與車流")
+	if has_traffic:   # 有車道連接資料的地圖才放 NPC
+		await _show_stage("建立行人", 3)
 		crowd = Crowd.new()
 		add_child(crowd)
 		crowd.setup(map, signals)
 		crowd.fill(Geom.v2(vehicle.global_position))
+		await _show_stage("建立車流", 4)
 		traffic = Traffic.new()
 		add_child(traffic)
 		traffic.setup(map, signals)
 		traffic.fill(Geom.v2(vehicle.global_position))
-	await _show_stage("準備駕駛視角")
+	await _show_stage("準備駕駛視角", int(_progress.max_value))
+	get_viewport().disable_3d = false
+	if DisplayServer.get_name() != "headless":
+		await RenderingServer.frame_post_draw
 	vehicle.process_mode = Node.PROCESS_MODE_INHERIT
+	_progress.value = _progress.max_value
 	_loading.hide()
+	if OS.has_feature("web"):
+		JavaScriptBridge.get_interface("document").body.removeAttribute("data-driving")
 	driving_ready.emit()
 
 

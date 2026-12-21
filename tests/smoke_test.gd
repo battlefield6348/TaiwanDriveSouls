@@ -15,16 +15,23 @@ func _initialize() -> void:
 	load("res://scripts/main.gd").map_index = load("res://scripts/main.gd").TEST_MAP
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
+	var steps := []
+	main._progress.value_changed.connect(func(value): steps.append(value))
 	await main.menu_ready
+	check(steps.size() >= 8 and steps.back() == 8, "地圖載入應持續回報進度直到完成")
+	for i in range(1, steps.size()):
+		check(steps[i] >= steps[i-1], "讀取進度不可倒退")
 	check(main.find_children("*", "Label3D", true, false).size() == 4, "測試路口四個方向應有跨路牌")
 	check(main._preview.current, "選車時顯示地圖預覽")
 	main._chooser.find_children("*", "Button", true, false)[0].pressed.emit()
 	check(main._loading.visible and main.vehicle == null, "先顯示讀取頁再建立車輛")
+	check(main._stage.text.contains("汽車") and main._progress.value > 0, "選車當下須確認車種並顯示進度")
+	check(root.disable_3d, "讀取頁應暫停街景繪製")
 	main.spawn("scooter")
 	await main.driving_ready
 	check(not main._loading.visible and main.vehicle.kind == "car", "讀取中不可重複選車")
 	var v: Vehicle = main.vehicle
-	check(v.cam.current, "選車後切回駕駛視角")
+	check(not root.disable_3d and v.cam.current, "選車後切回駕駛視角")
 	v.speed = -2.0
 	main.hud.show_state(v, {})
 	check(main.hud._label.text.contains("倒車"), "倒退時應標示倒車")
