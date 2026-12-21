@@ -69,6 +69,7 @@ UA = {"User-Agent": "TaiwanDriveSouls-map-import/0.1"}
 
 def fetch(refresh: bool) -> None:
     RAW.mkdir(exist_ok=True)
+    (RAW / ".gdignore").touch()   # 原始資料只給匯入工具用，Godot 不要匯入（CSV 會被當成翻譯檔）
     osm = RAW / "osm_daan.json"
     if refresh or not osm.exists():
         print("下載 OSM（Overpass）…")
