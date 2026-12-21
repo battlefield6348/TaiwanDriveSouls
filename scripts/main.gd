@@ -54,12 +54,23 @@ func _build_environment() -> void:
 	env.environment.background_mode = Environment.BG_SKY
 	env.environment.sky = Sky.new()
 	env.environment.sky.sky_material = ProceduralSkyMaterial.new()
-	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR   # 相容渲染器用天空環境光會整片泛白
+	env.environment.ambient_light_color = Color(0.62, 0.66, 0.72)
+	env.environment.ambient_light_energy = 0.35
 	env.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.environment.fog_enabled = true   # 遠景淡出，也藏住地圖邊緣
+	env.environment.fog_light_color = Color(0.72, 0.78, 0.86)
+	env.environment.fog_mode = Environment.FOG_MODE_DEPTH   # 近處不受霧影響，只淡出遠景
+	env.environment.fog_density = 1.0
+	env.environment.fog_depth_begin = 120.0
+	env.environment.fog_depth_end = 600.0
+	env.environment.fog_sky_affect = 0.0
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 35, 0)
+	sun.light_energy = 0.6   # 相容渲染器較亮，預設 1.0 會讓淺色地面過曝
 	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 90.0
 	add_child(sun)
 
 
