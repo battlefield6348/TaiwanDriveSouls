@@ -9,6 +9,12 @@ const WHITE := Color(1, 0.97, 0.9)
 const BLUE_WHITE := Color(0.85, 0.92, 1)
 
 const SEDAN := preload("res://assets/vehicles/sedan.glb")
+## 車內儀表板、前座、方向盤、踏板取自 CC0 模型（assets/vehicles/interior/LICENSE-red-suv.txt），
+## 模型車頭朝 +z、尺寸偏小，轉 180° 放大後對齊自己的車艙
+const SUV_INTERIOR := preload("res://assets/vehicles/interior/suv_interior.glb")
+static var suv_xf := Transform3D(Basis(Vector3.UP, PI) * Basis.from_scale(Vector3.ONE * 1.25), Vector3(0, -0.17, -0.18))
+const SEATS_BACK := 0.32   # 模型前座離儀表板太近（眼睛會在椅背裡），座椅另外往後移（模型座標）
+const WHEEL_BACK := 0.1    # 方向盤往駕駛拉近（模型座標）
 const BODY_SCALE := Vector3(1.2, 1.115, 1.765)
 const WHEEL_R := 0.34
 const PAINT := Color(0.88, 0.37, 0.27)   # 對照 Kenney 色票的車身紅
@@ -17,11 +23,12 @@ const LINER := Color(0.6, 0.58, 0.55)
 const CARPET := Color(0.13, 0.13, 0.14)
 const TRIM := Color(0.2, 0.2, 0.21)
 const DOOR := Color(0.27, 0.27, 0.28)
-const DASH := Color(0.24, 0.23, 0.22)
-const DASH_TOP := Color(0.16, 0.16, 0.17)
 const SEAT := Color(0.3, 0.29, 0.28)
 
 static var _lower_body: ArrayMesh
+static var _cabin_parts := {}   # "dash"/"seats" -> ArrayMesh
+const CUT_TOP := 0.95
+const CUT_SEATS := 0.2   # 模型 z 大於此為儀表板區，小於為前座區
 static var _interior_mats := {}
 
 var lamps := {}   # 名稱 -> [StandardMaterial3D]
@@ -260,24 +267,8 @@ func _cabin(p: Node3D) -> void:
 		_ibox(p, Vector3(0.1, 0.05, 0.6), Vector3(sx * 0.79, 0.74, 0.1), TRIM)           # 扶手
 		_ibox(p, Vector3(0.08, 0.03, 1.95), Vector3(sx * 0.82, 0.885, 0.0), TRIM)        # 窗沿
 	_ibox(p, Vector3(1.5, 0.3, 0.12), Vector3(0, 0.82, 1.3), CARPET)                   # 後擋風玻璃下方置物板
-	# 儀表板
-	_ibox(p, Vector3(1.64, 0.3, 0.46), Vector3(0, 0.72, -0.82), DASH)
-	_ibox(p, Vector3(1.78, 0.05, 0.34), Vector3(0, 0.88, -0.88), DASH_TOP)                  # 儀表板上緣蓋到兩側翼子板
-	_ibox(p, Vector3(0.48, 0.03, 0.2), Vector3(-0.37, 0.99, -0.66), DASH_TOP)           # 儀表遮光罩
-	_ibox(p, Vector3(0.2, 0.36, 0.5), Vector3(0, 0.5, -0.45), DASH)                    # 中央控制台
-	_ibox(p, Vector3(0.18, 0.1, 0.7), Vector3(0, 0.6, 0.25), TRIM)                     # 中央扶手
-	_ibox(p, Vector3(0.3, 0.16, 0.02), Vector3(0.05, 0.74, -0.59), Color(0.05, 0.06, 0.08))  # 中控螢幕
-	var silver := Color("9aa7ad")
-	_ibox(p, Vector3(0.93, 0.009, 0.012), Vector3(0.32, 0.85, -0.587), silver)
-	for x in [-0.66, 0.32, 0.68]:
-		_ibox(p, Vector3(0.15, 0.065, 0.015), Vector3(x, 0.79, -0.587), CARPET)
-		for y in [0.78, 0.8]:
-			_ibox(p, Vector3(0.14, 0.005, 0.01), Vector3(x, y, -0.578), silver)
+	_suv_interior(p)
 	_cluster(p)
-	_steering(p)
-	# 座椅：副駕看得到，駕駛座在視線後方只做椅背邊
-	_seat(p, Vector3(0.4, 0, 0.35))
-	_seat(p, Vector3(-0.37, 0, 0.35))
 	_ibox(p, Vector3(1.4, 0.18, 0.5), Vector3(0, 0.5, 1.0), SEAT)                       # 後座
 	_ibox(p, Vector3(1.4, 0.45, 0.12), Vector3(0, 0.8, 1.2), SEAT)
 
@@ -288,17 +279,68 @@ func _beam(p: Node3D, a: Vector3, b: Vector3, thick: float, color: Color) -> voi
 	m.look_at_from_position((a + b) / 2, b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.FORWARD)
 
 
-func _seat(p: Node3D, at: Vector3) -> void:
-	_ibox(p, Vector3(0.5, 0.14, 0.5), at + Vector3(0, 0.5, 0), SEAT)
-	var back := _ibox(p, Vector3(0.5, 0.62, 0.12), at + Vector3(0, 0.86, 0.3), SEAT)
-	back.rotation.x = 0.2
-	_ibox(p, Vector3(0.26, 0.16, 0.1), at + Vector3(0, 1.28, 0.38), SEAT)              # 頭枕
+## 模型的儀表板、前座、中央通道、方向盤與踏板；車頂、門板、柱子用自己的車艙
+func _suv_interior(p: Node3D) -> void:
+	var src: Node3D = SUV_INTERIOR.instantiate()
+	var root := Node3D.new()
+	root.transform = suv_xf
+	p.add_child(root)
+	var cabin: Mesh = (src.get_node("Interior") as MeshInstance3D).mesh
+	_suv_part(root, _cut_cabin(cabin, "dash"), Transform3D())
+	_suv_part(root, _cut_cabin(cabin, "seats"), Transform3D(Basis(), Vector3(0, 0, -SEATS_BACK)))
+	for n in ["Brake", "Throttle", "Shifter"]:
+		var part: MeshInstance3D = src.get_node(n)
+		_suv_part(root, part.mesh, part.transform)
+	var sw: MeshInstance3D = src.get_node("SteeringWheel")
+	var pivot := Node3D.new()   # 方向盤盤面在模型的 xy 平面，繞自身 z 軸轉
+	pivot.transform = sw.transform.translated(Vector3(0, 0, -WHEEL_BACK))
+	root.add_child(pivot)
+	_wheel = Node3D.new()
+	pivot.add_child(_wheel)
+	_suv_part(_wheel, sw.mesh, Transform3D())
+	src.free()
+
+
+## 模型貼圖很暗、像素很粗：調亮、改線性過濾，車內不接收陰影
+func _suv_part(parent: Node3D, mesh: Mesh, xf: Transform3D) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.transform = xf
+	for i in mesh.get_surface_count():
+		var m: StandardMaterial3D = mesh.surface_get_material(i).duplicate()
+		m.albedo_color = m.albedo_color * Color(1.3, 1.3, 1.3, 1.0)
+		m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		m.disable_receive_shadows = true
+		mi.set_surface_override_material(i, m)
+	parent.add_child(mi)
+
+
+## 模型車艙只取窗沿以下、兩側門板之間：dash 為儀表板區，seats 為前座區（模型座標）
+static func _cut_cabin(mesh: Mesh, part: String) -> ArrayMesh:
+	if _cabin_parts.has(part):
+		return _cabin_parts[part]
+	var z0 := CUT_SEATS if part == "dash" else -0.45
+	var z1 := INF if part == "dash" else CUT_SEATS
+	var arr := mesh.surface_get_arrays(0)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var keep := PackedInt32Array()
+	for i in range(0, idx.size(), 3):
+		var tri := [vs[idx[i]], vs[idx[i + 1]], vs[idx[i + 2]]]   # 三點都要在範圍內，才不會留下柱子的長三角形
+		if tri.all(func(v): return v.y < CUT_TOP and absf(v.x) < 0.58 and v.z > z0 and v.z <= z1):
+			keep.append_array([idx[i], idx[i + 1], idx[i + 2]])
+	arr[Mesh.ARRAY_INDEX] = keep
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	out.surface_set_material(0, mesh.surface_get_material(0))
+	_cabin_parts[part] = out
+	return out
 
 
 ## 儀表：時速錶指針、時速數字與指示燈，面向駕駛
 func _cluster(p: Node3D) -> void:
 	var face := Node3D.new()
-	face.position = Vector3(-0.37, 0.91, -0.56)
+	face.position = Vector3(-0.41, 0.83, -0.64)   # 蓋在模型儀表板的錶面上
 	face.rotation.x = -0.35
 	p.add_child(face)
 	_ibox(face, Vector3(0.42, 0.13, 0.01), Vector3.ZERO, Color(0.03, 0.03, 0.04))
@@ -342,28 +384,6 @@ func _cluster(p: Node3D) -> void:
 	]
 	for ind in indicators:
 		_lamp(face, ind[0], Vector3(0.018, 0.012, 0.004), Vector3(ind[2], -0.032, 0.01), ind[1])
-
-
-## 方向盤：傾斜底座 + 隨 A/D 轉動的盤面
-func _steering(p: Node3D) -> void:
-	var tilt := Node3D.new()
-	tilt.position = Vector3(-0.37, 0.72, -0.42)
-	tilt.rotation.x = deg_to_rad(62)
-	p.add_child(tilt)
-	MeshUtil.box(tilt, Vector3(0.06, 0.3, 0.06), Vector3(0, -0.15, 0), DASH)                  # 轉向柱
-	_wheel = Node3D.new()
-	tilt.add_child(_wheel)
-	var rim := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.16
-	tm.outer_radius = 0.19
-	tm.rings = 24
-	rim.mesh = tm
-	rim.material_override = MeshUtil.mat(Color(0.07, 0.07, 0.07))
-	_wheel.add_child(rim)
-	MeshUtil.box(_wheel, Vector3(0.34, 0.025, 0.04), Vector3.ZERO, Color(0.1, 0.1, 0.1))       # 左右輪輻
-	MeshUtil.box(_wheel, Vector3(0.04, 0.025, 0.17), Vector3(0, 0, 0.085), Color(0.1, 0.1, 0.1))  # 下輪輻
-	MeshUtil.box(_wheel, Vector3(0.1, 0.05, 0.1), Vector3.ZERO, Color(0.13, 0.13, 0.14))      # 中央氣囊蓋
 
 
 func _scooter(p: Node3D, interior: bool) -> void:
@@ -413,7 +433,7 @@ func apply(snap: Dictionary) -> void:
 	for w in _wheels:
 		w.node.rotation = Vector3(-_spin, s * sp.lock if w.front else 0.0, 0)
 	if _wheel:
-		_wheel.rotation.y = s * sp.wheel_turns
+		_wheel.rotation.z = -s * sp.wheel_turns   # 模型方向盤的 z 軸朝車頭，左轉（s>0）從駕駛看是逆時針
 		_needle.rotation.z = deg_to_rad(120) - absf(snap.speed) * 3.6 / 140.0 * deg_to_rad(240)
 		_speed_label.text = "%d" % roundi(absf(snap.speed) * 3.6)
 

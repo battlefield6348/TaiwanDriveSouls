@@ -1,0 +1,5 @@
+Red SUV（含內裝版本）
+作者：som_natalino
+來源：https://som-natalino.itch.io/red-suv
+授權：CC0 1.0 Universal（https://creativecommons.org/publicdomain/zero/1.0/）
+本專案只取用車內零件（儀表板、座椅、方向盤、踏板、排檔桿），並在遊戲內重新配色。
