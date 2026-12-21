@@ -30,7 +30,10 @@ func _ready() -> void:
 	_chooser = Label.new()
 	_chooser.text = "選擇載具\n\n1　汽車\n2　機車"
 	_chooser.add_theme_font_size_override("font_size", 40)
+	_chooser.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_chooser.set_anchors_preset(Control.PRESET_CENTER)
+	_chooser.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_chooser.grow_vertical = Control.GROW_DIRECTION_BOTH
 	layer.add_child(_chooser)
 
 
