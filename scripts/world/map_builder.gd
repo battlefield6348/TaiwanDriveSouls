@@ -12,7 +12,7 @@ const CURB_W := 0.25
 const CURB_H := 0.15
 const WALL_H := 1.2       # 路緣的隱形牆高度，車輛底盤離地 0.15 會壓過真實路緣
 const PROP_CHUNK := 200.0
-const PROP_RANGE := 320.0
+const PROP_RANGE := 220.0
 const LINE_W := 0.12
 const DASH := 4.0
 const GAP := 6.0
@@ -186,13 +186,13 @@ static func _tree_mesh() -> ArrayMesh:
 	trunk.top_radius = 0.1
 	trunk.bottom_radius = 0.16
 	trunk.height = 2.6
-	trunk.radial_segments = 6
+	trunk.radial_segments = 5
 	trunk.rings = 1
 	var crown := SphereMesh.new()
 	crown.radius = 1.6
 	crown.height = 2.6
-	crown.radial_segments = 8
-	crown.rings = 4
+	crown.radial_segments = 7
+	crown.rings = 3
 	return _compose([[trunk, Vector3(0, 1.3, 0), Color(0.36, 0.27, 0.2)], [crown, Vector3(0, 3.6, 0), Color(0.3, 0.52, 0.28)]])
 
 
