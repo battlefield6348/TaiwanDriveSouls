@@ -9,13 +9,14 @@ Q/E 左/右方向燈　X 雙黃燈
 K 按住＝閃遠光；連按兩下＝固定/解除遠光
 F/G 前/後霧燈　H 喇叭　T 雨刷
 B 安全帶（機車：安全帽）　O 車門　P 後車廂
-M 全圖/小地圖　Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
+M 全圖/小地圖　F3 顯示幀率　Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
 
 var _label: RichTextLabel
 var _help: RichTextLabel
 var _hint: Label
 var _started := false   # 車子第一次開動後就不再顯示開場提示
 var _map: MiniMap
+var _fps: Label
 
 
 func _ready() -> void:
@@ -35,6 +36,16 @@ func _ready() -> void:
 	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_hint.offset_top = 60
 	add_child(_hint)
+	_fps = Label.new()
+	_fps.add_theme_font_size_override("font_size", 18)
+	_fps.add_theme_constant_override("outline_size", 6)
+	_fps.add_theme_color_override("font_outline_color", Color.BLACK)
+	_fps.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_fps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_fps.offset_right = -12
+	_fps.offset_top = 8
+	_fps.visible = false
+	add_child(_fps)
 
 
 func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
@@ -63,6 +74,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e.physical_keycode == KEY_F1:
 		_help.visible = not _help.visible
+	elif e.physical_keycode == KEY_F3:
+		_fps.visible = not _fps.visible
 	elif e.physical_keycode == KEY_M and _map:
 		_map.toggle_full()
 
@@ -90,6 +103,10 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 	if c.horn:
 		parts.append("[color=yellow]叭！[/color]")
 	_hint.text = "" if _started else _next_step(v)
+	if _fps.visible:
+		_fps.text = "FPS %d　繪製 %d　三角形 %dk" % [Engine.get_frames_per_second(),
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
 	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
 	_label.text = "[b]%d km/h[/b]　車道：%s\n%s\n[color=gray]F1 按鍵說明　Enter 停妥後結算（測試模式：所有違規都會記錄）[/color]" % [
 		roundi(absf(v.speed) * 3.6), lane_txt, "  ".join(parts)]
