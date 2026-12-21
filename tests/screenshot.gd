@@ -1,9 +1,10 @@
 extends SceneTree
 ## 截圖檢查（需要顯示環境）：godot --path . --script res://tests/screenshot.gd -- <輸出資料夾>
-## 產生：車內視角、機車視角、結算畫面。
+## 產生：測試路口的車內視角、機車視角、結算畫面；大安區的車內視角與空拍。
 
 func _initialize() -> void:
 	var out: String = OS.get_cmdline_user_args()[0] if OS.get_cmdline_user_args().size() > 0 else "user://"
+	load("res://scripts/main.gd").map_index = 1   # 測試路口
 	for kind in ["car", "scooter"]:
 		var main = load("res://scenes/main.tscn").instantiate()
 		root.add_child(main)
@@ -33,4 +34,37 @@ func _initialize() -> void:
 			root.get_texture().get_image().save_png(out + "/result.png")
 		main.queue_free()
 		await process_frame
+	await _daan(out)
 	quit()
+
+
+func _daan(out: String) -> void:
+	load("res://scripts/main.gd").map_index = 0
+	var t0 := Time.get_ticks_msec()
+	var main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	print("大安區載入 %d ms" % (Time.get_ticks_msec() - t0))
+	main.spawn("car")
+	var v: Vehicle = main.vehicle
+	v.controls.engine_on = true
+	v.controls.parked = false
+	for i in 120:
+		v.speed = 10.0
+		await physics_frame
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out + "/daan_view.png")
+	var top := Camera3D.new()
+	main.add_child(top)
+	top.global_position = v.global_position + Vector3(0, 220, 0)
+	top.rotation_degrees.x = -90
+	top.current = true
+	for i in 5:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out + "/daan_top.png")
+	top.global_position = v.global_position + Vector3(0, 45, 0)
+	for i in 5:
+		await process_frame
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out + "/daan_junction.png")

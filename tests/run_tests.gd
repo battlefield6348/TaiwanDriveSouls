@@ -17,6 +17,8 @@ func _initialize() -> void:
 	test_geom()
 	test_controls()
 	test_rules()
+	test_signals()
+	test_daan_map()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -205,3 +207,38 @@ func test_rules() -> void:
 	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0)
 	ids += _drive(e, Vector2(4.95, 50), Vector2(1.65, 40), atan2(3.3, 10), {}, 20.0, 50)
 	check(ids == ["lane_change_no_signal"], "6 分鐘內同規定應合併，得到 %s" % [ids])
+
+
+func test_signals() -> void:
+	var sig := SignalSystem.new()
+	sig.setup([{"id": "J9", "offset": 5, "heads": [{"group": "J9:A", "yaw": 0.0, "pole": [5, 0], "head": [0, 0]}],
+		"cycle": [{"t": 10, "A": "G", "B": "R"}, {"t": 3, "A": "Y", "B": "R"}, {"t": 7, "A": "R", "B": "G"}]}])
+	sig.clock = 0.0
+	check(sig.state("J9:A") == "G", "偏移 5 秒時 A 應為綠燈")
+	sig.clock = 6.0
+	check(sig.state("J9:A") == "Y", "時鐘 6（+5＝11）時 A 應為黃燈")
+	sig.override_clock = 9.0
+	check(sig.state("J9:A") == "R" and sig.state("J9:B") == "G", "重播時鐘應覆蓋目前時鐘")
+	sig.free()
+
+
+func test_daan_map() -> void:
+	var m := LaneMap.load_json("res://maps/daan.json")
+	check(m.lanes.size() > 1000 and m.lines.size() > 500, "大安區地圖應有大量車道與標線")
+	var groups := {}
+	for s in m.data.signals:
+		for h in s.heads:
+			groups[h.group] = true
+	var orphan := m.stop_lines.filter(func(s): return not groups.has(s.group))
+	check(orphan.is_empty(), "每條停止線都應對應到號誌群組（孤兒 %d 條）" % orphan.size())
+	var sp: Array = m.data.spawn.pos
+	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "出生點應在車道上")
+	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越
+	var l: Dictionary = m.lines[m.lines.size() / 2]
+	var mid: Vector2 = (l.pts[0] + l.pts[1]) / 2
+	var n: Vector2 = (l.pts[1] - l.pts[0]).normalized()
+	var p1 := mid + Vector2(-n.y, n.x) * 2
+	var p2 := mid - Vector2(-n.y, n.x) * 2
+	var brute := m.lines.filter(func(x): return Geom.polyline_crossing(x.pts, p1, p2) >= 0).size()
+	var indexed := m.near("lines", p1, p2).filter(func(x): return Geom.polyline_crossing(x.pts, p1, p2) >= 0).size()
+	check(brute >= 1 and brute == indexed, "空間索引應找到所有穿越的標線（暴力 %d、索引 %d）" % [brute, indexed])

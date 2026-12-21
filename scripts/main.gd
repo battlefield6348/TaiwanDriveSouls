@@ -1,9 +1,11 @@
 extends Node3D
-## M0：測試路口。選車 → 自由駕駛 → Enter 停妥後結算。
+## 選地圖與車 → 自由駕駛 → Enter 停妥後結算。
 ## 測試模式：所有違規都記錄（檢舉機率、警察、科技執法在 M2 才加入）。
 
-const MAP_PATH := "res://maps/test_intersection.json"
+const MAPS := ["res://maps/daan.json", "res://maps/test_intersection.json"]
 const RULES_PATH := "res://data/rules.json"
+
+static var map_index := 0   # 切換地圖時重載場景，用 static 保留選擇
 
 var map: LaneMap
 var rules_data: Dictionary
@@ -19,16 +21,25 @@ var _ended := false
 
 func _ready() -> void:
 	_build_environment()
-	map = LaneMap.load_json(MAP_PATH)
+	map = LaneMap.load_json(MAPS[map_index])
 	rules_data = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
 	MapBuilder.build(self, map)
 	signals = SignalSystem.new()
 	add_child(signals)
-	signals.setup(map.data.signal_plan, map.data.signal_heads)
+	signals.setup(map.data.signals)
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	var credits := Label.new()   # 開放資料授權規定須標示來源
+	credits.text = "\n".join(map.data.get("attribution", []))
+	credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	credits.add_theme_font_size_override("font_size", 14)
+	credits.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	credits.offset_left = 20
+	credits.offset_right = -20
+	credits.offset_top = -90
+	layer.add_child(credits)
 	_chooser = Label.new()
-	_chooser.text = "選擇載具\n\n1　汽車\n2　機車"
+	_chooser.text = "地圖：%s\nM 切換地圖\n\n1　汽車\n2　機車" % map.data.name
 	_chooser.add_theme_font_size_override("font_size", 40)
 	_chooser.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_chooser.set_anchors_preset(Control.PRESET_CENTER)
@@ -56,7 +67,10 @@ func _unhandled_input(e: InputEvent) -> void:
 	if not (e is InputEventKey) or not e.pressed or e.echo:
 		return
 	if vehicle == null:
-		if e.physical_keycode == KEY_1:
+		if e.physical_keycode == KEY_M:
+			map_index = (map_index + 1) % MAPS.size()
+			get_tree().reload_current_scene()
+		elif e.physical_keycode == KEY_1:
 			spawn("car")
 		elif e.physical_keycode == KEY_2:
 			spawn("scooter")
@@ -86,7 +100,7 @@ func _process(_delta: float) -> void:
 func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	if _ended:
 		return
-	recorder.push(cur, signals.snapshot())
+	recorder.push(cur, signals.clock)
 	for v in engine.step(prev, cur):
 		v.witness = _pick_witness(v)
 		violations.append(v)
@@ -118,4 +132,4 @@ func finish() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var screen := ResultScreen.new()
 	add_child(screen)
-	screen.show_result(self, signals, rules_data.rules, vehicle.kind, violations)
+	screen.show_result(self, signals, rules_data.rules, vehicle.kind, violations, map.data.name)

@@ -10,10 +10,11 @@ var _violations: Array
 var _video: TextureRect
 var _detail: RichTextLabel
 var _replay: ReplayView
-const MAP_NAME := "M0 測試路口"
+var _map_name: String
 
 
-func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: String, violations: Array) -> void:
+func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: String, violations: Array, map_name: String) -> void:
+	_map_name = map_name
 	_world = world
 	_signals = signals
 	_rules = rules
@@ -98,7 +99,7 @@ func _select(i: int) -> void:
 	_video.texture = _replay.get_texture()
 	for c in _video.get_children():
 		c.queue_free()
-	var rec := _text("[color=red]● REC[/color]  %s  第 %.1f 秒" % [MAP_NAME, v.t], 18)
+	var rec := _text("[color=red]● REC[/color]  %s  第 %.1f 秒" % [_map_name, v.t], 18)
 	rec.position = Vector2(14, 10)
 	rec.add_theme_color_override("default_color", Color.WHITE)
 	rec.add_theme_constant_override("outline_size", 6)

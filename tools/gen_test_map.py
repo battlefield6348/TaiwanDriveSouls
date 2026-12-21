@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""產生 M0 測試路口地圖 maps/test_intersection.json。
+"""產生 M0 測試路口地圖 maps/test_intersection.json（格式與 import_daan.py 相同）。
 
 座標：遊戲座標 [x, z]（公尺），+x 東、-z 北，路口中心在原點。
 每條路臂先在「南臂」區域座標系（駛入車往 -z 開、駛入車道在 x>0）定義，再旋轉到四個方向。
@@ -18,7 +18,7 @@ CAR_LINE = 16.3       # 汽車停止線（機慢車停等區縱深 3.3m）
 NO_CHANGE = 30.0      # 停止線前禁止變換車道線長度
 SHIFT = (80.0, 40.0)  # S 型偏移區段 z（由遠到近）
 YAW = {"S": 0.0, "N": math.pi, "E": math.pi / 2, "W": -math.pi / 2}
-GROUP = {"S": "NS", "N": "NS", "E": "EW", "W": "EW"}
+GROUP = {"S": "J0:A", "N": "J0:A", "E": "J0:B", "W": "J0:B"}
 
 
 def rot(p, yaw):
@@ -32,10 +32,9 @@ def R(pts, yaw):
     return [rot(p, yaw) for p in pts]
 
 
-def paint(cx, cz, w, l, yaw, color="white"):
+def paint(cx, cz, w, l, yaw):
     """地面塗裝矩形：中心、寬（區域 x）、長（區域 z），yaw 為整體旋轉。"""
-    c = rot([cx, cz], yaw)
-    return {"center": c, "size": [w, l], "yaw": round(yaw, 4), "color": color}
+    return {"center": rot([cx, cz], yaw), "size": [w, l], "yaw": round(yaw, 4)}
 
 
 def arrow(cx, cz, kind, yaw):
@@ -104,35 +103,43 @@ def arm(name):
         paints.append(paint(-9 + i * 2, sum(XWALK) / 2, 0.9, XWALK[1] - XWALK[0], yaw))
 
     head = {"group": GROUP[name], "yaw": round(yaw, 4), "pole": rot([11.5, -13.0], yaw), "head": rot([5.0, -13.0], yaw)}
-    return lines, lanes, paints, stop_lines, head
+    road = {"pts": R([[0, LEN], [0, 0]], yaw), "wl": HALF, "wr": HALF}
+    return lines, lanes, paints, stop_lines, head, road
+
+
+def rect(x0, z0, x1, z1):
+    return [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
 
 
 def main():
-    m = {"name": "M0 測試路口（大安區示意）", "lines": [], "lanes": [], "paints": [], "stop_lines": [], "signal_heads": []}
+    m = {"name": "M0 測試路口", "lines": [], "lanes": [], "paints": [], "stop_lines": [], "roads": [],
+         "junctions": [{"pos": [0, 0], "r": HALF * 1.42}], "buildings": [], "areas": []}
+    heads = []
     for name in YAW:
-        lines, lanes, paints, stops, head = arm(name)
+        lines, lanes, paints, stops, head, road = arm(name)
         m["lines"] += lines
         m["lanes"] += lanes
         m["paints"] += paints
         m["stop_lines"] += stops
-        m["signal_heads"].append(head)
+        m["roads"].append(road)
+        heads.append(head)
     # 號誌時制（速限 50 以下黃燈 3 秒，設置規則）
-    m["signal_plan"] = [
-        {"NS": "G", "EW": "R", "t": 25}, {"NS": "Y", "EW": "R", "t": 3}, {"NS": "R", "EW": "R", "t": 2},
-        {"NS": "R", "EW": "G", "t": 25}, {"NS": "R", "EW": "Y", "t": 3}, {"NS": "R", "EW": "R", "t": 2},
-    ]
-    m["roads"] = [[-HALF, -LEN, HALF, LEN], [-LEN, -HALF, LEN, HALF]]  # [x0, z0, x1, z1]
-    m["blocks"] = []
+    m["signals"] = [{"id": "J0", "icid": "", "offset": 0, "heads": heads, "cycle": [
+        {"t": 25, "A": "G", "B": "R"}, {"t": 3, "A": "Y", "B": "R"}, {"t": 2, "A": "R", "B": "R"},
+        {"t": 25, "A": "R", "B": "G"}, {"t": 3, "A": "R", "B": "Y"}, {"t": 2, "A": "R", "B": "R"}]}]
     for sx in (-1, 1):
         for sz in (-1, 1):
-            m["blocks"].append({"rect": [min(sx * HALF, sx * LEN), min(sz * HALF, sz * LEN),
-                                         max(sx * HALF, sx * LEN), max(sz * HALF, sz * LEN)], "h": 0.15, "kind": "sidewalk"})
+            x0, x1 = sorted((sx * HALF, sx * LEN))
+            z0, z1 = sorted((sz * HALF, sz * LEN))
+            m["areas"].append({"pts": rect(x0, z0, x1, z1), "h": 0.15, "color": "9e9991"})
             for i in range(4):
                 for j in range(4):
                     cx, cz = sx * (26 + i * 30), sz * (26 + j * 30)
                     h = 12 + ((i * 7 + j * 13 + (sx + 2) * 5 + (sz + 2) * 3) % 9) * 5
-                    m["blocks"].append({"rect": [cx - 10, cz - 10, cx + 10, cz + 10], "h": h, "kind": "building"})
+                    m["buildings"].append({"pts": rect(cx - 10, cz - 10, cx + 10, cz + 10), "h": h})
+    m["ground"] = [-300, -300, 300, 300]
     m["spawn"] = {"pos": [LANE * 1.5, 130.0], "yaw": 0.0}
+    m["attribution"] = []
     out = Path(__file__).resolve().parent.parent / "maps" / "test_intersection.json"
     out.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"wrote {out} lines={len(m['lines'])} lanes={len(m['lanes'])} paints={len(m['paints'])}")

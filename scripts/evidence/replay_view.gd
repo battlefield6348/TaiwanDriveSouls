@@ -38,7 +38,7 @@ func _exit_tree() -> void:
 	if is_instance_valid(_ghost):
 		_ghost.queue_free()
 	if _signals:
-		_signals.override = null
+		_signals.override_clock = null
 
 
 func _process(delta: float) -> void:
@@ -62,7 +62,7 @@ func _show(offset: float) -> void:
 	_ghost.global_position = v.pos
 	_ghost.rotation.y = v.yaw
 	_vis.apply(v)
-	_signals.override = f.sig
+	_signals.override_clock = f.sig
 	var target: Vector3 = v.pos + Vector3.UP * 0.9
 	if _witness.type == "follow":   # 行車紀錄器：跟在後方同車道
 		var back := Vector3(sin(v.yaw), 0, cos(v.yaw))

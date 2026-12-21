@@ -12,6 +12,7 @@ func check(cond: bool, msg: String) -> void:
 
 
 func _initialize() -> void:
+	load("res://scripts/main.gd").map_index = 1   # 測試路口
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
@@ -34,6 +35,6 @@ func _initialize() -> void:
 	check(main.violations.all(func(x): return x.has("clip") and not x.clip.is_empty()), "每筆違規都應有證據片段")
 	for i in 30:
 		await process_frame
-	check(main.signals.override != null, "重播時號誌應顯示錄下的燈號")
+	check(main.signals.override_clock != null, "重播時號誌應顯示錄下的燈號")
 	print("smoke done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
