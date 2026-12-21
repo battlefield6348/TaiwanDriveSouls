@@ -1,0 +1,118 @@
+extends Node3D
+## M0：測試路口。選車 → 自由駕駛 → Enter 停妥後結算。
+## 測試模式：所有違規都記錄（檢舉機率、警察、科技執法在 M2 才加入）。
+
+const MAP_PATH := "res://maps/test_intersection.json"
+const RULES_PATH := "res://data/rules.json"
+
+var map: LaneMap
+var rules_data: Dictionary
+var signals: SignalSystem
+var vehicle: Vehicle
+var engine: RuleEngine
+var recorder := StateRecorder.new()
+var violations: Array = []   # {id, t, pos, yaw, witness, clip}
+var hud: Hud
+var _chooser: Label
+var _ended := false
+
+
+func _ready() -> void:
+	_build_environment()
+	map = LaneMap.load_json(MAP_PATH)
+	rules_data = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
+	MapBuilder.build(self, map)
+	signals = SignalSystem.new()
+	add_child(signals)
+	signals.setup(map.data.signal_plan, map.data.signal_heads)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_chooser = Label.new()
+	_chooser.text = "選擇載具\n\n1　汽車\n2　機車"
+	_chooser.add_theme_font_size_override("font_size", 40)
+	_chooser.set_anchors_preset(Control.PRESET_CENTER)
+	layer.add_child(_chooser)
+
+
+func _build_environment() -> void:
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_SKY
+	env.environment.sky = Sky.new()
+	env.environment.sky.sky_material = ProceduralSkyMaterial.new()
+	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	add_child(env)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, 35, 0)
+	sun.shadow_enabled = true
+	add_child(sun)
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if not (e is InputEventKey) or not e.pressed or e.echo:
+		return
+	if vehicle == null:
+		if e.physical_keycode == KEY_1:
+			spawn("car")
+		elif e.physical_keycode == KEY_2:
+			spawn("scooter")
+	elif e.physical_keycode == KEY_ENTER and not _ended and vehicle.stopped():
+		finish()
+
+
+func spawn(kind: String) -> void:
+	_chooser.get_parent().queue_free()
+	vehicle = Vehicle.new()
+	vehicle.setup(kind)
+	add_child(vehicle)
+	var s: Dictionary = map.data.spawn
+	vehicle.global_position = Vector3(s.pos[0], 0, s.pos[1])
+	vehicle.rotation.y = s.yaw
+	vehicle.moved.connect(_on_moved)
+	engine = RuleEngine.new(rules_data, map, signals.state)
+	hud = Hud.new()
+	add_child(hud)
+
+
+func _process(_delta: float) -> void:
+	if vehicle and not _ended:
+		hud.show_state(vehicle, map.lane_at(Geom.v2(vehicle.global_position)))
+
+
+func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
+	if _ended:
+		return
+	recorder.push(cur, signals.snapshot())
+	for v in engine.step(prev, cur):
+		v.witness = _pick_witness(v)
+		violations.append(v)
+	# 違規後再錄 POST 秒才定稿證據片段
+	for v in violations:
+		if not v.has("clip") and cur.t >= v.t + StateRecorder.POST:
+			v.clip = recorder.clip_around(v.t)
+
+
+## 測試模式：檢舉人是虛擬的，隨機為路人或後方行車紀錄器
+func _pick_witness(v: Dictionary) -> Dictionary:
+	if randf() < 0.5:
+		var fwd := Vector3(-sin(v.yaw), 0, -cos(v.yaw))
+		var right := Vector3(cos(v.yaw), 0, -sin(v.yaw))
+		return {"type": "static", "label": "路人（測試模式）", "eye": v.pos + right * 7.0 + fwd * 6.0 + Vector3.UP * 1.6}
+	return {"type": "follow", "label": "行車紀錄器（測試模式）"}
+
+
+func finish() -> void:
+	_ended = true
+	for v in violations:
+		if not v.has("clip"):
+			v.clip = recorder.clip_around(v.t)
+	vehicle.input_enabled = false
+	vehicle.set_physics_process(false)
+	vehicle.set_mirrors_active(false)
+	vehicle.visible = false   # 重播時只顯示幽靈車
+	hud.queue_free()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var screen := ResultScreen.new()
+	add_child(screen)
+	screen.show_result(self, signals, rules_data.rules, vehicle.kind, violations)
