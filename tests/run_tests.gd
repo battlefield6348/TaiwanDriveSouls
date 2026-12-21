@@ -1,0 +1,207 @@
+extends SceneTree
+## 單元測試（不需畫面）：
+##   godot --headless --path . --script res://tests/run_tests.gd
+## 失敗時以 exit code 1 結束。
+
+var _fail := 0
+var _signal := "G"
+
+
+func check(cond: bool, msg: String) -> void:
+	if not cond:
+		_fail += 1
+		printerr("FAIL: ", msg)
+
+
+func _initialize() -> void:
+	test_geom()
+	test_controls()
+	test_rules()
+	print("tests done, failures = %d" % _fail)
+	quit(1 if _fail > 0 else 0)
+
+
+func test_geom() -> void:
+	var a := Vector2(0, 0)
+	var b := Vector2(0, -10)  # 往北
+	check(Geom.side(a, b, Vector2(-1, -5)) < 0, "西側應為行進方向左側")
+	check(Geom.side(a, b, Vector2(1, -5)) > 0, "東側應為行進方向右側")
+	check(Geom.crosses(Vector2(-1, -5), Vector2(1, -5), a, b), "橫越應判定穿越")
+	check(not Geom.crosses(Vector2(1, -5), Vector2(2, -5), a, b), "同側不穿越")
+	var poly := PackedVector2Array([Vector2(0, 0), Vector2(0, -10), Vector2(5, -20)])
+	check(Geom.polyline_crossing(poly, Vector2(-1, -10), Vector2(1, -10)) >= 0, "頂點處穿越至少算一次")
+	var hits := 0
+	for i in poly.size() - 1:
+		if Geom.crosses(Vector2(-1, -10), Vector2(1, -10), poly[i], poly[i + 1]):
+			hits += 1
+	check(hits == 1, "頂點處穿越不得重複計算（得到 %d）" % hits)
+	check(is_equal_approx(Geom.dist_to_polyline(poly, Vector2(3, -5)), 3.0), "點到多段線距離")
+	check(Geom.forward_of(0).is_equal_approx(Vector2(0, -1)), "yaw 0 朝北")
+	check(Geom.forward_of(PI / 2).is_equal_approx(Vector2(-1, 0)), "yaw +90° 朝西（左轉）")
+
+
+func test_controls() -> void:
+	var c := VehicleControls.new()
+	# 遠光燈：按住閃燈
+	c.press_high(10.0)
+	check(c.high_beam(), "按住 K 應亮遠光")
+	c.release_high()
+	check(not c.high_beam(), "放開 K 應熄滅")
+	# 連按兩下固定
+	c.press_high(10.2)
+	c.release_high()
+	check(c.high_latched and c.high_beam(), "0.3 秒內連按兩下應固定遠光")
+	# 固定時單按無作用
+	c.press_high(12.0)
+	c.release_high()
+	check(c.high_latched, "固定時單按不應關閉")
+	c.press_high(12.2)
+	c.release_high()
+	check(not c.high_latched and not c.high_beam(), "固定時連按兩下應關閉")
+	# 太慢的兩下不固定
+	c.press_high(20.0)
+	c.release_high()
+	c.press_high(20.5)
+	c.release_high()
+	check(not c.high_latched, "間隔 0.5 秒不應固定")
+
+	# 方向燈自動回正
+	c.toggle_turn(-1)
+	for i in 40:
+		c.update(0.05, deg_to_rad(1.0), 1.0)  # 左轉中，方向鍵按著
+	check(c.turn == -1, "轉彎途中方向燈不應熄")
+	c.update(0.05, 0.0, 0.0)
+	check(c.turn == 0, "左轉超過 30° 回正後應自動熄滅")
+	c.toggle_turn(1)
+	for i in 10:
+		c.update(0.05, deg_to_rad(-0.5), 0.0)  # 換車道小角度
+	check(c.turn == 1, "換車道的小角度不應自動熄滅")
+	c.toggle_turn(1)
+	check(c.turn == 0, "同方向再按應關閉")
+	c.toggle_turn(-1)
+	c.toggle_turn(1)
+	check(c.turn == 1, "反方向應直接切換")
+
+
+# ---------- 規則 ----------
+
+func _engine() -> RuleEngine:
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	var m := LaneMap.load_json("res://maps/test_intersection.json")
+	return RuleEngine.new(rules, m, func(_g): return _signal)
+
+
+## 從 a 開到 b（直線，朝向固定 yaw），回傳違規 id 陣列
+func _drive(e: RuleEngine, a: Vector2, b: Vector2, yaw: float, extra := {}, t0 := 0.0, steps := 200) -> Array:
+	var ids: Array = []
+	var prev := _snap(a, yaw, t0, extra)
+	for i in range(1, steps + 1):
+		var p := a.lerp(b, float(i) / steps)
+		var cur := _snap(p, yaw, t0 + i * 0.05, extra)
+		for v in e.step(prev, cur):
+			ids.append(v.id)
+		prev = cur
+	return ids
+
+
+func _snap(p: Vector2, yaw: float, t: float, extra: Dictionary) -> Dictionary:
+	var s := {"t": t, "pos": Vector3(p.x, 0, p.y), "yaw": yaw, "speed": 10.0, "kind": "car", "half_len": 2.25,
+		"turn": 0, "turn_age": 0.0, "hazard": false, "fog_front": false, "fog_rear": false}
+	s.merge(extra, true)
+	return s
+
+
+func test_rules() -> void:
+	# 南臂外側車道 x=4.95 直直往北：S 型偏移處跨過虛線 → 未打方向燈（使用者舉的例子）
+	var e := _engine()
+	_signal = "G"
+	var ids := _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0)
+	check(ids == ["lane_change_no_signal"], "S 型偏移直直開應判未打燈，得到 %s" % [ids])
+
+	# 同樣路線，提前打左燈 → 合法
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0, {"turn": -1, "turn_age": 3.0})
+	check(ids.is_empty(), "打左燈跨 S 型偏移應合法，得到 %s" % [ids])
+
+	# 打錯方向（右燈）→ 未依規定
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0, {"turn": 1, "turn_age": 3.0})
+	check(ids == ["lane_change_no_signal"], "方向燈方向錯誤應違規，得到 %s" % [ids])
+
+	# 才剛打燈就跨線 → 未依規定
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0, {"turn": -1, "turn_age": 0.2})
+	check(ids == ["lane_change_no_signal"], "方向燈亮不到 1 秒應違規，得到 %s" % [ids])
+
+	# 跨線後馬上關燈 → 提早熄滅
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 70), Vector2(4.95, 59), 0.0, {"turn": -1, "turn_age": 3.0}, 0.0, 50)  # 剛跨過 z≈59.4 的偏移虛線
+	ids += _drive(e, Vector2(4.95, 59), Vector2(4.95, 58.5), 0.0, {"turn": 0}, 10.0, 5)
+	check(ids == ["signal_off_early"], "換道未完成關燈應違規，得到 %s" % [ids])
+
+	# 單邊禁止變換車道線（虛線在左轉道側）：左轉道 → 直行道 合法（打右燈）
+	e = _engine()
+	ids = _drive(e, Vector2(1.65, 35), Vector2(4.95, 25), -atan2(3.3, 10), {"turn": 1, "turn_age": 3.0})
+	check(ids.is_empty(), "從虛線側（左轉道）換出應合法，得到 %s" % [ids])
+
+	# 直行道 → 左轉道（實線側）→ 跨越禁止變換車道線，打燈也一樣違規
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 35), Vector2(1.65, 25), atan2(3.3, 10), {"turn": -1, "turn_age": 3.0})
+	check(ids == ["cross_no_change_line"], "從實線側切入左轉道應違規，得到 %s" % [ids])
+
+	# 路口前白實線
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 30), Vector2(8.3, 20), -atan2(3.3, 10), {"turn": 1, "turn_age": 3.0})
+	check(ids == ["cross_no_change_line"], "路口前跨白實線應違規，得到 %s" % [ids])
+
+	# 雙黃線
+	e = _engine()
+	ids = _drive(e, Vector2(1.65, 100), Vector2(-1.65, 90), atan2(3.3, 10), {"turn": -1, "turn_age": 3.0})
+	check(ids == ["cross_double_yellow"], "跨雙黃線應違規，得到 %s" % [ids])
+
+	# 闖紅燈：南臂往北穿越機慢車停止線（z=13）
+	e = _engine()
+	_signal = "R"
+	ids = _drive(e, Vector2(4.95, 24), Vector2(4.95, 5), 0.0)
+	check(ids == ["red_light"], "紅燈越過停止線應判闖紅燈，得到 %s" % [ids])
+	check(e.intersections == 1, "應計入經過一個路口")
+	_signal = "G"
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 24), Vector2(4.95, 5), 0.0)
+	check(ids.is_empty(), "綠燈通過不應違規，得到 %s" % [ids])
+
+	# 紅燈停在機慢車停等區內（汽車車頭越過汽車停止線 z=16.3）
+	_signal = "R"
+	e = _engine()
+	var stopped := {"speed": 0.0}
+	ids = []
+	var prev := _snap(Vector2(4.95, 17.8), 0.0, 0.0, stopped)  # 車頭 z=15.55
+	for i in range(1, 30):
+		var cur := _snap(Vector2(4.95, 17.8), 0.0, i * 0.05, stopped)
+		for v in e.step(prev, cur):
+			ids.append(v.id)
+		prev = cur
+	check(ids == ["stop_overhang"], "紅燈停在停等區應判越線，得到 %s" % [ids])
+	# 機車停在停等區合法
+	e = _engine()
+	stopped = {"speed": 0.0, "kind": "scooter", "half_len": 0.95}
+	ids = []
+	prev = _snap(Vector2(4.95, 15.0), 0.0, 0.0, stopped)
+	for i in range(1, 30):
+		var cur := _snap(Vector2(4.95, 15.0), 0.0, i * 0.05, stopped)
+		for v in e.step(prev, cur):
+			ids.append(v.id)
+		prev = cur
+	check(ids.is_empty(), "機車停在停等區應合法，得到 %s" % [ids])
+
+	# 晴天開霧燈：每次開啟只算一次；機車不適用
+	_signal = "G"
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 140), Vector2(4.95, 130), 0.0, {"fog_front": true})
+	check(ids == ["fog_light_clear"], "行駛中開霧燈應違規一次，得到 %s" % [ids])
+
+	# 6 分鐘內未經路口，同一規定只罰一次
+	e = _engine()
+	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0)
+	ids += _drive(e, Vector2(4.95, 50), Vector2(1.65, 40), atan2(3.3, 10), {}, 20.0, 50)
+	check(ids == ["lane_change_no_signal"], "6 分鐘內同規定應合併，得到 %s" % [ids])
