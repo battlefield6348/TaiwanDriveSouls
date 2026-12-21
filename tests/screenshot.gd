@@ -53,10 +53,13 @@ func _daan(out: String) -> void:
 		v.speed = 10.0
 		await physics_frame
 	await RenderingServer.frame_post_draw
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE   # 有視窗時真實滑鼠移動會轉動視角
+	v.cam.rotation = Vector3.ZERO
+	await process_frame
 	root.get_texture().get_image().save_png(out + "/daan_view.png")
 	var top := Camera3D.new()
 	main.add_child(top)
-	top.global_position = v.global_position + Vector3(0, 220, 0)
+	top.global_position = v.global_position + Vector3(0, 120, 0)
 	top.rotation_degrees.x = -90
 	top.current = true
 	for i in 5:
