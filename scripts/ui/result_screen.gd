@@ -1,0 +1,127 @@
+class_name ResultScreen
+extends CanvasLayer
+## 結算畫面：左側違規清單（↑↓ 選擇），右側檢舉人視角重播＋法條與白話說明。全鍵盤操作。
+
+var _world: Node3D
+var _signals: SignalSystem
+var _rules: Dictionary
+var _kind: String
+var _violations: Array
+var _video: TextureRect
+var _detail: RichTextLabel
+var _replay: ReplayView
+const MAP_NAME := "M0 測試路口"
+
+
+func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: String, violations: Array) -> void:
+	_world = world
+	_signals = signals
+	_rules = rules
+	_kind = kind
+	_violations = violations
+	var bg := ColorRect.new()
+	bg.color = Color(0.05, 0.05, 0.07, 0.96)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var root := HBoxContainer.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.offset_left = 30
+	root.offset_top = 30
+	root.offset_right = -30
+	root.offset_bottom = -30
+	root.add_theme_constant_override("separation", 24)
+	add_child(root)
+
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 420
+	root.add_child(left)
+	left.add_child(_text("[b]結算[/b]", 34))
+	left.add_child(_text(_summary(), 20))
+	var buttons: Array[Button] = []
+	for i in violations.size():
+		var v: Dictionary = violations[i]
+		var b := Button.new()
+		b.text = "%d. %s（第 %.0f 秒）" % [i + 1, rules[v.id].name, v.t]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_font_size_override("font_size", 20)
+		b.focus_entered.connect(_select.bind(i))
+		left.add_child(b)
+		buttons.append(b)
+	left.add_child(_text("[color=gray]↑↓ 選擇違規　R 重新開始[/color]", 18))
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_child(right)
+	_video = TextureRect.new()
+	_video.custom_minimum_size = Vector2(960, 540)
+	_video.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_video.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	right.add_child(_video)
+	_detail = _text("", 20)
+	_detail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(_detail)
+
+	if buttons.is_empty():
+		_detail.text = "[b]全程守法！[/b]這趟沒有任何違規紀錄。"
+	else:
+		buttons[0].grab_focus()
+
+
+func _summary() -> String:
+	var fines := 0
+	for v in _violations:
+		fines += int(_rules[v.id].fine.get(_kind, 0))
+	return "違規 %d 筆　罰鍰合計 [b]%d 元[/b]\n記點 0 點（只有警察當場舉發才記點）\n評等：[b]%s[/b]" % [
+		_violations.size(), fines, _grade(fines)]
+
+
+static func _grade(fines: int) -> String:
+	if fines == 0:
+		return "S 模範駕駛"
+	if fines <= 1200:
+		return "A"
+	if fines <= 3000:
+		return "B"
+	if fines <= 6000:
+		return "C"
+	return "D 罰單收集者"
+
+
+func _select(i: int) -> void:
+	var v: Dictionary = _violations[i]
+	var r: Dictionary = _rules[v.id]
+	if _replay:
+		_replay.queue_free()
+	_replay = ReplayView.new()
+	add_child(_replay)
+	_replay.setup(_world, _kind, v.clip, v.witness, _signals)
+	_video.texture = _replay.get_texture()
+	for c in _video.get_children():
+		c.queue_free()
+	var rec := _text("[color=red]● REC[/color]  %s  第 %.1f 秒" % [MAP_NAME, v.t], 18)
+	rec.position = Vector2(14, 10)
+	rec.add_theme_color_override("default_color", Color.WHITE)
+	rec.add_theme_constant_override("outline_size", 6)
+	rec.add_theme_color_override("font_outline_color", Color.BLACK)
+	rec.size.x = 600
+	_video.add_child(rec)
+	var note := "" if r.get("verified", true) else "\n[color=orange]※ 法條對應為推定，尚待查證[/color]"
+	_detail.text = "[b]%s[/b]\n%s\n\n%s\n\n罰鍰 %d 元　若被警察當場舉發記 %d 點\n舉發來源：%s（%s）%s" % [
+		r.name, r.law, r.explain, int(r.fine.get(_kind, 0)), int(r.points), v.witness.label,
+		"可民眾檢舉" if r.reportable else "民眾不可檢舉", note]
+
+
+func _text(t: String, px: int) -> RichTextLabel:
+	var r := RichTextLabel.new()
+	r.bbcode_enabled = true
+	r.fit_content = true
+	r.scroll_active = false
+	r.text = t
+	r.add_theme_font_size_override("normal_font_size", px)
+	r.add_theme_font_size_override("bold_font_size", px + 2)
+	return r
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_R:
+		get_tree().reload_current_scene()
