@@ -30,7 +30,6 @@ var _needle: Node3D
 var _speed_label: Label3D
 var _last_t := 0.0
 var _spin := 0.0
-var _steer := 0.0
 
 
 ## interior：玩家自己的車才做車內空間與儀表；重播用的幽靈車只要外觀
@@ -277,12 +276,13 @@ func apply(snap: Dictionary) -> void:
 	_lamps_on("ind_engine", not snap.engine)
 	var dt := clampf(snap.t - _last_t, 0.0, 0.1)
 	_last_t = snap.t
-	_steer = lerpf(_steer, snap.get("steer", 0.0), clampf(dt * 8.0, 0.0, 1.0))
+	var sp: Dictionary = Vehicle.SPECS[snap.kind]
+	var s: float = snap.get("steer", 0.0)
 	_spin += snap.speed / WHEEL_R * dt
 	for w in _wheels:
-		w.node.rotation = Vector3(-_spin, _steer * 0.45 if w.front else 0.0, 0)
+		w.node.rotation = Vector3(-_spin, s * sp.lock if w.front else 0.0, 0)
 	if _wheel:
-		_wheel.rotation.y = _steer * 1.6
+		_wheel.rotation.y = s * sp.wheel_turns
 		_needle.rotation.z = deg_to_rad(120) - absf(snap.speed) * 3.6 / 140.0 * deg_to_rad(240)
 		_speed_label.text = "%d" % roundi(absf(snap.speed) * 3.6)
 

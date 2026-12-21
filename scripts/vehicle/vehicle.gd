@@ -6,9 +6,11 @@ extends CharacterBody3D
 signal moved(prev: Dictionary, cur: Dictionary)
 
 const SPECS := {
-	"car": {"max": 22.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "steer": 1.4, "rev_max": 4.0,
+	"car": {"max": 22.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "rev_max": 4.0,
+		"lock": deg_to_rad(35), "wheelbase": 2.7, "wheel_turns": deg_to_rad(540),
 		"size": Vector3(1.8, 1.45, 4.5), "eye": Vector3(-0.37, 1.2, 0.25)},
-	"scooter": {"max": 16.0, "accel": 5.0, "brake": 13.0, "drag": 1.5, "steer": 2.0, "rev_max": 0.0,
+	"scooter": {"max": 16.0, "accel": 5.0, "brake": 13.0, "drag": 1.5, "rev_max": 0.0,
+		"lock": deg_to_rad(40), "wheelbase": 1.3, "wheel_turns": deg_to_rad(40),
 		"size": Vector3(0.6, 1.2, 1.75), "eye": Vector3(0, 1.5, 0.3)},
 }
 # 後照鏡：鏡面位置、鏡面大小、取景相機位置、取景朝向（PI＝正後方）
@@ -24,6 +26,7 @@ const MIRRORS := {
 	],
 }
 const MOUSE_SENS := 0.003
+const GRIP := 7.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去（推頭）
 
 var kind := "car"
 var spec: Dictionary
@@ -35,7 +38,7 @@ var cam: Camera3D
 var clock := 0.0
 var _brake_light := false
 var _rev_armed := false
-var _steer_input := 0.0
+var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底）
 var _mirrors: Array = []   # {vp, cam, marker}
 var _mirrors_on := true
 var _mirror_turn := 0
@@ -157,8 +160,8 @@ func _physics_process(dt: float) -> void:
 	var prev := snapshot()
 	var gas := _key(KEY_W)
 	var brake := _key(KEY_S)
-	var steer := (1.0 if _key(KEY_A) else 0.0) - (1.0 if _key(KEY_D) else 0.0)
-	_steer_input = steer
+	var steer_key := (1.0 if _key(KEY_A) else 0.0) - (1.0 if _key(KEY_D) else 0.0)
+	steer = steer_step(steer, steer_key, speed, dt)
 	controls.horn = _key(KEY_H)
 	var can_drive := controls.engine_on and not controls.parked and not controls.door_open
 	# 倒車：停住後「放開 S 再按住」才倒，避免紅燈踩著煞車就往後退
@@ -177,7 +180,7 @@ func _physics_process(dt: float) -> void:
 	if controls.parked:
 		speed = move_toward(speed, 0, spec.brake * dt)
 	_brake_light = brake and speed >= -0.05
-	var yaw_delta: float = steer * spec.steer * dt * clampf(speed / 5.0, -1, 1)  # 低速轉不動
+	var yaw_delta := yaw_rate(steer, speed, spec) * dt
 	rotation.y += yaw_delta
 	controls.update(dt, yaw_delta, steer)
 	velocity = -global_transform.basis.z * speed
@@ -192,11 +195,31 @@ func _physics_process(dt: float) -> void:
 	moved.emit(prev, cur)
 
 
+## 方向盤往按鍵方向漸進轉動：停車約 1 秒打到底，越快轉得越慢、能打的角度也越小；
+## 放開時依車速自動回正，停住不回正（跟真車一樣）
+static func steer_step(cur: float, key: float, spd: float, dt: float) -> float:
+	var v := absf(spd)
+	if key == 0.0:
+		return move_toward(cur, 0.0, v / 6.0 * dt)
+	var limit := 1.0 / (1.0 + pow(v / 12.0, 2))
+	var target := key * limit
+	if signf(cur) == signf(key) and absf(cur) > limit:
+		return move_toward(cur, target, 0.8 * dt)   # 加速中超出上限時慢慢鬆回
+	return move_toward(cur, target, dt / (1.0 + v / 8.0))
+
+
+## 單車模型：輪胎角度＋軸距決定轉彎半徑，再受輪胎抓地力限制
+static func yaw_rate(s: float, spd: float, sp: Dictionary) -> float:
+	var rate: float = spd * tan(s * sp.lock) / sp.wheelbase
+	var grip := GRIP / maxf(absf(spd), 0.1)
+	return clampf(rate, -grip, grip)
+
+
 func snapshot() -> Dictionary:
 	return {
 		"t": clock, "pos": global_position, "yaw": rotation.y, "speed": speed, "kind": kind,
 		"half_len": spec.size.z / 2, "turn": controls.turn, "turn_age": controls.turn_age,
 		"hazard": controls.hazard, "fog_front": controls.fog_front, "fog_rear": controls.fog_rear,
 		"high": controls.high_beam(), "brake": _brake_light, "reverse": speed < -0.05,
-		"engine": controls.engine_on, "belt": controls.belt, "parked": controls.parked, "steer": _steer_input,
+		"engine": controls.engine_on, "belt": controls.belt, "parked": controls.parked, "steer": steer,
 	}

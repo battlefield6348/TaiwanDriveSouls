@@ -16,6 +16,7 @@ func check(cond: bool, msg: String) -> void:
 func _initialize() -> void:
 	test_geom()
 	test_controls()
+	test_steering()
 	test_rules()
 	test_signals()
 	test_daan_map()
@@ -83,6 +84,27 @@ func test_controls() -> void:
 	c.toggle_turn(-1)
 	c.toggle_turn(1)
 	check(c.turn == 1, "反方向應直接切換")
+
+
+func test_steering() -> void:
+	var car: Dictionary = Vehicle.SPECS.car
+	var s := 0.0
+	s = Vehicle.steer_step(s, 1.0, 0.0, 0.25)
+	check(s > 0.2 and s < 0.3, "停車時按 0.25 秒方向盤只轉約 1/4（得到 %.2f）" % s)
+	for i in 10:
+		s = Vehicle.steer_step(s, 1.0, 0.0, 0.1)
+	check(is_equal_approx(s, 1.0), "停車時約 1 秒可打到底")
+	check(Vehicle.steer_step(s, 0.0, 0.0, 1.0) == 1.0, "停住放開不應回正")
+	check(Vehicle.steer_step(s, 0.0, 12.0, 0.5) == 0.0, "行駛中放開應回正")
+	var fast := 0.0
+	for i in 50:
+		fast = Vehicle.steer_step(fast, 1.0, 16.7, 0.1)
+	check(fast < 0.4, "時速 60 能打的角度應受限（得到 %.2f）" % fast)
+	var r := 3.0 / Vehicle.yaw_rate(1.0, 3.0, car)
+	check(r > 3.5 and r < 4.5, "汽車打到底低速迴轉半徑約 4m（得到 %.1f）" % r)
+	var lat := Vehicle.yaw_rate(1.0, 16.7, car) * 16.7
+	check(lat <= Vehicle.GRIP + 0.01, "高速打到底側向加速度不超過抓地力")
+	check(Vehicle.yaw_rate(0.5, -2.0, car) < 0, "倒車時左打方向，車頭應往右")
 
 
 # ---------- 規則 ----------
