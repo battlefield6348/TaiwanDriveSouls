@@ -19,6 +19,7 @@ func _initialize() -> void:
 	test_steering()
 	test_rules()
 	test_signals()
+	test_levels()
 	for path in CITY_MAPS:
 		test_city_map(path)
 		test_traffic(path)
@@ -307,6 +308,29 @@ func test_rules() -> void:
 	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0)
 	ids += _drive(e, Vector2(4.95, 50), Vector2(1.65, 40), atan2(3.3, 10), {}, 20.0, 50)
 	check(ids == ["lane_change_no_signal"], "6 分鐘內同規定應合併，得到 %s" % [ids])
+
+
+## 高架橋：同一位置橋上、橋下各查各的車道、標線與高度；橋上的車不會被判橋下的紅燈
+func test_levels() -> void:
+	var m := LaneMap.load_json("res://maps/test_intersection.json")
+	var line := [[4.95, 60, 10.0], [4.95, -60, 10.0]]
+	m.lanes.append({"id": "deck", "type": "through", "center": Geom.to_pts(line), "ys": Geom.to_ys(line), "hw": "motorway", "oneway": true})
+	m._index("lanes", m.lanes.size() - 1, m.lanes[-1].center, m.lanes[-1].ys)
+	m._add_surface({"pts": line, "wl": 5.0, "wr": 5.0})
+	m._add_surface({"pts": [[4.95, 160, 0.0], [4.95, 60, 10.0]], "wl": 5.0, "wr": 5.0})
+	var p := Vector2(4.95, 40)
+	check(m.lane_at(p, 10.0).id == "deck" and m.lane_at(p, 0.0).id != "deck", "橋上、橋下應查到各自的車道")
+	check(m.height_at(p, 0.3) == 0.0 and is_equal_approx(m.height_at(p, 9.5), 10.0), "橋上、橋下高度應分開")
+	check(is_equal_approx(m.height_at(Vector2(4.95, 110), 4.5), 5.0), "匝道中間應為一半高度")
+	check(m.height_at(Vector2(30, 0), 10.0) == 10.0, "橋面外緣查不到路面時應維持高度")
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	_signal = "R"
+	for y in [0.0, 10.0]:
+		var e := RuleEngine.new(rules, m, func(_g): return _signal)
+		var a := _snap(Vector2(4.95, 16), 0.0, 0.0, {"pos": Vector3(4.95, y, 16)})
+		var b := _snap(Vector2(4.95, 14), 0.0, 0.1, {"pos": Vector3(4.95, y, 14)})
+		check(e.step(a, b).any(func(v): return v.id == "red_light") == (y == 0.0), "高度 %d 的紅燈判定錯誤" % y)
+	_signal = "G"
 
 
 func test_signals() -> void:

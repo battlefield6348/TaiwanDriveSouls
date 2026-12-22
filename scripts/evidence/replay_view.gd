@@ -86,7 +86,7 @@ func _show(offset: float) -> void:
 		_world.crowd.show_snapshot(npc[1])
 	var v: Dictionary = f.veh
 	_ghost.global_position = v.pos
-	_ghost.rotation.y = v.yaw
+	_ghost.rotation = Vector3(v.get("pitch", 0.0), v.yaw, 0)
 	_vis.apply(v)
 	_signals.override_clock = f.sig
 	var view: Dictionary = _views[_view]
@@ -94,15 +94,15 @@ func _show(offset: float) -> void:
 	_ghost.visible = not view.type.begins_with("own")   # 自己的行車紀錄器在車內，不畫自己的車身
 	match view.type:
 		"own":
-			_dashcam(Geom.v2(v.pos), v.yaw, 1.25)
+			_dashcam(Geom.v2(v.pos), v.yaw, v.pos.y + 1.25)
 		"own_rear":   # 後鏡頭裝在後擋風玻璃，往後拍
-			_dashcam(Geom.v2(v.pos) - Geom.forward_of(v.yaw) * 1.4, v.yaw + PI, 1.3)
+			_dashcam(Geom.v2(v.pos) - Geom.forward_of(v.yaw) * 1.4, v.yaw + PI, v.pos.y + 1.3)
 		"npc":
 			var pose := _pose_of(npc, view.id)
 			if pose.is_empty():
 				_follow(v)
 			else:
-				_dashcam(pose[0], pose[1], 1.4)
+				_dashcam(pose[0], pose[1], pose[2] + 1.4)
 		_:
 			_follow(v)
 	_overlay.queue_redraw()
@@ -169,12 +169,12 @@ func _follow(v: Dictionary) -> void:
 	_cam.look_at(v.pos + Vector3(-sin(v.yaw), 0, -cos(v.yaw)) * 10.0 + Vector3.UP * 0.8)
 
 
-## 從錄下的 NPC 位置 [id, x, z, yaw, ...] 找出某台車：[位置, 朝向]
+## 從錄下的 NPC 位置 [id, x, z, yaw, y, ...] 找出某台車：[位置, 朝向, 高度]
 static func _pose_of(npc, id: int) -> Array:
 	if npc == null or npc.size() < 3:
 		return []
 	var p: PackedFloat32Array = npc[2]
-	for i in range(0, p.size(), 4):
+	for i in range(0, p.size(), Traffic.POSE):
 		if int(p[i]) == id:
-			return [Vector2(p[i + 1], p[i + 2]), p[i + 3]]
+			return [Vector2(p[i + 1], p[i + 2]), p[i + 3], p[i + 4]]
 	return []

@@ -109,7 +109,7 @@ func _walkable(c: Dictionary) -> bool:
 		var pts := MapBuilder._offset(c.pts, SIDEWALK)
 		c.path = pts
 		for q in pts:
-			for l in _map.near("lanes", q, q):
+			for l in _map.near("lanes", q, q, 0.0):
 				if Geom.dist_to_polyline(l.center, q) < 3.0:
 					c.path = null
 					return false

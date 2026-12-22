@@ -36,6 +36,7 @@ var input_enabled := true
 var visuals: VehicleVisuals
 var cam: Camera3D
 var clock := 0.0
+var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
 var _brake_light := false
 var _rev_armed := false
 var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底）
@@ -182,8 +183,9 @@ func _physics_process(dt: float) -> void:
 	var yaw_delta := yaw_rate(steer, speed, spec) * dt
 	rotation.y += yaw_delta
 	controls.update(dt, yaw_delta, steer)
-	velocity = -global_transform.basis.z * speed
+	velocity = Vector3(-sin(rotation.y), 0, -cos(rotation.y)) * speed
 	move_and_slide()
+	_follow_ground(dt)
 	if get_slide_collision_count() > 0:
 		speed *= 0.3
 	clock += dt
@@ -192,6 +194,18 @@ func _physics_process(dt: float) -> void:
 	for m in _mirrors:
 		m.cam.global_transform = m.marker.global_transform
 	moved.emit(prev, cur)
+
+
+## 貼著路面：高度取車身中心處，俯仰取前後軸的高度差
+func _follow_ground(dt: float) -> void:
+	if not height_at.is_valid():
+		return
+	var p := Geom.v2(global_position)
+	var y: float = height_at.call(p, global_position.y)
+	var axle: Vector2 = Geom.forward_of(rotation.y) * spec.wheelbase / 2
+	var rise: float = height_at.call(p + axle, y) - height_at.call(p - axle, y)
+	global_position.y = y
+	rotation.x = lerpf(rotation.x, atan2(rise, spec.wheelbase), minf(1.0, dt * 10.0))
 
 
 ## 方向盤往按鍵方向漸進轉動：停車約 1 秒打到底，越快轉得越慢、能打的角度也越小；
@@ -216,7 +230,7 @@ static func yaw_rate(s: float, spd: float, sp: Dictionary) -> float:
 
 func snapshot() -> Dictionary:
 	return {
-		"t": clock, "pos": global_position, "yaw": rotation.y, "speed": speed, "kind": kind,
+		"t": clock, "pos": global_position, "yaw": rotation.y, "pitch": rotation.x, "speed": speed, "kind": kind,
 		"half_len": spec.size.z / 2, "turn": controls.turn, "turn_age": controls.turn_age,
 		"hazard": controls.hazard, "fog_front": controls.fog_front, "fog_rear": controls.fog_rear,
 		"high": controls.high_beam(), "brake": _brake_light, "reverse": speed < -0.05,

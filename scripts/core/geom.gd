@@ -49,6 +49,17 @@ static func to_pts(arr: Array) -> PackedVector2Array:
 	return out
 
 
+## 點的第三個值是高度（選填）；全部在地面（0）時回傳空陣列
+static func to_ys(arr: Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for p in arr:
+		out.append(p[2] if p.size() > 2 else 0.0)
+	for y in out:
+		if y != 0.0:
+			return out
+	return PackedFloat32Array()
+
+
 ## 兩個有方向的矩形（中心、車頭方向、半寬半長）是否重疊：分離軸檢查四個軸
 static func obb_overlap(c1: Vector2, f1: Vector2, h1: Vector2, c2: Vector2, f2: Vector2, h2: Vector2) -> bool:
 	var d := c2 - c1

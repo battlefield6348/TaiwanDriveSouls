@@ -217,11 +217,12 @@ func spawn(kind: String) -> void:
 	var s: Dictionary = map.data.spawn
 	vehicle.global_position = Vector3(s.pos[0], 0, s.pos[1])
 	vehicle.rotation.y = s.yaw
+	vehicle.height_at = map.height_at
 	vehicle.moved.connect(_on_moved)
 	engine = RuleEngine.new(rules_data, map, signals.state)
 	hud = Hud.new()
 	add_child(hud)
-	hud.setup_map(map.data.roads, vehicle)
+	hud.setup_map(map.data.roads + map.data.get("decks", []), vehicle)
 	if has_traffic:   # 有車道連接資料的地圖才放 NPC
 		await _show_stage("建立行人", 3)
 		crowd = Crowd.new()
@@ -247,7 +248,7 @@ func spawn(kind: String) -> void:
 
 func _process(_delta: float) -> void:
 	if vehicle and not _ended:
-		hud.show_state(vehicle, map.lane_at(Geom.v2(vehicle.global_position)))
+		hud.show_state(vehicle, map.lane_at(Geom.v2(vehicle.global_position), vehicle.global_position.y))
 
 
 func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
@@ -277,7 +278,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	var dt: float = cur.t - prev.t
 	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),
-		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2), "speed": cur.speed}
+		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2), "speed": cur.speed, "y": cur.pos.y}
 	crowd.step(dt, me.pos)
 	traffic.step(dt, me, crowd.positions())
 	if _crash_t >= 0.0:
@@ -292,8 +293,8 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	# 停住被 NPC 碰到不算玩家肇事
 	if absf(cur.speed) <= 0.5:
 		return
-	var car := traffic.hit(me.pos, me.dir, me.half)
-	var ped := crowd.hit(me.pos, me.dir, me.half) if car.is_empty() else {}
+	var car := traffic.hit(me.pos, me.dir, me.half, me.y)
+	var ped := crowd.hit(me.pos, me.dir, me.half) if car.is_empty() and me.y < LaneMap.LEVEL else {}
 	if not car.is_empty() or not ped.is_empty():
 		_crash(cur, car, ped)
 
@@ -311,7 +312,7 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
 		views.append({"type": "npc", "id": car.id, "label": "對方（%s）的行車紀錄器" % traffic.name_of(car)})
 	else:
 		crowd.knock(ped, push)
-		var w := traffic.witness_for(Geom.v2(cur.pos), -1, [vehicle.get_rid()])
+		var w := traffic.witness_for(Geom.v2(cur.pos), -1, [vehicle.get_rid()], cur.pos.y)
 		if not w.is_empty():
 			views.append(w)
 	violations.append({"id": "crash", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
@@ -342,16 +343,18 @@ func _report_stop(cur: Dictionary, by: Dictionary) -> void:
 
 ## 停在車道中有沒有正當理由：不在車道上（路口內）、前方 30m 內停止線非綠燈或須停車再開／讓路、前方近距離有車或行人
 func _stop_reason(me: Dictionary) -> bool:
-	if map.lane_at(me.pos).is_empty():
+	var y: float = me.get("y", 0.0)
+	if map.lane_at(me.pos, y).is_empty():
 		return true
 	var right := Vector2(-me.dir.y, me.dir.x)
-	for l in map.near("stops", me.pos - Vector2.ONE * 30, me.pos + Vector2.ONE * 30):
+	for l in map.near("stops", me.pos - Vector2.ONE * 30, me.pos + Vector2.ONE * 30, y):
 		var ahead: float = (l.a - me.pos).dot(me.dir)
 		if l.dir.dot(me.dir) > 0.7 and ahead > -1.0 and ahead < 30.0 \
 				and (signals.state(l.group) != "G" or l.ctrl in ["stop", "flash_red", "yield"]):
 			return true
-	var blockers: Array = traffic.npcs.map(func(n): return n.pos)
-	blockers.append_array(Array(crowd.positions()))
+	var blockers: Array = traffic.npcs.filter(func(n): return absf(n.y - y) < LaneMap.LEVEL).map(func(n): return n.pos)
+	if y < LaneMap.LEVEL:
+		blockers.append_array(Array(crowd.positions()))
 	for p in blockers:
 		var rel: Vector2 = p - me.pos
 		if rel.dot(me.dir) > 0.0 and rel.dot(me.dir) < 15.0 and absf(rel.dot(right)) < 2.5:
@@ -362,7 +365,7 @@ func _stop_reason(me: Dictionary) -> bool:
 ## 檢舉都來自其他車的行車紀錄器：找當時拍得到玩家的 NPC 車；沒有 NPC 的地圖假想同車道後方一台車
 func _pick_witness(v: Dictionary) -> Dictionary:
 	if traffic:
-		var w := traffic.witness_for(Geom.v2(v.pos), -1, [vehicle.get_rid()])
+		var w := traffic.witness_for(Geom.v2(v.pos), -1, [vehicle.get_rid()], v.pos.y)
 		if not w.is_empty():
 			return w
 	return {"type": "follow", "label": "後方車輛的行車紀錄器"}

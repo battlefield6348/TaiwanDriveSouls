@@ -52,10 +52,11 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 		_halt_front = f2
 		_halt_t = cur.t
 	_check_red_light(f1, f2, cur, out)
-	_check_box(p2, cur, out)
-	_check_hatch(p2, cur, out)
-	_check_two_stage(p2, fwd, cur, out)
-	_check_wait_box(p2, cur, out)
+	if cur.pos.y < LaneMap.LEVEL:   # 網狀線、槽化線、待轉區都在平面道路，從上方橋面經過不算
+		_check_box(p2, cur, out)
+		_check_hatch(p2, cur, out)
+		_check_two_stage(p2, fwd, cur, out)
+		_check_wait_box(p2, cur, out)
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
@@ -83,7 +84,7 @@ func _emit(id: String, s: Dictionary, out: Array) -> void:
 
 ## 車頭越過「進入路口」的停止線（機慢車停止線，或唯一的停止線）
 func _check_red_light(f1: Vector2, f2: Vector2, s: Dictionary, out: Array) -> void:
-	for l in map.near("stops", f1, f2):
+	for l in map.near("stops", f1, f2, s.pos.y):
 		if l.kind == "car" or (f2 - f1).dot(l.dir) <= 0 or not Geom.crosses(f1, f2, l.a, l.b):
 			continue
 		intersections += 1
@@ -112,13 +113,13 @@ func _check_red_curb(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> voi
 	if _stopped_for < CURB_SEC or _curb_done:
 		return
 	var near := false
-	for l in map.near("lines", p - Vector2.ONE * CURB_NEAR, p + Vector2.ONE * CURB_NEAR):
+	for l in map.near("lines", p - Vector2.ONE * CURB_NEAR, p + Vector2.ONE * CURB_NEAR, s.pos.y):
 		if l.style == "red" and Geom.dist_to_polyline(l.pts, p) < CURB_NEAR:
 			near = true
 			break
 	if not near:
 		return
-	for l in map.near("stops", p, p + fwd * QUEUE_LOOK):
+	for l in map.near("stops", p, p + fwd * QUEUE_LOOK, s.pos.y):
 		var ahead: float = ((l.a + l.b) / 2 - p).dot(fwd)
 		if fwd.dot(l.dir) > 0.7 and ahead > 0 and ahead < QUEUE_LOOK:
 			return
@@ -192,7 +193,7 @@ func _check_overhang(f: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Ar
 	if _stopped_for < 1.0 or _overhang_done:
 		return
 	var own := "car" if s.kind == "car" else "scooter"   # 只有一條停止線的路口為 "all"，兩種車都適用
-	for l in map.near("stops", f - Vector2.ONE * 5, f + Vector2.ONE * 5):
+	for l in map.near("stops", f - Vector2.ONE * 5, f + Vector2.ONE * 5, s.pos.y):
 		if (l.kind != own and l.kind != "all") or fwd.dot(l.dir) < 0.7 or signal_state.call(l.group) != "R":
 			continue
 		var beyond: float = (f - l.a).dot(l.dir)
@@ -203,7 +204,7 @@ func _check_overhang(f: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Ar
 
 
 func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
-	for l in map.near("lines", p1, p2):
+	for l in map.near("lines", p1, p2, s.pos.y):
 		var i := Geom.polyline_crossing(l.pts, p1, p2)
 		if i < 0:
 			continue

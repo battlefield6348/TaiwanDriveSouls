@@ -31,6 +31,7 @@ const YIELD_SPEED := 4.0   # 讓路線前減到這個速度
 const FLASH_SPEED := 8.0   # 閃黃燈減速通過
 const CROSS_LOOK := 25.0   # 支線道起步前看路口多遠內有沒有車
 const GIVE_UP := 8.0       # 等太久就硬切（避免整個路口卡死）
+const POSE := 5            # poses() 每台車幾個數字
 const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
 const STUCK := 8.0         # 在路口內互卡超過這麼久就暫時忽略其他 NPC
 const REACT := 0.8         # 看到玩家減速到開始反應的時間
@@ -80,11 +81,13 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		for p in pts:
 			c.add_point(p)
 		var n := pts.size()
+		var ys: PackedFloat32Array = m.lanes[i].ys
 		var key: String = d.id.get_slice("_", 0)   # 路段＋方向，例如 e12f
 		_lane.append({"curve": c, "len": c.get_baked_length(), "j0": d.j0, "j1": d.j1, "i": int(d.i), "n": int(d.n),
 			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i,
 			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
+			"pts": pts, "ys": ys, "y0": ys[0] if not ys.is_empty() else 0.0, "y1": ys[-1] if not ys.is_empty() else 0.0,
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
 			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
 		_ids[d.id] = i
@@ -158,7 +161,7 @@ func _options(i: int, by_start: Dictionary) -> Array:
 			var k: int = _ids[near_lane.id]
 			var o: Dictionary = _lane[k]
 			var v: Vector2 = o.start - l.end
-			if o.edge != l.edge and v.length() < 30 and v.dot(l.end_dir) > 0 and o.start_dir.dot(l.end_dir) > -0.3:
+			if o.edge != l.edge and absf(o.y0 - l.y1) < LaneMap.LEVEL and v.length() < 30 and v.dot(l.end_dir) > 0 and o.start_dir.dot(l.end_dir) > -0.3:
 				cand.append(k)
 	var by_key := {}
 	for k in cand:
@@ -265,6 +268,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
 		"go": false, "halt": 0.0, "two": 0, "spin": 0.0, "steer": 0.0,
+		"y": LaneMap.y_on(l.pts, l.ys, l.curve.sample_baked(s)), "pitch": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0,
 		"side0": 0.9 if scooter else 0.0, "tailgate": not scooter and randf() < TAILGATE, "by_player": false,
 		"annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0}
@@ -308,9 +312,16 @@ func _place(n: Dictionary) -> void:
 	if n.two == 2 and s >= n.len - 0.5:   # 在待轉區內轉向候轉方向
 		n.dir = _waits[_lane[n.lane].wait].dir
 	n.pos = p + Vector2(-n.dir.y, n.dir.x) * n.side
+	var l: Dictionary = _lane[n.lane]
+	if l.ys.is_empty() and (not n.link or n.next == -1 or _lane[n.next].ys.is_empty()):   # 平面道路不用查高度
+		n.y = 0.0
+		n.pitch = 0.0
+	else:
+		n.y = _map.height_at(n.pos, n.y)
+		n.pitch = atan2(_map.height_at(n.pos + n.dir * 1.3, n.y) - _map.height_at(n.pos - n.dir * 1.3, n.y), 2.6)
 
 
-## player：{pos, dir, half, speed}；peds：行人位置
+## player：{pos, dir, half, speed, y}；peds：行人位置
 func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	_player = player
 	_lead_hist.append(player.get("speed", 0.0))
@@ -321,14 +332,15 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		_refresh = 1.0
 		_refresh_nearby(player.pos)
 	_spawn_some(player.pos, SPAWN_MIN, 4)
-	# 障礙物：[位置, 半寬半長, NPC 本身或 null]；前 npcs.size() 筆與 npcs 同順序
+	# 障礙物：[位置, 半寬半長, NPC 本身或 null, 高度]；前 npcs.size() 筆與 npcs 同順序
 	var obs: Array = []
 	for n in npcs:
-		obs.append([n.pos, n.half, n])
+		obs.append([n.pos, n.half, n, n.y])
 	_player_obs = obs.size()
-	obs.append([player.pos, player.half, null])
+	var py: float = player.get("y", 0.0)
+	obs.append([player.pos, player.half, null, py])
 	for p in peds:
-		obs.append([p, Vector2(0.3, 0.3), null])
+		obs.append([p, Vector2(0.3, 0.3), null, 0.0])
 	for i in range(npcs.size() - 1, -1, -1):
 		var n: Dictionary = npcs[i]
 		if n.pos.distance_to(player.pos) > RANGE:
@@ -365,7 +377,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		_react_to_player(n, dt)
 		_place(n)
 		_roll_wheels(n, angle_difference(yaw0, atan2(-n.dir.x, -n.dir.y)), n.speed * dt, dt)
-		if _rear_end.is_empty() and n.speed > 1.0 and (player.pos - n.pos).dot(n.dir) > 0.0 \
+		if _rear_end.is_empty() and n.speed > 1.0 and absf(n.y - py) < LaneMap.LEVEL and (player.pos - n.pos).dot(n.dir) > 0.0 \
 				and Geom.obb_overlap(n.pos, n.dir, n.half, player.pos, player.dir, player.half):
 			_rear_end = n
 	_draw()
@@ -399,6 +411,8 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 		if j == me:
 			continue
 		var o: Array = obs[j]
+		if absf(o[3] - n.y) > LaneMap.LEVEL:   # 橋上、橋下互不影響
+			continue
 		var other = o[2]
 		if other != null and n.ghost > 0.0 and other.link:   # 互卡時只忽略路口內的車，不穿過排隊的車
 			continue
@@ -463,7 +477,7 @@ func _cross_clear(n: Dictionary, me: int, obs: Array) -> bool:
 		if j == me:
 			continue
 		var o: Array = obs[j]
-		if o[0].distance_to(at) > CROSS_LOOK:
+		if o[0].distance_to(at) > CROSS_LOOK or absf(o[3] - n.y) > LaneMap.LEVEL:
 			continue
 		var other = o[2]
 		if other == null:
@@ -498,7 +512,7 @@ func _react_to_player(n: Dictionary, dt: float) -> void:
 	if n.annoy > ANNOY and n.honk <= 0.0:
 		n.honk = HONK_GAP
 		n.flash = 1.2
-		_play_horn(n.pos)
+		_play_horn(Vector3(n.pos.x, n.y + 1.0, n.pos.y))
 	if n.annoy > PASS and not n.link and absf(n.side - n.side0) < 0.1:
 		_change_lane(n)
 
@@ -565,10 +579,10 @@ func follower(pos: Vector2, dir: Vector2, dist: float) -> Dictionary:
 	return best
 
 
-func _play_horn(at: Vector2) -> void:
+func _play_horn(at: Vector3) -> void:
 	for a in _horns:
 		if not a.playing:
-			a.global_position = Vector3(at.x, 1.0, at.y)
+			a.global_position = at
 			a.play()
 			return
 
@@ -673,9 +687,8 @@ func _draw() -> void:
 		var c: int = counts[n.kind]
 		if c >= k.mm.instance_count:
 			continue
-		var yaw := atan2(-n.dir.x, -n.dir.y)
-		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, n.roll)   # 倒地時繞車身縱軸翻倒
-		var body := Transform3D(basis, Vector3(n.pos.x, 0.35 * sin(n.roll), n.pos.y))
+		var basis := _facing(n) * Basis(Vector3.BACK, n.roll)   # 倒地時繞車身縱軸翻倒
+		var body := Transform3D(basis, Vector3(n.pos.x, n.y + 0.35 * sin(n.roll), n.pos.y))
 		MeshUtil.mm_put(k.buf, c, body)
 		counts[n.kind] = c + 1
 		var t: int = 1 if n.scooter else 0
@@ -694,13 +707,16 @@ func _draw() -> void:
 	_draw_lamps()
 
 
+static func _facing(n: Dictionary) -> Basis:
+	return Basis(Vector3.UP, atan2(-n.dir.x, -n.dir.y)) * Basis(Vector3.RIGHT, n.pitch)
+
+
 ## 閃大燈（車頭兩盞白燈，每 0.15 秒亮暗）與換道方向燈（車頭車尾琥珀色，每 0.4 秒）
 func _draw_lamps() -> void:
 	var count := 0
 	var cap: int = _lamps.mm.instance_count
 	for n in npcs:
-		var yaw := atan2(-n.dir.x, -n.dir.y)
-		var body := Transform3D(Basis(Vector3.UP, yaw), Vector3(n.pos.x, 0, n.pos.y))
+		var body := Transform3D(_facing(n), Vector3(n.pos.x, n.y, n.pos.y))
 		var hx: float = n.half.x - 0.2
 		var hy: float = n.half.y + 0.02
 		var y := 1.0 if n.scooter else 0.62
@@ -719,9 +735,9 @@ func _draw_lamps() -> void:
 
 
 ## 玩家車身（中心、車頭方向、半寬半長）撞到的 NPC 車，沒有回傳空字典
-func hit(c: Vector2, f: Vector2, h: Vector2) -> Dictionary:
+func hit(c: Vector2, f: Vector2, h: Vector2, y := 0.0) -> Dictionary:
 	for n in npcs:
-		if Geom.obb_overlap(c, f, h, n.pos, n.dir, n.half):
+		if absf(n.y - y) < LaneMap.LEVEL and Geom.obb_overlap(c, f, h, n.pos, n.dir, n.half):
 			return n
 	return {}
 
@@ -737,14 +753,14 @@ func knock(n: Dictionary, push: Vector2) -> void:
 ## 挑一台拍得到玩家的 NPC 車：50m 內、玩家在鏡頭 ±40° 內、中間沒有房子擋住。
 ## 玩家越靠近畫面中央、距離越接近 15m 越優先；都拍不到就回傳 {}。
 ## skip：射線要略過的碰撞體（玩家自己的車）
-func witness_for(pos: Vector2, exclude := -1, skip: Array = []) -> Dictionary:
+func witness_for(pos: Vector2, exclude := -1, skip: Array = [], y := 0.0) -> Dictionary:
 	var space := get_world_3d().direct_space_state
 	var ignore: Array[RID] = []
 	ignore.assign(skip)
 	var best: Dictionary = {}
 	var best_score := INF
 	for n in npcs:
-		if n.id == exclude or n.crashed:
+		if n.id == exclude or n.crashed or absf(n.y - y) > LaneMap.LEVEL:
 			continue
 		var rel: Vector2 = pos - n.pos
 		var d := rel.length()
@@ -753,7 +769,7 @@ func witness_for(pos: Vector2, exclude := -1, skip: Array = []) -> Dictionary:
 		var off := absf(rel.angle_to(n.dir))
 		if off > deg_to_rad(40):
 			continue
-		var ray := PhysicsRayQueryParameters3D.create(Vector3(n.pos.x, 1.4, n.pos.y), Vector3(pos.x, 1.4, pos.y))
+		var ray := PhysicsRayQueryParameters3D.create(Vector3(n.pos.x, n.y + 1.4, n.pos.y), Vector3(pos.x, y + 1.4, pos.y))
 		ray.exclude = ignore
 		if not space.intersect_ray(ray).is_empty():
 			continue
@@ -770,11 +786,11 @@ func name_of(n: Dictionary) -> String:
 	return _kinds[n.kind].name
 
 
-## 重播用：每台 NPC 的 [id, x, z, 朝向]，行車紀錄器視角靠 id 找到拍攝的車
+## 重播用：每台 NPC 的 [id, x, z, 朝向, 高度]，行車紀錄器視角靠 id 找到拍攝的車
 func poses() -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	for n in npcs:
-		out.append_array([n.id, n.pos.x, n.pos.y, atan2(-n.dir.x, -n.dir.y)])
+		out.append_array([n.id, n.pos.x, n.pos.y, atan2(-n.dir.x, -n.dir.y), n.y])
 	return out
 
 
