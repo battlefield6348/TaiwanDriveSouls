@@ -13,7 +13,7 @@ var stop_lines: Array = []  # {id, kind, group, ctrl, a, b, dir: Vector2}；ctrl
 var boxes: Array = []       # 網狀線範圍（PackedVector2Array）
 var hatches: Array = []     # 槽化線範圍（PackedVector2Array）
 var waits: Array = []       # 機慢車待轉區範圍（PackedVector2Array）
-var curbs: Array = []       # 人行道與分隔島的路緣（PackedVector2Array）
+var curbs: Array = []       # 人行道與分隔島的路緣 {pts, island}，人行道（島）在行進方向右側
 var _islands: Array = []    # 分隔島：[外接方框, 外緣]
 var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高]（那一格內的高度範圍）
 var _surfaces := {}         # Vector2i -> [[a, b, 高度 a, 高度 b, 左半寬, 右半寬]]，只收有高度的路面（橋面、山路）
@@ -50,7 +50,7 @@ static func load_json(path: String) -> LaneMap:
 		if c.has("kind"):   # 水溝、護欄、山壁擋車，壓不過去
 			continue
 		var pts := Geom.to_pts(c.pts)
-		m.curbs.append(pts)
+		m.curbs.append({"pts": pts, "island": c.get("island", false)})
 		m._index("curbs", m.curbs.size() - 1, pts)
 		if c.get("island", false):
 			var box := Rect2(pts[0], Vector2.ZERO)
@@ -127,7 +127,7 @@ func height_at(p: Vector2, near_y: float) -> float:
 
 ## a→b 有沒有壓過人行道或分隔島的路緣
 func crosses_curb(a: Vector2, b: Vector2) -> bool:
-	return near("curbs", a, b).any(func(pts): return Geom.polyline_crossing(pts, a, b) >= 0)
+	return near("curbs", a, b).any(func(c): return Geom.polyline_crossing(c.pts, a, b) >= 0)
 
 
 ## 多段線上離 p 最近處的高度

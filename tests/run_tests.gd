@@ -507,6 +507,14 @@ func test_curbs(path: String) -> void:
 	var mid := (walk[0] + walk[1]) / 2
 	var out := Vector2(-d.y, d.x)
 	check(m.crosses_curb(mid - out, mid + out) and not m.crosses_curb(mid - out, mid - out * 0.5), "壓過人行道路緣應偵測得到")
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	for kind in ["car", "scooter"]:
+		for up in [true, false]:
+			var e := RuleEngine.new(rules, m, func(_g): return "G")
+			var a := _snap(mid - out * (0.2 if up else -0.2), 0.0, 0.0, {"kind": kind})
+			var b := _snap(mid + out * (0.2 if up else -0.2), 0.0, 0.1, {"kind": kind})
+			var ids := e.step(a, b).map(func(v): return v.id)
+			check(ids == (["sidewalk"] if up else []), "%s %s人行道，得到 %s" % [kind, "開上" if up else "開下", ids])
 	check(m.height_at(mid + out * 2.0, 0.0) == 0.0, "人行道與路面同高")
 	var isle: Array = m._islands[0]
 	check(is_equal_approx(m.height_at(isle[1][0].lerp(isle[1][isle[1].size() / 2], 0.5), 0.0), MapBuilder.CURB_H), "分隔島島面應比路面高")

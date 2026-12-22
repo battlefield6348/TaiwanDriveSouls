@@ -60,6 +60,7 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 		_check_hatch(p2, cur, out)
 		_check_two_stage(p2, fwd, cur, out)
 		_check_wait_box(p2, cur, out)
+		_check_sidewalk(p1, p2, cur, out)
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
@@ -145,6 +146,15 @@ func _check_two_stage(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> vo
 	_two_stage = {}
 	if not _in_any(map.waits, p):
 		_emit("scooter_direct_left", s, out)
+
+
+## 車身中心越過路緣開上人行道；開回車道不算，分隔島由黃線判定
+func _check_sidewalk(p1: Vector2, p2: Vector2, s: Dictionary, out: Array) -> void:
+	for c in map.near("curbs", p1, p2):
+		var i := -1 if c.island else Geom.polyline_crossing(c.pts, p1, p2)
+		if i >= 0 and Geom.side(c.pts[i], c.pts[i + 1], p1) < 0:
+			_emit("sidewalk", s, out)
+			return
 
 
 ## 汽車在待轉區內停住超過 1 秒
