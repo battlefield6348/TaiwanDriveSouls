@@ -23,7 +23,7 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		var pose := _pose((stop.a + stop.b) / 2, stop.dir)
 		var width: float = stop.a.distance_to(stop.b)
 		if stop.kind == "car":
-			_paint("機車", pose.translated_local(Vector3(0, 0, -1.6)))
+			_scooter_icon((stop.a + stop.b) / 2 + stop.dir * 1.6, stop.dir)
 		if stop.kind == "scooter" or map.data.lanes[0].has("j1"):
 			continue
 		_roadside(pose.translated_local(Vector3(width/2 + 0.85, 0, 16)), true)
@@ -218,6 +218,29 @@ func _arrow(c: Vector2, f: Vector2, turns: String) -> void:
 			continue
 		MeshUtil.add_ground_quad(st, at.call(arm - 0.1, 0.0), at.call(arm + 0.1, 0.0), at.call(arm + 0.1, side * 0.7), at.call(arm - 0.1, side * 0.7), y)
 		MeshUtil.add_ground_tri(st, at.call(arm - 0.4, side * 0.7), at.call(arm + 0.4, side * 0.7), at.call(arm, side * 1.5), y)
+
+
+## 機慢車停等區的機車圖案（設置規則 §174-2 附圖）：正面的機車騎士，寬 0.8m、長 2.5m，中心在 c，頭朝行車方向 f
+func _scooter_icon(c: Vector2, f: Vector2) -> void:
+	var st := arrows.at(c)
+	var r := Vector2(-f.y, f.x)
+	var fill := func(pts: Array) -> void:   # 座標：x 往右、y 往前（公尺）
+		var poly := PackedVector2Array(pts)
+		var tri := Geometry2D.triangulate_polygon(poly)
+		for i in range(0, tri.size(), 3):
+			var v := [0, 1, 2].map(func(k): return c + r * poly[tri[i + k]].x + f * poly[tri[i + k]].y)
+			MeshUtil.add_ground_tri(st, v[0], v[1], v[2], 0.032)
+	var ellipse := func(y: float, rx: float, ry: float, i: int) -> Vector2:
+		return Vector2(rx * cos(TAU * i / 16), y + ry * sin(TAU * i / 16))
+	for i in 16:   # 安全帽：中間留出擋風鏡
+		fill.call([ellipse.call(1.04, 0.2, 0.2, i), ellipse.call(1.04, 0.2, 0.2, i + 1), ellipse.call(1.04, 0.14, 0.055, i + 1), ellipse.call(1.04, 0.14, 0.055, i)])
+	fill.call([Vector2(-0.2, 0.84), Vector2(0.2, 0.84), Vector2(0.15, 0.22), Vector2(-0.15, 0.22)])   # 身體
+	fill.call([Vector2(-0.4, 0.22), Vector2(0.4, 0.22), Vector2(0.4, 0.06), Vector2(-0.4, 0.06)])      # 把手
+	fill.call(range(16).map(func(i): return ellipse.call(-0.11, 0.15, 0.15, i)))                       # 車頭燈
+	fill.call([Vector2(-0.08, -0.36), Vector2(0.08, -0.36), Vector2(0.08, -1.25), Vector2(-0.08, -1.25)])   # 前輪
+	for s in [-1.0, 1.0]:
+		fill.call([Vector2(s * 0.22, 0.83), Vector2(s * 0.4, 0.52), Vector2(s * 0.3, 0.22), Vector2(s * 0.2, 0.22), Vector2(s * 0.28, 0.52), Vector2(s * 0.19, 0.64)])   # 手臂
+		fill.call([Vector2(s * 0.19, -0.05), Vector2(s * 0.4, -0.55), Vector2(s * 0.25, -0.94), Vector2(s * 0.17, -0.94), Vector2(s * 0.17, -0.73), Vector2(s * 0.28, -0.55), Vector2(s * 0.12, -0.27)])   # 腿
 
 
 ## 立在牌面上的字（正面朝區域 +Z），height 為字高（公尺）
