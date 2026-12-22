@@ -8,21 +8,17 @@ signal moved(prev: Dictionary, cur: Dictionary)
 const SPECS := {
 	"car": {"max": 31.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "rev_max": 4.0,
 		"lock": deg_to_rad(35), "wheelbase": 2.7, "wheel_turns": deg_to_rad(540),
-		"size": Vector3(1.8, 1.45, 4.5), "eye": Vector3(-0.37, 1.2, 0.25)},
+		"size": Vector3(1.8, 1.45, 4.5)},
 	"scooter": {"max": 16.0, "accel": 5.0, "brake": 13.0, "drag": 1.5, "rev_max": 0.0,
 		"lock": deg_to_rad(40), "wheelbase": 1.3, "wheel_turns": deg_to_rad(40),
-		"size": Vector3(0.6, 1.2, 1.75), "eye": Vector3(0, 1.5, 0.3)},
+		"size": Vector3(0.6, 1.2, 1.75)},
 }
-# 後照鏡：鏡面位置、鏡面大小、取景相機位置、取景朝向（PI＝正後方）
-const MIRRORS := {
-	"car": [
-		{"quad": Vector3(-0.95, 0.96, -0.79), "size": Vector2(0.18, 0.11), "cam": Vector3(-1.0, 1.0, -0.9), "yaw": PI - 0.12},
-		{"quad": Vector3(0.95, 0.96, -0.79), "size": Vector2(0.18, 0.11), "cam": Vector3(1.0, 1.0, -0.9), "yaw": PI + 0.2},
-		{"quad": Vector3(0, 1.32, -0.3), "size": Vector2(0.26, 0.07), "cam": Vector3(0, 1.3, 1.45), "yaw": PI},
-	],
-	"scooter": [
-		{"quad": Vector3(-0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "cam": Vector3(-0.3, 1.34, -0.55), "yaw": PI - 0.1},
-		{"quad": Vector3(0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "cam": Vector3(0.3, 1.34, -0.55), "yaw": PI + 0.1},
+# 機車的視野與後照鏡（欄位同 Cockpit.SEDAN）
+const SCOOTER_VIEW := {
+	"eye": Vector3(0, 1.5, 0.3), "fov": 78.0, "pitch": 0.0,
+	"mirrors": [
+		{"quad": Vector3(-0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(-0.3, 1.34, -0.55), "yaw": PI - 0.1},
+		{"quad": Vector3(0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(0.3, 1.34, -0.55), "yaw": PI + 0.1},
 	],
 }
 const MOUSE_SENS := 0.003
@@ -34,6 +30,7 @@ var controls := VehicleControls.new()
 var speed := 0.0
 var input_enabled := true
 var visuals: VehicleVisuals
+var cockpit: Cockpit   # 機車沒有
 var cam: Camera3D
 var clock := 0.0
 var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
@@ -59,13 +56,18 @@ func _ready() -> void:
 	cs.position.y = spec.size.y / 2 + 0.15   # 底部離地，可壓過緣石
 	add_child(cs)
 	visuals = VehicleVisuals.build(self, kind, true)
+	var view: Dictionary = SCOOTER_VIEW
+	if kind == "car":
+		view = Cockpit.SEDAN
+		cockpit = Cockpit.build(self, view)
 	cam = Camera3D.new()
-	cam.position = spec.eye
+	cam.position = view.eye
+	cam.rotation.x = view.pitch
 	cam.near = 0.05
-	cam.fov = 78   # 座位往後移、視野放寬，右後照鏡才看得到
+	cam.fov = view.fov
 	add_child(cam)
 	cam.current = true
-	for m in MIRRORS[kind]:
+	for m in view.mirrors:
 		_add_mirror(m)
 
 
@@ -94,6 +96,7 @@ func _add_mirror(m: Dictionary) -> void:
 	mat.uv1_scale = Vector3(-1, 1, 1)   # 鏡像左右翻轉
 	quad.material_override = mat
 	quad.position = m.quad
+	quad.rotation.y = m.turn
 	add_child(quad)
 	_mirrors.append({"vp": vp, "cam": c, "marker": marker})
 
@@ -191,6 +194,8 @@ func _physics_process(dt: float) -> void:
 	clock += dt
 	var cur := snapshot()
 	visuals.apply(cur)
+	if cockpit:
+		cockpit.apply(cur)
 	for m in _mirrors:
 		m.cam.global_transform = m.marker.global_transform
 	moved.emit(prev, cur)

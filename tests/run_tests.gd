@@ -21,6 +21,7 @@ func _initialize() -> void:
 	test_signals()
 	test_levels()
 	test_direction_rules()
+	test_cockpit()
 	test_city_map(BIG_MAP)
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
@@ -309,6 +310,20 @@ func test_rules() -> void:
 	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0)
 	ids += _drive(e, Vector2(4.95, 50), Vector2(1.65, 40), atan2(3.3, 10), {}, 20.0, 50)
 	check(ids == ["lane_change_no_signal"], "6 分鐘內同規定應合併，得到 %s" % [ids])
+
+
+## 座艙只讀 snapshot：方向盤方向、車速數字、指示燈
+func test_cockpit() -> void:
+	var parent := Node3D.new()
+	var c := Cockpit.build(parent, Cockpit.SEDAN)
+	var s := {"t": 0.0, "speed": 10.0, "steer": 0.5, "turn": -1, "hazard": false, "high": false, "fog_front": false,
+		"engine": true, "belt": false, "parked": false}
+	c.apply(s)
+	check(c._speed_label.text == "36", "車速應顯示 36，得到 %s" % c._speed_label.text)
+	check(c._wheel.rotation.z > 0, "左轉時方向盤從駕駛看應逆時針")
+	check(c._lamps.turn_l.emission_enabled and not c._lamps.turn_r.emission_enabled, "左方向燈指示應單獨亮")
+	check(c._lamps.belt.emission_enabled, "未繫安全帶指示應亮")
+	parent.free()
 
 
 ## 單行道逆向、國道逆向與倒車、機車上國道、行駛路肩

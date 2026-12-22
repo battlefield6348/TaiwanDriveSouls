@@ -70,6 +70,5 @@ docker compose -f docker/compose.yml up -d web         # http://localhost:8080
 中文字型為思源黑體 Noto Sans TC，採 SIL Open Font License 1.1（見 `fonts/OFL.txt`）。
 
 汽車外觀（玩家轎車與 NPC 車輛）為 Kenney「Car Kit」模型（www.kenney.nl），採 CC0 1.0（見 `assets/vehicles/LICENSE-kenney-car-kit.txt`）。
-汽車內裝（儀表板、前座、方向盤、踏板）取自 som_natalino 的「Red SUV」內裝版本（som-natalino.itch.io/red-suv），採 CC0 1.0（見 `assets/vehicles/interior/LICENSE-red-suv.txt`）。
 
-地圖全部由程式生成，未使用外部地圖資料。
+汽車內裝與地圖全部由程式生成，未使用外部地圖資料。

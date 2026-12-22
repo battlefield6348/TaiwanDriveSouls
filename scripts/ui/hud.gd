@@ -33,7 +33,7 @@ static func panel_style() -> StyleBoxFlat:
 
 
 func _ready() -> void:
-	_label = _rich(Vector2(20, -150), Vector2(850, 132))
+	_label = _rich(Vector2(20, -176), Vector2(520, 158))   # 不蓋住儀表與方向盤
 	_label.anchor_top = 1.0
 	_label.anchor_bottom = 1.0
 	_help = _rich(Vector2(20, 20), Vector2(850, 310))
@@ -122,7 +122,7 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
 	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
 	var direction := "[color=#ffcc70]倒車[/color]" if v.speed < -0.05 else ""
-	var display := "[font_size=30][b]%d[/b][/font_size] km/h　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]F1 按鍵說明　Enter 停妥後結算（測試模式：所有違規都會記錄）[/color]" % [
+	var display := "[font_size=30][b]%d[/b][/font_size] km/h　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]F1 按鍵說明　Enter 停妥後結算[/color]" % [
 		roundi(absf(v.speed) * 3.6), direction, lane_txt, "  ".join(parts)]
 	if _label.text != display:
 		_label.text = display
