@@ -6,7 +6,7 @@ extends CharacterBody3D
 signal moved(prev: Dictionary, cur: Dictionary)
 
 const SPECS := {
-	"car": {"max": 22.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "rev_max": 4.0,
+	"car": {"max": 31.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "rev_max": 4.0,
 		"lock": deg_to_rad(35), "wheelbase": 2.7, "wheel_turns": deg_to_rad(540),
 		"size": Vector3(1.8, 1.45, 4.5), "eye": Vector3(-0.37, 1.2, 0.25)},
 	"scooter": {"max": 16.0, "accel": 5.0, "brake": 13.0, "drag": 1.5, "rev_max": 0.0,

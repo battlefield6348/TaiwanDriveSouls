@@ -22,7 +22,7 @@ const MAJOR := ["trunk", "primary", "secondary", "tertiary"]
 const ACCEL := 2.5
 const BRAKE := 4.0         # 平常煞停用的減速度
 const HARD_BRAKE := 8.0
-const LOOK := 35.0         # 往前看多遠有沒有障礙
+const LOOK := 35.0         # 往前至少看多遠有沒有障礙，車速快時看到煞得住的距離
 const TURN_SPEED := 6.0
 const HAIRPIN := deg_to_rad(120)  # 轉向超過這個角度不走（銳角路口）
 const RIGHT_R := 6.0               # 右轉半徑（公尺）
@@ -85,7 +85,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		var key: String = d.id.get_slice("_", 0)   # 路段＋方向，例如 e12f
 		_lane.append({"curve": c, "len": c.get_baked_length(), "j0": d.j0, "j1": d.j1, "i": int(d.i), "n": int(d.n),
 			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
-			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i,
+			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i, "motorway": String(d.hw).begins_with("motorway"),
 			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
 			"pts": pts, "ys": ys, "y0": ys[0] if not ys.is_empty() else 0.0, "y1": ys[-1] if not ys.is_empty() else 0.0,
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
@@ -155,6 +155,9 @@ func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
 ## 再沒有就是死巷，迴轉到對向。
 func _options(i: int, by_start: Dictionary) -> Array:
 	var l: Dictionary = _lane[i]
+	var fixed: Array = _map.data.lanes[i].get("next", [])   # 國道：地圖直接指定（直行、進減速車道、匯入主線）
+	if not fixed.is_empty():
+		return fixed.map(func(id): return {"lane": _ids[id], "turn": 0})
 	var cand: Array = by_start.get(l.j1, []).filter(func(k): return _lane[k].edge != l.edge)
 	if cand.is_empty():
 		for near_lane in _map.near("lanes", l.end - Vector2.ONE * 30, l.end + Vector2.ONE * 30):
@@ -288,6 +291,8 @@ func _choose(n: Dictionary) -> void:
 		n.next = _waits[w].exit
 		n.next_turn = 0
 		return
+	if n.scooter:   # 機車不上國道
+		opts = opts.filter(func(o): return not _lane[o.lane].motorway)
 	if n.scooter:   # 沒有待轉區的路口，機車不左轉
 		var no_left := opts.filter(func(o): return o.turn != -1)
 		if not no_left.is_empty():
@@ -428,7 +433,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			continue
 		var rel: Vector2 = o[0] - n.pos
 		var along := rel.dot(n.dir)
-		if along <= 0.0 or along > LOOK:
+		if along <= 0.0 or along > maxf(LOOK, n.speed * n.speed / (2.0 * BRAKE) + 10.0):
 			continue
 		if absf(rel.dot(right)) > n.half.x + o[1].x + 0.3:
 			continue
@@ -444,6 +449,9 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 				n.jam = false
 			continue
 		var v := _stop_speed(along - n.half.y - o[1].y - 2.0)
+		if other != null and _lane[n.lane].motorway:   # 國道上前車也在高速行駛：跟著前車的速度，不當成停住的障礙
+			var moving: float = maxf(0.0, other.speed * other.dir.dot(n.dir))
+			v = sqrt(moving * moving + 2.0 * BRAKE * maxf(along - n.half.y - o[1].y - 2.0 - n.speed * 0.6, 0.0))
 		if v < want:
 			want = v
 			n.by_player = false
