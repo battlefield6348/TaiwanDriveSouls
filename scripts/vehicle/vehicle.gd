@@ -79,6 +79,8 @@ func _add_mirror(m: Dictionary) -> void:
 	var c := Camera3D.new()
 	c.fov = 30
 	c.near = 0.3
+	if m.quad.x == 0.0:   # 車內鏡的取景位置在後擋玻璃，看不到內裝；左右鏡要看得到自己的車身
+		c.cull_mask &= ~Cockpit.LAYER
 	c.far = 150.0   # 後照鏡只需要看近處，遠景本來就在霧裡
 	vp.add_child(c)
 	c.current = true

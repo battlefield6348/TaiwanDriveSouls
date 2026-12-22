@@ -72,11 +72,12 @@ func _car(p: Node3D, interior: bool) -> void:
 		_lamp(p, "turn_l" if sx < 0 else "turn_r", Vector3(0.03, 0.05, 0.14), Vector3(sx * 0.91, 0.76, -1.45), AMBER)
 		_lamp(p, "brake", Vector3(0.28, 0.1, 0.03), Vector3(sx * 0.55, 0.72, 2.06), RED)
 		_lamp(p, "reverse", Vector3(0.1, 0.08, 0.03), Vector3(sx * 0.32, 0.72, 2.06), WHITE)
-	var trim := Profile.new()
-	_sedan_trim(trim)
-	var detail := MeshInstance3D.new()
-	detail.mesh = trim.finish()
-	p.add_child(detail)
+	if not interior:   # 自己的車由座艙模型做後照鏡與門把
+		var trim := Profile.new()
+		_sedan_trim(trim)
+		var detail := MeshInstance3D.new()
+		detail.mesh = trim.finish()
+		p.add_child(detail)
 	_lamp(p, "brake", Vector3(0.4, 0.04, 0.03), Vector3(0, 1.36, 1.03), RED)  # 第三煞車燈
 	_lamp(p, "fog_rear", Vector3(0.14, 0.07, 0.03), Vector3(-0.5, 0.38, 2.24), RED)
 
@@ -215,7 +216,7 @@ static func _wheel_mesh(m: Profile, pos: Vector3, r: float, width: float) -> voi
 		m.tube(metal, hub, hub+Vector3.RIGHT*side*0.012, r*0.21, r*0.165)
 
 
-## 只留窗沿以下的車身（模型座標 y 0.66 ≈ 實際高度 0.9m）
+## 玩家自己的車只留車尾與車頭下半（模型座標，車頭朝 +z；y 0.66 ≈ 實際高度 0.9m）
 static func _below_beltline(mesh: Mesh) -> ArrayMesh:
 	if _lower_body:
 		return _lower_body
@@ -225,8 +226,9 @@ static func _below_beltline(mesh: Mesh) -> ArrayMesh:
 	var keep := PackedInt32Array()
 	for i in range(0, idx.size(), 3):
 		var tri := [vs[idx[i]], vs[idx[i + 1]], vs[idx[i + 2]]]
-		# 引擎蓋以後的部分三點都要在窗沿下，才不會留下伸進車內的長三角形
-		if (tri[0].y + tri[1].y + tri[2].y) / 3.0 < 0.66 and tri.all(func(v): return v.y < 0.68 or v.z > 0.55):
+		# 車頭上半、車門與地板由座艙補，只留車尾與車頭下半，才不會有碎片伸進車內
+		var c: Vector3 = (tri[0] + tri[1] + tri[2]) / 3.0
+		if absf(c.z) > 0.6 and c.y < (0.66 if c.z < 0.0 else 0.5):
 			keep.append_array([idx[i], idx[i + 1], idx[i + 2]])
 	arr[Mesh.ARRAY_INDEX] = keep
 	_lower_body = ArrayMesh.new()
