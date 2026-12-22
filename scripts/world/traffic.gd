@@ -58,6 +58,7 @@ var _player := {}          # 本幀玩家 {pos, dir, half, speed}
 var _lead_hist := PackedFloat32Array()   # 玩家近 REACT 秒的車速，後車照延遲後的車速反應
 var _rear_end: Dictionary = {}
 var _player_obs := 0       # 玩家在障礙物清單裡的位置（迴圈中會回收 NPC，不能用 npcs.size()）
+var _dirty := false
 var _lamps: Dictionary     # 閃大燈與方向燈：{mm, buf}
 var _horns: Array = []     # AudioStreamPlayer3D
 var _car_pick: Array = []  # 依出現比例展開的車型索引
@@ -124,7 +125,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 	for t in [[VehicleVisuals.WHEEL_R, 0.113, MAX_CARS * 4], [VehicleVisuals.SCOOTER_WHEEL_R, 0.063, MAX_SCOOTERS * 2]]:
 		var buf := PackedFloat32Array()
 		buf.resize(t[2] * 12)
-		_tires.append({"mm": MeshUtil.multimesh(self, VehicleVisuals.wheel(t[0], t[1]), t[2]), "buf": buf, "r": t[0]})
+		_tires.append({"mm": MeshUtil.multimesh(self, VehicleVisuals.wheel(t[0], t[1], true), t[2]), "buf": buf, "r": t[0]})
 	var lamp_mat := StandardMaterial3D.new()
 	lamp_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lamp_mat.vertex_color_use_as_albedo = true
@@ -385,7 +386,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		if _rear_end.is_empty() and n.speed > 1.0 and absf(n.y - py) < LaneMap.LEVEL and (player.pos - n.pos).dot(n.dir) > 0.0 \
 				and Geom.obb_overlap(n.pos, n.dir, n.half, player.pos, player.dir, player.half):
 			_rear_end = n
-	_draw()
+	_dirty = true
 
 
 ## 這一刻想開多快：速限、轉彎、號誌、前方障礙取最小
@@ -411,11 +412,15 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 				want = minf(want, _stop_speed(left - 1.0))
 		want = minf(want, _yield_speed(n, me, obs, left))
 	var right := Vector2(-n.dir.y, n.dir.x)
+	var reach := maxf(LOOK, n.speed * n.speed / (2.0 * BRAKE) + 10.0)
 	n.by_player = false
 	for j in obs.size():
 		if j == me:
 			continue
 		var o: Array = obs[j]
+		var rel: Vector2 = o[0] - n.pos
+		if not n.link and rel.length_squared() > reach * reach:   # 先排除遠的，大多數在這裡就結束
+			continue
 		if absf(o[3] - n.y) > LaneMap.LEVEL:   # 橋上、橋下互不影響
 			continue
 		var other = o[2]
@@ -431,9 +436,8 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 					want = v_merge
 					n.jam = true
 			continue
-		var rel: Vector2 = o[0] - n.pos
 		var along := rel.dot(n.dir)
-		if along <= 0.0 or along > maxf(LOOK, n.speed * n.speed / (2.0 * BRAKE) + 10.0):
+		if along <= 0.0 or along > reach:
 			continue
 		if absf(rel.dot(right)) > n.half.x + o[1].x + 0.3:
 			continue
@@ -683,6 +687,13 @@ func _link(a: int, b: int) -> Curve2D:
 			c.add_point(p[0], p[1], p[2])
 		_links[key] = c
 	return _links[key]
+
+
+## 物理每秒固定 60 步，幀數較低時一幀會跑好幾步；模型位置每幀只上傳一次
+func _process(_dt: float) -> void:
+	if _dirty:
+		_dirty = false
+		_draw()
 
 
 func _draw() -> void:

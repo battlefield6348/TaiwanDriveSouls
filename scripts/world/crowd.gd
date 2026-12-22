@@ -15,6 +15,7 @@ const SHIRTS := [Color(0.9, 0.9, 0.88), Color(0.2, 0.3, 0.55), Color(0.75, 0.25,
 	Color(0.95, 0.75, 0.3), Color(0.15, 0.15, 0.16), Color(0.6, 0.45, 0.7)]
 const PANTS := [Color(0.15, 0.18, 0.28), Color(0.12, 0.12, 0.13), Color(0.55, 0.5, 0.42), Color(0.35, 0.35, 0.38)]
 
+var _dirty := false
 var peds: Array = []
 var _signals: SignalSystem
 var _map: LaneMap
@@ -211,7 +212,13 @@ func step(dt: float, player_pos: Vector2) -> void:
 				n.sign = 1.0
 		if n.moving:
 			n.phase += n.speed * dt * 5.0
-	_draw()
+	_dirty = true
+
+
+func _process(_dt: float) -> void:   # 與 Traffic 相同，每幀只上傳一次
+	if _dirty:
+		_dirty = false
+		_draw()
 
 
 func _draw() -> void:

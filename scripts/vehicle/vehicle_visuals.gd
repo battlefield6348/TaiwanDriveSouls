@@ -97,9 +97,9 @@ static func _sedan_trim(m: Profile) -> void:
 
 
 ## 單一輪胎（軸朝 x），NPC 的輪子用 MultiMesh 另外畫才能轉動
-static func wheel(r: float, width: float) -> ArrayMesh:
+static func wheel(r: float, width: float, simple := false) -> ArrayMesh:
 	var m := Profile.new()
-	_wheel_mesh(m, Vector3.ZERO, r, width)
+	_wheel_mesh(m, Vector3.ZERO, r, width, simple)
 	return m.finish()
 
 
@@ -202,17 +202,18 @@ static func _add_helmet(m: Profile, helmet: Color) -> void:
 	m.oval(Color("22384b"), Vector3(0,1.578,-0.036), Vector3(0.148,0.091,0.113), 12)
 
 
-static func _wheel_mesh(m: Profile, pos: Vector3, r: float, width: float) -> void:
+## simple：NPC 用，面數約一半（畫面上有兩百顆輪胎）
+static func _wheel_mesh(m: Profile, pos: Vector3, r: float, width: float, simple := false) -> void:
 	var metal := Color("bec9d1")
 	var axis := Basis(Vector3.FORWARD, PI/2)
-	m.profile(Color("171920"), pos, [[-width,r*0.8,r*0.8,0],[-width*0.72,r,r,0],[width*0.72,r,r,0],[width,r*0.8,r*0.8,0]], 20, axis)
-	m.tube(metal, pos-Vector3.RIGHT*width*1.02, pos+Vector3.RIGHT*width*1.02, r*0.7, r*0.7, 16)
-	m.tube(Color("344053"), pos-Vector3.RIGHT*width*1.04, pos+Vector3.RIGHT*width*1.04, r*0.585, r*0.585, 16)
+	m.profile(Color("171920"), pos, [[-width,r*0.8,r*0.8,0],[-width*0.72,r,r,0],[width*0.72,r,r,0],[width,r*0.8,r*0.8,0]], 14 if simple else 20, axis)
+	m.tube(metal, pos-Vector3.RIGHT*width*1.02, pos+Vector3.RIGHT*width*1.02, r*0.7, r*0.7, 10 if simple else 16)
+	m.tube(Color("344053"), pos-Vector3.RIGHT*width*1.04, pos+Vector3.RIGHT*width*1.04, r*0.585, r*0.585, 10 if simple else 16)
 	for side in [-1,1]:
 		var hub: Vector3 = pos + Vector3.RIGHT*side*width*1.055
 		for i in 5:
 			var end: Vector3 = hub + Vector3.UP.rotated(Vector3.RIGHT, i*TAU/5)*r*0.6
-			m.tube(metal, hub, end, r*0.122, r*0.075, 5)
+			m.tube(metal, hub, end, r*0.122, r*0.075, 3 if simple else 5)
 		m.tube(metal, hub, hub+Vector3.RIGHT*side*0.012, r*0.21, r*0.165)
 
 
