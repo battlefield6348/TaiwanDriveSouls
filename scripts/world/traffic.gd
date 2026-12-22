@@ -10,6 +10,7 @@ const RANGE := 260.0       # 離玩家超過就回收
 const SPAWN_MIN := 80.0    # 行駛中補車不在眼前憑空出現
 const MAX_CARS := 36
 const MAX_SCOOTERS := 28
+const THIN := 120.0
 const MODEL_NAMES := {"sedan": "轎車", "taxi": "計程車", "suv": "休旅車", "hatchback-sports": "小客車",
 	"suv-luxury": "休旅車", "van": "廂型車", "delivery": "貨車", "truck": "小貨車"}
 const CAR_MODELS := {"sedan": 3, "taxi": 3, "suv": 2, "hatchback-sports": 1, "suv-luxury": 1, "van": 1, "delivery": 1, "truck": 1}
@@ -59,6 +60,7 @@ var _lead_hist := PackedFloat32Array()   # 玩家近 REACT 秒的車速，後車
 var _rear_end: Dictionary = {}
 var _player_obs := 0       # 玩家在障礙物清單裡的位置（迴圈中會回收 NPC，不能用 npcs.size()）
 var _dirty := false
+var density := 1.0         # 車流比例（自動畫質調整）；超出的車在 THIN 公尺外才收掉
 var _lamps: Dictionary     # 閃大燈與方向燈：{mm, buf}
 var _horns: Array = []     # AudioStreamPlayer3D
 var _car_pick: Array = []  # 依出現比例展開的車型索引
@@ -240,10 +242,12 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 	for n in npcs:
 		cars += 0 if n.scooter else 1
 	var scooters := npcs.size() - cars
+	var max_cars := int(MAX_CARS * density)
+	var max_scooters := int(MAX_SCOOTERS * density)
 	for a in attempts:
-		if cars >= MAX_CARS and scooters >= MAX_SCOOTERS:
+		if cars >= max_cars and scooters >= max_scooters:
 			return
-		var scooter := cars >= MAX_CARS or (scooters < MAX_SCOOTERS and randf() < 0.45)
+		var scooter := cars >= max_cars or (scooters < max_scooters and randf() < 0.45)
 		var li: int = _nearby.pick_random()
 		var l: Dictionary = _lane[li]
 		if scooter and (l.i != l.n - 1 or l.no_scooter):   # 機車靠右行駛，不進禁行機車車道
@@ -347,9 +351,10 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	obs.append([player.pos, player.half, null, py])
 	for p in peds:
 		obs.append([p, Vector2(0.3, 0.3), null, 0.0])
+	var cap := int((MAX_CARS + MAX_SCOOTERS) * density) + 2
 	for i in range(npcs.size() - 1, -1, -1):
 		var n: Dictionary = npcs[i]
-		if n.pos.distance_to(player.pos) > RANGE:
+		if n.pos.distance_to(player.pos) > (THIN if npcs.size() > cap else RANGE):
 			npcs.remove_at(i)
 			continue
 		if n.crashed:   # 被撞：往撞擊方向滑行減速，機車倒地

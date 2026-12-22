@@ -21,6 +21,7 @@ var violations: Array = []   # {id, t, pos, yaw, witness, clip}
 var hud: Hud
 var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
+var quality: Quality
 var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _chooser: CanvasLayer
 var _preview: Camera3D
@@ -170,17 +171,24 @@ func _build_environment() -> void:
 	env.environment.fog_depth_end = 500.0   # 配合 TiledMesh 的可視距離
 	env.environment.fog_sky_affect = 0.0
 	add_child(env)
+	quality = Quality.new()
+	quality.env = env.environment
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 35, 0)
 	sun.light_color = Color("fff1da")
-	sun.light_energy = 0.6   # 相容渲染器較亮，預設 1.0 會讓淺色地面過曝
+	sun.light_energy = Quality.SUN
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL   # 單層陰影，網頁版較省
 	sun.layers = Vehicle.SUN_LAYER
 	add_child(sun)
+	quality.sun = sun
+	quality.main = self
+	quality.set_process(false)   # 上路後才開始量幀數
+	add_child(quality)
 	var mirror_sun: DirectionalLight3D = sun.duplicate()   # 後照鏡用同樣的陽光但沒有陰影，不必每面鏡子再畫一次陰影
 	mirror_sun.shadow_enabled = false
+	mirror_sun.light_energy = Quality.SUN_FLAT
 	mirror_sun.layers = Vehicle.MIRROR_SUN_LAYER
 	add_child(mirror_sun)
 
@@ -245,6 +253,8 @@ func spawn(kind: String) -> void:
 	if DisplayServer.get_name() != "headless":
 		await RenderingServer.frame_post_draw
 	vehicle.process_mode = Node.PROCESS_MODE_INHERIT
+	quality.apply(0)
+	quality.set_process(true)
 	_progress.value = _progress.max_value
 	_loading.hide()
 	if OS.has_feature("web"):
@@ -254,6 +264,7 @@ func spawn(kind: String) -> void:
 
 func _process(_delta: float) -> void:
 	if vehicle and not _ended:
+		hud.quality = quality.level
 		hud.show_state(vehicle, map.lane_at(Geom.v2(vehicle.global_position), vehicle.global_position.y))
 
 
@@ -379,6 +390,7 @@ func _pick_witness(v: Dictionary) -> Dictionary:
 
 func finish() -> void:
 	_ended = true
+	quality.set_process(false)
 	for v in violations:
 		if not v.has("clip"):
 			v.clip = recorder.clip_around(v.t, CRASH_HOLD if v.id in ["crash", "rear_end"] else StateRecorder.POST)

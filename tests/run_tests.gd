@@ -23,6 +23,7 @@ func _initialize() -> void:
 	test_direction_rules()
 	test_cockpit()
 	test_mini_map()
+	test_quality()
 	test_city_map(BIG_MAP)
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
@@ -314,6 +315,11 @@ func test_rules() -> void:
 
 
 ## 座艙只讀 snapshot：方向盤方向、車速數字、指示燈
+func test_quality() -> void:
+	check(Quality.next_level(0, 40.0) == 1 and Quality.next_level(0, 10.0) == 2, "略慢降一級、很慢降兩級")
+	check(Quality.next_level(2, 10.0) == Quality.LEVELS.size() - 1, "最低級之後不再降")
+
+
 func test_mini_map() -> void:
 	var road := {"pts": PackedVector2Array([Vector2(0, 0), Vector2(0, 100)]), "w": 8.0, "color": Color.RED}
 	var mesh := MiniMap._build_mesh([road, road])

@@ -43,6 +43,7 @@ var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底�
 var _mirrors: Array = []   # {vp, cam, marker}
 var _mirrors_on := true
 var _mirror_turn := 0
+var mirror_gap := 1   # 每幾幀更新一次後照鏡（自動畫質調整）
 
 
 func setup(k: String) -> void:
@@ -126,9 +127,9 @@ func set_mirrors_active(on: bool) -> void:
 
 ## 三面後照鏡輪流重畫：順的時候每幀兩面（60 幀時每面每秒 40 次），幀數不足就只畫一面，優先保住主畫面
 func _process(_dt: float) -> void:
-	if not _mirrors_on or _mirrors.is_empty():
+	if not _mirrors_on or _mirrors.is_empty() or Engine.get_process_frames() % mirror_gap != 0:
 		return
-	for i in mini(_mirrors.size(), 2 if Engine.get_frames_per_second() >= 50.0 else 1):
+	for i in mini(_mirrors.size(), 2 if mirror_gap == 1 and Engine.get_frames_per_second() >= 50.0 else 1):
 		_mirror_turn = (_mirror_turn + 1) % _mirrors.size()
 		_mirrors[_mirror_turn].vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 

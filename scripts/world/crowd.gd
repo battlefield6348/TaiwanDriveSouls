@@ -16,6 +16,7 @@ const SHIRTS := [Color(0.9, 0.9, 0.88), Color(0.2, 0.3, 0.55), Color(0.75, 0.25,
 const PANTS := [Color(0.15, 0.18, 0.28), Color(0.12, 0.12, 0.13), Color(0.55, 0.5, 0.42), Color(0.35, 0.35, 0.38)]
 
 var _dirty := false
+var density := 1.0   # 行人比例（自動畫質調整）
 var peds: Array = []
 var _signals: SignalSystem
 var _map: LaneMap
@@ -90,17 +91,17 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 	var walkers := peds.filter(func(x): return x.xw == null).size()
 	var crossers := peds.size() - walkers
 	for a in attempts:
-		if walkers < WALKERS and not _near_curbs.is_empty():
+		if walkers < WALKERS * density and not _near_curbs.is_empty():
 			var c: Dictionary = _near_curbs.pick_random()
 			if c.mid.distance_to(p) >= min_dist and _walkable(c):
 				_spawn_walker(c)
 				walkers += 1
-		if crossers < CROSSERS and not _near_xwalks.is_empty():
+		if crossers < CROSSERS * density and not _near_xwalks.is_empty():
 			var x: Dictionary = _near_xwalks.pick_random()
 			if x.mid.distance_to(p) >= min_dist and peds.filter(func(o): return o.xw == x).size() < 2:
 				if _spawn_crosser(x):
 					crossers += 1
-		if walkers >= WALKERS and crossers >= CROSSERS:
+		if walkers >= WALKERS * density and crossers >= CROSSERS * density:
 			return
 
 
@@ -180,7 +181,7 @@ func step(dt: float, player_pos: Vector2) -> void:
 	_spawn_some(player_pos, SPAWN_MIN, 2)
 	for i in range(peds.size() - 1, -1, -1):
 		var n: Dictionary = peds[i]
-		if n.pos.distance_to(player_pos) > RANGE:
+		if n.pos.distance_to(player_pos) > (80.0 if peds.size() > (WALKERS + CROSSERS) * density + 2.0 else RANGE):
 			peds.remove_at(i)
 			continue
 		if n.has("fall"):   # 被撞：往前倒地並滑出一小段

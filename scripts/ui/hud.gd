@@ -17,6 +17,7 @@ var _hint: Label
 var _started := false   # 車子第一次開動後就不再顯示開場提示
 var _map: MiniMap
 var _fps: Label
+var quality := 0   # 自動畫質目前降了幾級
 var _mirror: TextureRect   # 右後照鏡在畫面外時的小畫面
 
 
@@ -136,7 +137,7 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 		parts.append("[color=yellow]叭！[/color]")
 	_hint.text = "" if _started or _help.visible else _next_step(v)
 	if _fps.visible:
-		_fps.text = "FPS %d　繪製 %d　三角形 %dk" % [Engine.get_frames_per_second(),
+		_fps.text = "FPS %d　畫質 %d/%d　繪製 %d　三角形 %dk" % [Engine.get_frames_per_second(), Quality.LEVELS.size() - quality, Quality.LEVELS.size(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
 	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
