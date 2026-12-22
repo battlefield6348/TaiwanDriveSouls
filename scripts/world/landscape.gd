@@ -29,15 +29,17 @@ static func build(root: Node3D, data: Dictionary) -> void:
 	for f in data.get("fields", []):
 		_field(tiles, f)
 	if data.has("terrain"):
-		_terrain(tiles, data.terrain)
+		_terrain(tiles, walls, data.terrain)
 	var mat := MeshUtil.vertex_color_mat()
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	tiles.commit(root, mat, true)
-	add_walls(root, walls)
 	var trees := {}
 	for t in data.get("trees", []):
 		var h := absf(sin(t[0] * 12.9898 + t[1] * 78.233))
 		MapBuilder._put(trees, Vector2(t[0], t[1]), Transform3D(Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (1.1 + h * 0.9)), Vector3(t[0], t[2], t[1])))
+		if t[2] == 0.0:   # 山坡上的樹開不到
+			MapBuilder._post(walls, Vector2(t[0], t[1]))
+	add_walls(root, walls)
 	MapBuilder._multimesh(root, trees, MapBuilder._tree_mesh())
 
 
@@ -196,7 +198,8 @@ static func _field(tiles: TiledMesh, f: Dictionary) -> void:
 	MeshUtil.add_ground_quad(st, p[0], p[1], p[2], p[3], 0.0)
 
 
-static func _terrain(tiles: TiledMesh, t: Dictionary) -> void:
+## 山腳（高度跨過 0.6m 的坡面）有碰撞，車子不會從田裡開進山的底下
+static func _terrain(tiles: TiledMesh, walls: PackedVector3Array, t: Dictionary) -> void:
 	var nx := int(t.nx)
 	var cell: float = t.cell
 	var at := func(i: int, j: int) -> Vector3:
@@ -210,6 +213,9 @@ static func _terrain(tiles: TiledMesh, t: Dictionary) -> void:
 			for tri in [[0, 1, 2], [0, 2, 3]]:
 				var n: Vector3 = (v[tri[2]] - v[tri[0]]).cross(v[tri[1]] - v[tri[0]]).normalized()
 				var st := tiles.at(Vector2(v[0].x, v[0].z))
+				var ys := [v[tri[0]].y, v[tri[1]].y, v[tri[2]].y]
+				if ys.min() < 0.6 and ys.max() > 0.6:
+					walls.append_array([v[tri[0]], v[tri[1]], v[tri[2]]])
 				for k in tri:
 					# 陡的地方露出岩石；草地依位置連續變化深淺
 					var shade := 0.5 + 0.25 * sin(v[k].x * 0.031) + 0.25 * sin(v[k].z * 0.043 + v[k].x * 0.017)

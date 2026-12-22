@@ -271,6 +271,11 @@ func _process(_delta: float) -> void:
 func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	if _ended:
 		return
+	if cur.pos.y < LaneMap.STEP_UP:   # 前輪或後輪壓過路緣：顛一下
+		for k in [-0.5, 0.5]:
+			var axle: float = k * vehicle.spec.wheelbase
+			if map.crosses_curb(Geom.v2(prev.pos) + Geom.forward_of(prev.yaw) * axle, Geom.v2(cur.pos) + Geom.forward_of(cur.yaw) * axle):
+				vehicle.jolt(0.15 + absf(cur.speed) / 40.0)
 	var npc = null
 	if traffic:
 		_step_npcs(prev, cur)
@@ -321,6 +326,7 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
 	_crash_t = cur.t
 	var push := Geom.forward_of(cur.yaw) * absf(cur.speed)
+	vehicle.jolt(0.3 + absf(cur.speed) / 15.0)
 	vehicle.speed = 0.0
 	vehicle.input_enabled = false
 	var views := [{"type": "own", "label": "自己的行車紀錄器"}]
@@ -340,6 +346,7 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
 ## 重播自己的後方行車紀錄器與後車的行車紀錄器。
 func _rear_ended(cur: Dictionary, me: Dictionary, rear: Dictionary) -> void:
 	_crash_t = cur.t
+	vehicle.jolt(0.3 + absf(rear.speed - cur.speed) / 15.0)
 	traffic.knock(rear, Vector2.ZERO)
 	vehicle.speed = 0.0
 	vehicle.input_enabled = false

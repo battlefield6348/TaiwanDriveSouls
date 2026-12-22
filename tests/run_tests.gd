@@ -22,6 +22,7 @@ func _initialize() -> void:
 	test_levels()
 	test_direction_rules()
 	test_cockpit()
+	test_curbs(BIG_MAP)
 	test_mini_map()
 	test_quality()
 	test_city_map(BIG_MAP)
@@ -495,6 +496,19 @@ func test_city_map(path: String) -> void:
 	var brute := m.lines.filter(func(x): return Geom.polyline_crossing(x.pts, p1, p2) >= 0).size()
 	var indexed := m.near("lines", p1, p2).filter(func(x): return Geom.polyline_crossing(x.pts, p1, p2) >= 0).size()
 	check(brute >= 1 and brute == indexed, "空間索引應找到所有穿越的標線（暴力 %d、索引 %d）" % [brute, indexed])
+
+
+## 人行道、分隔島的路緣壓得過去：偵測得到、島面有高度
+func test_curbs(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var walk: PackedVector2Array = Geom.to_pts(m.data.curbs.filter(func(c): return c.major)[0].pts)
+	var d := walk[0].direction_to(walk[1])
+	var mid := (walk[0] + walk[1]) / 2
+	var out := Vector2(-d.y, d.x)
+	check(m.crosses_curb(mid - out, mid + out) and not m.crosses_curb(mid - out, mid - out * 0.5), "壓過人行道路緣應偵測得到")
+	check(m.height_at(mid + out * 2.0, 0.0) == 0.0, "人行道與路面同高")
+	var isle: Array = m._islands[0]
+	check(is_equal_approx(m.height_at(isle[1][0].lerp(isle[1][isle[1].size() / 2], 0.5), 0.0), MapBuilder.CURB_H), "分隔島島面應比路面高")
 
 
 # ---------- NPC ----------

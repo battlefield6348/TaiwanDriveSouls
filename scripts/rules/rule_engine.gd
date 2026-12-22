@@ -215,7 +215,7 @@ func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Ar
 		var a: Vector2 = l.pts[i]
 		var b: Vector2 = l.pts[i + 1]
 		match l.style:
-			"double_yellow":
+			"double_yellow", "yellow_solid":   # 單黃實線在分隔島與左轉車道旁，同樣是分向限制線（§165）
 				_emit("cross_double_yellow", s, out)
 			"solid", "double_white":
 				_emit("cross_no_change_line", s, out)

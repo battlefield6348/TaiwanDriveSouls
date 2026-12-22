@@ -13,7 +13,9 @@ var stop_lines: Array = []  # {id, kind, group, ctrl, a, b, dir: Vector2}；ctrl
 var boxes: Array = []       # 網狀線範圍（PackedVector2Array）
 var hatches: Array = []     # 槽化線範圍（PackedVector2Array）
 var waits: Array = []       # 機慢車待轉區範圍（PackedVector2Array）
-var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: []}，各項為 [索引, 最低, 最高]（那一格內的高度範圍）
+var curbs: Array = []       # 人行道與分隔島的路緣（PackedVector2Array）
+var _islands: Array = []    # 分隔島：[外接方框, 外緣]
+var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高]（那一格內的高度範圍）
 var _surfaces := {}         # Vector2i -> [[a, b, 高度 a, 高度 b, 左半寬, 右半寬]]，只收有高度的路面（橋面、山路）
 
 
@@ -44,6 +46,17 @@ static func load_json(path: String) -> LaneMap:
 		m.hatches.append(Geom.to_pts(h.pts))
 	for w in parsed.get("waits", []):
 		m.waits.append(Geom.to_pts(w.pts))
+	for c in parsed.curbs:
+		if c.has("kind"):   # 水溝、護欄、山壁擋車，壓不過去
+			continue
+		var pts := Geom.to_pts(c.pts)
+		m.curbs.append(pts)
+		m._index("curbs", m.curbs.size() - 1, pts)
+		if c.get("island", false):
+			var box := Rect2(pts[0], Vector2.ZERO)
+			for p in pts:
+				box = box.expand(p)
+			m._islands.append([box, pts])
 	for r in parsed.roads + parsed.get("decks", []):
 		m._add_surface(r)
 	return m
@@ -63,7 +76,7 @@ func _index(kind: String, i: int, pts: PackedVector2Array, ys := PackedFloat32Ar
 			for y in range(lo.y, hi.y + 1):
 				var c := Vector2i(x, y)
 				if not _grid.has(c):
-					_grid[c] = {"lines": [], "lanes": [], "stops": []}
+					_grid[c] = {"lines": [], "lanes": [], "stops": [], "curbs": []}
 				var bucket: Array = _grid[c][kind]
 				if bucket.is_empty() or bucket[-1][0] != i:
 					bucket.append([i, y0, y1])
@@ -105,7 +118,16 @@ func height_at(p: Vector2, near_y: float) -> float:
 		if absf(y - near_y) < STEP_UP and off.length() < best_d:
 			best = y
 			best_d = off.length()
+	if best == 0.0:   # 分隔島的島面比路面高
+		for i in _islands:
+			if i[0].has_point(p) and Geometry2D.is_point_in_polygon(p, i[1]):
+				return MapBuilder.CURB_H
 	return best
+
+
+## a→b 有沒有壓過人行道或分隔島的路緣
+func crosses_curb(a: Vector2, b: Vector2) -> bool:
+	return near("curbs", a, b).any(func(pts): return Geom.polyline_crossing(pts, a, b) >= 0)
 
 
 ## 多段線上離 p 最近處的高度
@@ -120,9 +142,9 @@ static func y_on(pts: PackedVector2Array, ys: PackedFloat32Array, p: Vector2) ->
 	return best
 
 
-## 與 a、b 外接方框重疊的方格內的項目（kind：lines / lanes / stops）；給了 y 就只找同一層的
+## 與 a、b 外接方框重疊的方格內的項目（kind：lines / lanes / stops / curbs）；給了 y 就只找同一層的
 func near(kind: String, a: Vector2, b: Vector2, y := NAN) -> Array:
-	var src: Array = {"lines": lines, "lanes": lanes, "stops": stop_lines}[kind]
+	var src: Array = {"lines": lines, "lanes": lanes, "stops": stop_lines, "curbs": curbs}[kind]
 	var lo := _cell(Vector2(minf(a.x, b.x), minf(a.y, b.y)))
 	var hi := _cell(Vector2(maxf(a.x, b.x), maxf(a.y, b.y)))
 	var seen := {}

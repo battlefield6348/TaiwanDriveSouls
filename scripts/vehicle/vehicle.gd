@@ -25,6 +25,7 @@ const SUN_LAYER := 4          # 太陽放在自己的圖層，鏡頭才能選要
 const MIRROR_SUN_LAYER := 8
 const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
+const SHAKE := 0.05   # 撞擊時畫面晃動的最大角度（弧度）
 const GRIP := 7.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去（推頭）
 
 var kind := "car"
@@ -35,6 +36,8 @@ var input_enabled := true
 var visuals: VehicleVisuals
 var cockpit: Cockpit   # 機車沒有
 var cam: Camera3D
+var _head := Node3D.new()   # 鏡頭的支點，撞擊震動加在這裡，不影響滑鼠轉的視角
+var _shake := 0.0           # 目前震動強度 0～1
 var clock := 0.0
 var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
 var _brake_light := false
@@ -70,7 +73,8 @@ func _ready() -> void:
 	cam.near = 0.05
 	cam.fov = view.fov
 	cam.cull_mask &= ~MIRROR_SUN_LAYER
-	add_child(cam)
+	add_child(_head)
+	_head.add_child(cam)
 	cam.current = true
 	for m in view.mirrors:
 		_add_mirror(m)
@@ -209,9 +213,14 @@ func _physics_process(dt: float) -> void:
 	controls.update(dt, yaw_delta, steer)
 	velocity = Vector3(-sin(rotation.y), 0, -cos(rotation.y)) * speed
 	move_and_slide()
+	var hit := velocity_into_wall()
 	_follow_ground(dt)
 	if get_slide_collision_count() > 0:
 		speed *= 0.3
+	if hit > 0.5:
+		jolt(hit / 10.0)
+	_shake *= exp(-6.0 * dt)
+	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * SHAKE * _shake
 	clock += dt
 	var cur := snapshot()
 	visuals.apply(cur)
@@ -220,6 +229,20 @@ func _physics_process(dt: float) -> void:
 	for m in _mirrors:
 		m.cam.global_transform = m.marker.global_transform
 	moved.emit(prev, cur)
+
+
+## 震動一下；strength 0～1，連續撞擊取較強的，不累加
+func jolt(strength: float) -> void:
+	_shake = maxf(_shake, clampf(strength, 0.0, 1.0))
+
+
+## 這一步撞上固定物的速度（垂直於撞擊面的分量），沒撞到為 0
+func velocity_into_wall() -> float:
+	var v := Basis(Vector3.UP, rotation.y).z * -speed
+	var out := 0.0
+	for i in get_slide_collision_count():
+		out = maxf(out, -v.dot(get_slide_collision(i).get_normal()))
+	return out
 
 
 ## 貼著路面：高度取車身中心處，俯仰取前後軸的高度差

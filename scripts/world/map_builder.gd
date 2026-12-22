@@ -10,7 +10,7 @@ const SIDEWALK := Color(0.4, 0.38, 0.35)
 const CURB := Color(0.55, 0.54, 0.52)
 const CURB_W := 0.25
 const CURB_H := 0.15
-const WALL_H := 1.2       # 路緣的隱形牆高度，車輛底盤離地 0.15 會壓過真實路緣
+const WALL_H := 1.2       # 水溝、護欄、樹幹、桿子的碰撞高度（低於行車紀錄器的視線 1.4）
 const PROP_CHUNK := 200.0
 const PROP_RANGE := 220.0
 const LINE_W := 0.12
@@ -79,7 +79,7 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	await progress.call("建置人行道", 4)
 	await _curbs(root, m.data.curbs, progress)
 	await progress.call("配置行道樹與路燈", 5)
-	_props(root, m.data.curbs)
+	_props(root, m.data)
 	await progress.call("安裝道路標誌", 6)
 	preload("res://scripts/world/road_signs.gd").new().build(root, m)
 	_buildings(root, m.data.buildings)
@@ -140,7 +140,7 @@ static func _asphalt_mat() -> StandardMaterial3D:
 	return mat
 
 
-## 路緣：人行道在行進方向右側，路緣石往右側蓋；另做一道隱形牆擋車
+## 路緣：人行道在行進方向右側，路緣石往右側蓋。人行道與分隔島不擋車，壓過去只會顛一下（main.gd）
 static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 	var tiles := TiledMesh.new()
 	var walls := PackedVector3Array()
@@ -168,16 +168,23 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 			var b := Vector3(inner[i + 1].x, 0, inner[i + 1].y)
 			var n := Vector3(outer[i].x - inner[i].x, 0, outer[i].y - inner[i].y).normalized() * -1
 			MeshUtil.add_quad(tiles.at(inner[i]), a, b, b + Vector3.UP * CURB_H, a + Vector3.UP * CURB_H, n)
-			walls.append_array([a, b, b + Vector3.UP * WALL_H, a, b + Vector3.UP * WALL_H, a + Vector3.UP * WALL_H])
 	tiles.commit(root, _flat_mat(CURB))
 	Landscape.add_walls(root, walls)
 
 
+## 樹幹、桿子的碰撞：兩片交叉的牆
+static func _post(walls: PackedVector3Array, p: Vector2, r := 0.12) -> void:
+	for d: Vector3 in [Vector3(r, 0, r), Vector3(r, 0, -r)]:
+		var c := Vector3(p.x, 0, p.y)
+		Landscape._wall(walls, c - d, c + d, 0.0, WALL_H)
+
+
 ## 行道樹（所有路緣）與路燈（幹道），沿路緣等距擺放，避開兩端（路口附近）
-static func _props(root: Node3D, curbs: Array) -> void:
+static func _props(root: Node3D, data: Dictionary) -> void:
+	var walls := PackedVector3Array()
 	var trees := {}
 	var lights := {}
-	for c in curbs:
+	for c in data.curbs:
 		if c.get("corner", false) or c.get("island", false) or c.has("kind"):
 			continue
 		var pts := Geom.to_pts(c.pts)
@@ -185,11 +192,25 @@ static func _props(root: Node3D, curbs: Array) -> void:
 			var p: Vector2 = hit[0] + hit[2] * 1.4
 			var h := absf(sin(p.x * 12.9898 + p.y * 78.233))   # 位置決定的亂數，每次載入一樣
 			_put(trees, p, Transform3D(Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (0.8 + h * 0.4)), Vector3(p.x, 0, p.y)))
+			_post(walls, p)
 		if c.major:
 			for hit in _along(pts, 32.0, 10.0):
 				var p: Vector2 = hit[0] + hit[2] * 0.6
 				var x := Vector3(-hit[2].x, 0, -hit[2].y)   # 燈臂朝向車道
 				_put(lights, p, Transform3D(Basis(x, Vector3.UP, x.cross(Vector3.UP)), Vector3(p.x, 0, p.y)))
+				_post(walls, p)
+	for s in data.signals:
+		for h in s.heads:
+			_post(walls, Vector2(h.pole[0], h.pole[1]))
+	for g in data.get("signs", []) + data.get("flashers", []):
+		var at: Array = g.get("pole", g.get("pos"))
+		if at.size() == 2:   # 橋上、山路的標誌在護欄外，撞不到
+			_post(walls, Vector2(at[0], at[1]))
+	var g: Array = data.ground   # 地圖邊界
+	var ring := [Vector3(g[0], 0, g[1]), Vector3(g[2], 0, g[1]), Vector3(g[2], 0, g[3]), Vector3(g[0], 0, g[3])]
+	for i in 4:
+		Landscape._wall(walls, ring[i], ring[(i + 1) % 4], 0.0, WALL_H)
+	Landscape.add_walls(root, walls)
 	_multimesh(root, trees, _tree_mesh())
 	_multimesh(root, lights, _light_mesh())
 
