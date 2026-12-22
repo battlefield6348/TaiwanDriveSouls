@@ -466,6 +466,17 @@ func test_city_map(path: String) -> void:
 	check(m.lines.any(func(l): return l.style == "red"), "%s 應有路口紅線" % path)
 	check(m.data.curbs.any(func(c): return c.get("island", false)) and not m.hatches.is_empty(), "%s 應有中央分隔島與槽化線" % path)
 	check(not m.waits.is_empty() and m.stop_lines.any(func(l): return l.two_stage), "%s 應有兩段式左轉待轉區" % path)
+	# 有號誌、同向有禁行機車車道又能左轉的進入方向，都要有待轉區（安全規則 §99）
+	var approach := {}
+	for lane in m.data.lanes:
+		if lane.group != "" and not String(lane.hw).begins_with("motorway"):
+			var key := String(lane.id).get_slice("_", 0)
+			var a: Dictionary = approach.get_or_add(key, {"ban": false, "left": false, "wait": false})
+			a.ban = a.ban or lane.no_scooter
+			a.left = a.left or "L" in String(lane.get("turns", ""))
+			a.wait = a.wait or lane.has("wait")
+	var missing := approach.keys().filter(func(k): return approach[k].ban and approach[k].left and not approach[k].wait)
+	check(missing.is_empty(), "%s 應劃待轉區的進入方向沒有劃：%s" % [path, missing])
 	check(m.data.signs.any(func(g): return g.kind == "two_stage"), "%s 應有遵20 標誌" % path)
 	var sp: Array = m.data.spawn.pos
 	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "%s 出生點應在車道上" % path)

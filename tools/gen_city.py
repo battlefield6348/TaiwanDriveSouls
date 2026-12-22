@@ -179,7 +179,11 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
             # 單向 3 車道以上的幹道：最外側以外的車道禁行機車（設置規則 §178），這些車道不劃停等區（§174-2）
             # 國道與匝道整條禁行機車
             k0 = n_lanes if motorway else n_lanes - 1 if n_lanes >= 3 and e["hw"].replace("_link", "") in MAJOR else 0
-            box = sig_end and n_lanes >= 2 and e["hw"] in MAJOR and not motorway
+            # 內側禁行機車就必須兩段式左轉（安全規則 §99）；左側有路、右側沒有路的丁字路口放不下待轉區，
+            # 不劃禁行機車，讓機車從左轉車道直接左轉
+            if k0 and not motorway and sig_end and no_wait_room(touching[end], e, end, d_at_end(path)):
+                k0 = 0
+            box = sig_end and n_lanes >= 2 and e["hw"] in MAJOR and not motorway and speed_limit(e) <= 60   # §174-2
             stop_s = clear(idx, end)
             car_s = stop_s + BOX if box else stop_s
             s0, s1 = clear(idx, begin), L - car_s
@@ -271,7 +275,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                     a, b2 = add(p, mul(rt, gap + lo + 0.1)), add(p, mul(rt, gap + hi))
                     stops.append({"id": f"{eid}_{kind}{'_ns' if kind == 'all' and box else ''}", "kind": kind, "group": "",
                                   "a": r2(a), "b": r2(b2), "dir": [round(d[0], 4), round(d[1], 4)]})
-                    out["paints"].append(_paint(mul(add(a, b2), 0.5), hi - lo - 0.1, 0.4, d))
+                    out["paints"].append(_paint(mul(add(a, b2), 0.5), hi - lo - 0.1, 0.2 if kind == "car" else 0.4, d))   # 停等區後緣線寬 20cm
                 if box:
                     for side in (gap + x0 + 0.15, gap + w - 0.1):
                         p, d = point_at(path, L - stop_s - BOX / 2)
@@ -418,10 +422,18 @@ def road_rank(e):
     return (RANK.get(e["hw"].replace("_link", ""), 0), e["f"] + e["b_lanes"])
 
 
+def no_wait_room(touch, e_in, node, d_in):
+    """可以左轉，但右方沒有車流駛入路口（待轉區要放在那條橫向車道上）。"""
+    if "L" not in exits(touch, e_in, node, d_in):
+        return False
+    return not any(dot2(away, right_of(d_in)) > 0.85 and ((e2["b"] == node and e2["f"] > 0) or (e2["a"] == node and e2["b_lanes"] > 0))
+                   for away, e2 in touch if e2 is not e_in)
+
+
 def wait_boxes(out, paved, n, center, apps, radius, back):
-    """機慢車左轉待轉區（設置規則 §191：白色長方形、線寬 15cm，可寫「待轉」）。
+    """機慢車左轉待轉區（設置規則 §191：白色長方形、線寬 15cm，標字「待轉區」橫寫，面向候轉的機車）。
     同向三車道以上的進入方向 A：機車直行到右前方，在左方來的橫向車流 B 的外側車道上候轉，B 綠燈時再走。
-    框的近邊離 A 的車道延長線 0.3m（不擋直行車），沿 B 方向不超過 B 的行人穿越道。
+    框的前緣離 A 的車道延長線 0.3m（不超出橫交道路路面邊緣），後緣離 B 的行人穿越道 0.5m 以上；空間不足時框縮短。
     A 的停止線標 two_stage、車道標 wait（待轉區索引），路邊立遵20（§65）。"""
     for a in apps:
         if len(a["lanes"]) < 3 or all(l["no_scooter"] for l in a["lanes"]):
@@ -434,22 +446,23 @@ def wait_boxes(out, paved, n, center, apps, radius, back):
         b = bs[0]
         dB = b["dir"]
         W = min(len(b["lanes"]), 2) * LANE_W - 0.6
-        la = a["gap"] + a["w"] + 0.3 + WAIT_L / 2
         lb = b["gap"] + b["w"] - W / 2 - 0.3
-        # 兩線交點：center + rt(dA)*la + dA*t = center + rt(dB)*lb + dB*u
-        p0, p1 = add(center, mul(right_of(dA), la)), add(center, mul(right_of(dB), lb))
         den = dA[0] * dB[1] - dA[1] * dB[0]
         if abs(den) < 0.5:
             continue
-        v = sub(p1, p0)
-        t = (v[0] * dB[1] - v[1] * dB[0]) / den
-        P = add(p0, mul(dA, t))
-        along_b = -dot2(sub(P, center), dB)   # P 在 B 進入方向上離路口中心多遠
-        if along_b + WAIT_L / 2 > radius + back[(b["edge"], n)] - 0.3:
+        for depth in (WAIT_L, 2.2, 2.0):
+            # 兩線交點：center + rt(dA)*la + dA*t = center + rt(dB)*lb + dB*u
+            p0 = add(center, mul(right_of(dA), a["gap"] + a["w"] + 0.3 + depth / 2))
+            v = sub(add(center, mul(right_of(dB), lb)), p0)
+            P = add(p0, mul(dA, (v[0] * dB[1] - v[1] * dB[0]) / den))
+            along_b = -dot2(sub(P, center), dB)   # P 在 B 進入方向上離路口中心多遠
+            if along_b + depth / 2 <= radius + back[(b["edge"], n)]:   # 穿越道從這裡再退 0.5m 開始
+                break
+        else:
             continue
         rb = right_of(dB)
-        corners = [add(add(P, mul(dB, sx * WAIT_L / 2)), mul(rb, sy * W / 2)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-        if any(paved.dist_in(q) < 0.3 for q in corners):
+        corners = [add(add(P, mul(dB, sx * depth / 2)), mul(rb, sy * W / 2)) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        if any(paved.dist_in(q) < 0.25 for q in corners):
             continue
         exits = [l for l in out["lanes"] if l["j0"] == str(n) and not l["no_scooter"]
                  and dot2(norm(sub(l["center"][1], l["center"][0])), dB) > 0.9]
@@ -464,11 +477,12 @@ def wait_boxes(out, paved, n, center, apps, radius, back):
         for st in a["stops"]:
             st["two_stage"] = True
         for side in (-1, 1):
-            out["paints"].append(_paint(add(P, mul(rb, side * (W / 2 - 0.075))), 0.15, WAIT_L, dB))
-            out["paints"].append(_paint(add(P, mul(dB, side * (WAIT_L / 2 - 0.075))), W, 0.15, dB))
-        for side, ch in ((-0.6, "待"), (0.6, "轉")):
-            q = add(P, mul(rb, side))
-            out["arrows"].append({"pos": r2(q), "dir": [round(dB[0], 4), round(dB[1], 4)], "text": ch, "size": [1.0, 1.4]})
+            out["paints"].append(_paint(add(P, mul(rb, side * (W / 2 - 0.075))), 0.15, depth, dB))
+            out["paints"].append(_paint(add(P, mul(dB, side * (depth / 2 - 0.075))), W, 0.15, dB))
+        cw = min(1.2, (W - 0.6) / 3)   # 字寬
+        for side, ch in ((-1, "待"), (0, "轉"), (1, "區")):
+            q = add(P, mul(rb, side * min(cw * 1.25, (W - 0.4 - cw) / 2)))
+            out["arrows"].append({"pos": r2(q), "dir": [round(dB[0], 4), round(dB[1], 4)], "text": ch, "size": [round(cw, 2), 1.4]})
         # 遵20 立在 A 停止線前 20m 的右側路邊
         st0 = a["stops"][0]
         mid = mul(add(st0["a"], st0["b"]), 0.5)

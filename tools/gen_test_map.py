@@ -95,8 +95,8 @@ def arm(name):
          "a": rot([0.15, CAR_LINE], yaw), "b": rot([HALF, CAR_LINE], yaw), "dir": rot([0, -1], yaw)},
     ]
     # 停止線、機慢車停等區外框、行人穿越道
-    for z in (SCOOTER_LINE, CAR_LINE):
-        paints.append(paint(HALF / 2 + 0.075, z, HALF - 0.15, 0.4, yaw))
+    for z, w in ((SCOOTER_LINE, 0.4), (CAR_LINE, 0.2)):   # 停等區後緣線寬 20cm（§174-2）
+        paints.append(paint(HALF / 2 + 0.075, z, HALF - 0.15, w, yaw))
     paints.append(paint(0.3, (SCOOTER_LINE + CAR_LINE) / 2, 0.15, CAR_LINE - SCOOTER_LINE, yaw))
     paints.append(paint(HALF - 0.1, (SCOOTER_LINE + CAR_LINE) / 2, 0.15, CAR_LINE - SCOOTER_LINE, yaw))
     for i in range(10):
