@@ -23,6 +23,7 @@ func _initialize() -> void:
 		test_city_map(path)
 		test_traffic(path)
 	test_rear_traffic("res://maps/city_1.json")
+	test_stop_reason("res://maps/city_1.json")
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -461,6 +462,43 @@ func test_rear_traffic(path: String) -> void:
 		check(hit == tailgate, "急煞時%s的後車%s追撞" % ["跟太近" if tailgate else "保持距離", "應" if tailgate else "不應"])
 	t.free()
 	sig.free()
+
+
+## 停車再開的停止線前停住是正當理由；空曠路段停住不是。機車換道不進禁行機車車道
+func test_stop_reason(path: String) -> void:
+	var game = load("res://scripts/main.gd").new()
+	game.map = LaneMap.load_json(path)
+	game.signals = SignalSystem.new()
+	game.signals.setup(game.map.data.signals)
+	game.traffic = Traffic.new()
+	game.traffic.setup(game.map, game.signals)
+	game.crowd = Crowd.new()
+	var t: Traffic = game.traffic
+	var stop := -1
+	var open := -1
+	var ban := -1
+	for i in t._lane.size():
+		var l: Dictionary = t._lane[i]
+		if l.ctrl == "stop" and l.len > 20.0:
+			stop = i
+		if l.len > 120.0 and l.start.distance_to(l.end) > l.len - 1.0:
+			open = i
+			var k: int = t._by_slot.get("%s:%d" % [l.key, l.i - 1], -1)
+			if l.i == l.n - 1 and k >= 0 and t._lane[k].no_scooter:
+				ban = i
+	check(stop >= 0 and open >= 0 and ban >= 0, "應找得到測試用車道")
+	var s: Dictionary = t._lane[stop]
+	check(game._stop_reason({"pos": s.end - s.end_dir * 3.0, "dir": s.end_dir}), "停車再開停止線前停住不應算無故暫停")
+	var o: Dictionary = t._lane[open]
+	check(not game._stop_reason({"pos": o.curve.sample_baked(o.len / 2), "dir": o.start_dir}), "空曠路段停住應算無故暫停")
+	t._player = {"pos": Vector2(1e6, 1e6)}
+	for scooter in [true, false]:
+		t.npcs.clear()
+		t._spawn(ban, 40.0, scooter)
+		t._change_lane(t.npcs[0])
+		check((t.npcs[0].lane == ban) == scooter, "%s換道到禁行機車車道" % ["機車不應" if scooter else "汽車應可"])
+	for x in [game.crowd, game.traffic, game.signals, game._loading, game._stage, game._progress, game]:
+		x.free()
 
 
 func test_traffic(path: String) -> void:

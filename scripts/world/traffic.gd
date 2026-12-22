@@ -467,7 +467,7 @@ func _cross_clear(n: Dictionary, me: int, obs: Array) -> bool:
 			continue
 		var other = o[2]
 		if other == null:
-			if j == npcs.size():   # 玩家緊接在 NPC 之後，再後面是行人
+			if j == _player_obs:   # 再後面是行人
 				return false
 			continue
 		if not other.link and _lane[other.lane].key == _lane[n.lane].key:
@@ -507,7 +507,7 @@ func _change_lane(n: Dictionary) -> void:
 	var l: Dictionary = _lane[n.lane]
 	for di in [1, -1]:   # 先往外側（右）再往內側
 		var k = _by_slot.get("%s:%d" % [l.key, l.i + di])
-		if k == null:
+		if k == null or (n.scooter and _lane[k].no_scooter):
 			continue
 		var c: Curve2D = _lane[k].curve
 		var s2 := c.get_closest_offset(n.pos)

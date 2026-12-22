@@ -340,14 +340,15 @@ func _report_stop(cur: Dictionary, by: Dictionary) -> void:
 		violations.append(v)
 
 
-## 停在車道中有沒有正當理由：不在車道上（路口內）、前方 30m 內停止線非綠燈、前方近距離有車或行人
+## 停在車道中有沒有正當理由：不在車道上（路口內）、前方 30m 內停止線非綠燈或須停車再開／讓路、前方近距離有車或行人
 func _stop_reason(me: Dictionary) -> bool:
 	if map.lane_at(me.pos).is_empty():
 		return true
 	var right := Vector2(-me.dir.y, me.dir.x)
 	for l in map.near("stops", me.pos - Vector2.ONE * 30, me.pos + Vector2.ONE * 30):
 		var ahead: float = (l.a - me.pos).dot(me.dir)
-		if l.dir.dot(me.dir) > 0.7 and ahead > -1.0 and ahead < 30.0 and signals.state(l.group) != "G":
+		if l.dir.dot(me.dir) > 0.7 and ahead > -1.0 and ahead < 30.0 \
+				and (signals.state(l.group) != "G" or l.ctrl in ["stop", "flash_red", "yield"]):
 			return true
 	var blockers: Array = traffic.npcs.map(func(n): return n.pos)
 	blockers.append_array(Array(crowd.positions()))
