@@ -23,6 +23,7 @@ func _initialize() -> void:
 	test_direction_rules()
 	test_cockpit()
 	test_curbs(BIG_MAP)
+	test_left_bays(BIG_MAP)
 	test_mini_map()
 	test_quality()
 	test_city_map(BIG_MAP)
@@ -509,6 +510,50 @@ func test_curbs(path: String) -> void:
 	check(m.height_at(mid + out * 2.0, 0.0) == 0.0, "人行道與路面同高")
 	var isle: Array = m._islands[0]
 	check(is_equal_approx(m.height_at(isle[1][0].lerp(isle[1][isle[1].size() / 2], 0.5), 0.0), MapBuilder.CURB_H), "分隔島島面應比路面高")
+
+
+## 偏心式左轉車道：打左方向燈從內側車道開進去不違規，不打燈要抓得到；NPC 會進去並左轉
+func test_left_bays(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	var bays := m.lanes.filter(func(l): return l.id.ends_with("_bay"))
+	check(bays.size() > 80, "幹道號誌路口應有偏心式左轉車道（%d 條）" % bays.size())
+	for l in bays:
+		for turn in [-1, 0]:
+			var e := RuleEngine.new(rules, m, func(_g): return "G")
+			var ids := []
+			var prev := {}
+			for i in l.center.size() - 1:
+				var d: Vector2 = l.center[i].direction_to(l.center[i + 1])
+				for k in 10:
+					var cur := _snap(l.center[i].lerp(l.center[i + 1], k / 10.0), atan2(-d.x, -d.y), (i * 10 + k) * 0.1, {"turn": turn, "turn_age": 5.0})
+					if not prev.is_empty():
+						ids.append_array(e.step(prev, cur).map(func(v): return v.id))
+					prev = cur
+			check(ids == ([] if turn else ["lane_change_no_signal"]), "%s 開進左轉車道（方向燈 %d）得到 %s" % [l.id, turn, ids])
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var bay: int = t._ids[bays[0].id]
+	check(not t._next[bay].is_empty() and t._next[bay].all(func(o): return o.turn == -1), "左轉車道只能左轉")
+	check(not t._next.any(func(opts): return opts.any(func(o): return t._lane[o.lane].i < 0)), "路口不應直接接到對面的左轉車道")
+	var inner: int = t._by_slot[t._lane[bay].key + ":0"]
+	t._spawn(inner, t._lane[inner].from - 5.0, false)
+	var n: Dictionary = t.npcs[0]
+	n.bay = true
+	var last: Vector2 = n.pos
+	var jump := 0.0
+	var me := {"pos": n.pos - n.dir * 60.0, "dir": n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
+	for f in 180:
+		t.step(1.0 / 60, me, PackedVector2Array())
+		t.npcs = [n]
+		jump = maxf(jump, n.pos.distance_to(last))
+		last = n.pos
+	check(n.lane == bay or n.link or n.turn == -1, "NPC 應開進左轉車道")
+	check(jump < 0.6, "NPC 進左轉車道位置要連續（最大一步 %.2fm）" % jump)
+	t.free()
+	sig.free()
 
 
 # ---------- NPC ----------

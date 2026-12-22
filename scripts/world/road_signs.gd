@@ -32,7 +32,7 @@ func build(parent: Node3D, map: LaneMap) -> void:
 	for lane in map.data.lanes:
 		if String(lane.get("hw", "")).begins_with("motorway"):   # 國道的標誌由地圖資料指定
 			continue
-		if lane.get("no_scooter", false):
+		if lane.get("no_scooter", false) and lane.i >= 0:   # 左轉車道太短，只畫指向線與「左彎專用」
 			_no_scooter(Geom.to_pts(lane.center))
 		if not lane.has("i") or lane.i != lane.n - 1:
 			continue

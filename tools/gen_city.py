@@ -23,7 +23,7 @@ from pathlib import Path
 import gen_country
 import gen_highway
 from check_map import Paved
-from geo import add, cut, length, mul, norm, offset, point_at, poly_len, r2, right_of, seg_dist, sub
+from geo import add, cut, length, mul, norm, offset, point_at, poly_len, r2, right_of, seg_dist, smooth, sub
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -33,7 +33,11 @@ XWALK = 3.0                    # 行人穿越道寬
 BOX = 3.3                      # 機慢車停等區縱深
 DEAD_END_GAP = 18.0            # 死巷末端與其他道路中心線的最小距離
 POLE_CLEAR = 0.8               # 號誌燈桿離路面邊緣的最小距離
-MEDIAN_W = 2.0                 # 中央分隔島路段：兩向車道之間的寬度（島＋兩側單黃線）
+MEDIAN_W = 3.6                 # 中央分隔島路段：兩向車道之間的寬度（島＋兩側單黃線），路口前切開放得下偏心式左轉車道
+BAY_W = 3.0                    # 偏心式左轉車道寬
+BAY_LEN = 30.0                 # 偏心式左轉車道等候段長度（路段不夠長時縮短，至少 BAY_MIN）
+BAY_MIN = 12.0
+BAY_TAPER = 12.0               # 由內側車道往左偏入的漸變段長度
 NOSE = 6.0                     # 路口端島頭前的槽化線長度
 ISLAND_IN = 0.3                # 島緣離兩向車道邊緣（單黃線畫在島外 0.2m）
 WAIT_ROOM = 3.0                # 有機車兩段式左轉的路口，範圍往外擴（放待轉區）
@@ -171,6 +175,10 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
         out["roads"].append({"pts": [r2(p) for p in pts],
                              "wl": round(edge_widths(e)[0], 2), "wr": round(edge_widths(e)[1], 2)})
         two_way = e["b_lanes"] > 0
+        bay_ends = [n for n, path in ((e["a"], pts[::-1]), (e["b"], pts)) if e["median"] and not motorway and n in signal_of
+                    and {"L", "S"} <= exits(touching[n], e, n, d_at_end(path))]
+        bay_len = min(BAY_LEN, (L - clear(idx, e["a"]) - clear(idx, e["b"]) - 2.0) / max(1, len(bay_ends)) - BAY_TAPER)
+        bays = {n: bay_len for n in bay_ends if bay_len >= BAY_MIN}
         for direction, n_lanes, end, begin in ((1, e["f"], e["b"], e["a"]), (-1, e["b_lanes"], e["a"], e["b"])):
             if n_lanes == 0:
                 continue
@@ -196,6 +204,8 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
             group_lanes = []
             # 路口端每條車道可走的方向（L 左、S 直、R 右）；非路口端（死巷、直線接續）不限
             turns = assign_turns(n_lanes, exits(touching[end], e, end, d_at_end(path)), rng) if end in junction else None
+            if end in bays:   # 左轉車都進偏心式左轉車道，內側車道改為直行
+                turns[0] = "S"
             # 無號誌路口的管制：支線道 stop／yield／flash_red，閃光號誌路口的幹線道 flash_yellow
             plan = unsig.get(end)
             ctrl = ""
@@ -221,6 +231,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                         add_arrows(out, lane, turns[i], 9.0 if minor else 5.0)   # 支線道停止線前留給「停」字
                 out["lanes"].append(lane)
                 group_lanes.append(lane)
+            bay = left_bay(out, eid, path, L - stop_s, bays[end], gap, group_lanes[0]) if end in bays else None
             if not two_way:
                 # 單行道：起點右側立遵行方向標誌，終點立「禁止進入」給逆向的人看
                 right = gap + n_lanes * lw
@@ -231,7 +242,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                     pending_signs.append({"kind": kind, "p": p, "d": mul(d, sign), "right": right})
             if e["marked"]:
                 for k in range(1, n_lanes):
-                    line = offset(body if k >= k0 else front, gap + k * lw)
+                    line = off_road(offset(body if k >= k0 else front, gap + k * lw), touching[begin], e)
+                    if not sig_end:
+                        line = off_road(line[::-1], touching[end], e)[::-1]
                     blen = poly_len(line)
                     if sig_end and blen > NO_CHANGE + 2:
                         out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in cut(line, 0, blen - NO_CHANGE)], "style": "dashed"})
@@ -266,9 +279,10 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                 # 每段停止線：(種類, 沿路位置, 左緣, 右緣)，左右緣是從 gap 量起的橫向距離；
                 # 停等區只劃在機車可行駛的車道，禁行機車車道的停止線在前緣
                 x0 = k0 * lw
-                spans = [("scooter", L - stop_s, x0, w), ("car", L - car_s, x0, w)] if box else [("all", L - stop_s, 0.0, w)]
-                if box and k0 > 0:
-                    spans.append(("all", L - stop_s, 0.0, x0))
+                left = -BAY_W if bay else 0.0
+                spans = [("scooter", L - stop_s, x0, w), ("car", L - car_s, x0, w)] if box else [("all", L - stop_s, left, w)]
+                if box and x0 > left:
+                    spans.append(("all", L - stop_s, left, x0))
                 for kind, s, lo, hi in spans:
                     p, d = point_at(path, s)
                     rt = right_of(d)
@@ -281,14 +295,15 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                         p, d = point_at(path, L - stop_s - BOX / 2)
                         out["paints"].append(_paint(add(p, mul(right_of(d), side)), 0.15, BOX, d))
                 approaches[end].append({"dir": d_at_end(path), "weight": n_lanes + (3 if e["hw"] in MAJOR else 0),
-                                        "gap": gap, "w": n_lanes * lw, "stops": stops, "lanes": group_lanes, "edge": idx})
+                                        "gap": gap, "w": n_lanes * lw, "stops": stops, "lanes": group_lanes, "bay": bay, "edge": idx})
                 out["stop_lines"] += stops
         # 中央分向線
         if two_way and e["marked"]:
             s0 = clear(idx, e["a"])
             s1 = L - clear(idx, e["b"])
             if s1 - s0 > 4.0 and e["median"]:
-                islands += median_island(out, idx, pts, e["mid"], s0, s1, e["a"] in junction, e["b"] in junction)
+                islands += median_island(out, idx, pts, e["mid"], s0, s1, e["a"] in junction, e["b"] in junction,
+                                         bays.get(e["a"], 0.0), bays.get(e["b"], 0.0))
             elif s1 - s0 > 4.0:
                 out["lines"].append({"id": f"e{idx}_c", "pts": [r2(p) for p in cut(pts, s0, s1)],
                                      "style": "double_yellow" if e["hw"].replace("_link", "") in MAJOR or e["kind"] == "mountain" else "yellow_dashed"})
@@ -334,7 +349,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
             group = f"{jid}:{a['phase']}"
             for st in a["stops"]:
                 st["group"] = group
-            for ln in a["lanes"]:
+            for ln in a["lanes"] + ([a["bay"]] if a["bay"] else []):
                 ln["group"] = group
             edge_group[(n, a["edge"])] = group
             pole, base = place_pole(paved, nodes[n], d, jr_of[n], a["gap"] + a["w"])
@@ -422,6 +437,16 @@ def road_rank(e):
     return (RANK.get(e["hw"].replace("_link", ""), 0), e["f"] + e["b_lanes"])
 
 
+def off_road(line, touch, own):
+    """車道線的起點往前縮，直到離開同一路口其他道路的路面：銳角相接的巷道會有一段與幹道路面重疊，
+    線劃在那裡，從巷道開出來會被當成跨越車道線。"""
+    others = [(a, b, max(edge_widths(e2))) for _, e2 in touch if e2 is not own for a, b in zip(e2["pts"], e2["pts"][1:])]
+    s = 0.0
+    while s < min(25.0, poly_len(line) - 5.0) and any(seg_dist(point_at(line, s)[0], a, b) < w for a, b, w in others):
+        s += 1.0
+    return cut(line, s, poly_len(line)) if s else line
+
+
 def no_wait_room(touch, e_in, node, d_in):
     """可以左轉，但右方沒有車流駛入路口（待轉區要放在那條橫向車道上）。"""
     if "L" not in exits(touch, e_in, node, d_in):
@@ -496,11 +521,43 @@ def dot2(a, b):
     return a[0] * b[0] + a[1] * b[1]
 
 
-def median_island(out, idx, pts, mid, s0, s1, hatch_a, hatch_b):
+def left_bay(out, eid, path, stop, n, gap, inner):
+    """偏心式左轉車道：中央分隔島在路口前切開，左轉車由內側車道往左偏入（漸變段 BAY_TAPER，可跨越的白虛線），
+    再進入等候段（長 n，與直行車道間為禁止變換車道線）；直行車不必變換車道。
+    起點接在內側車道中心線上，j0 留空：只能從同路段的內側車道進入（traffic.gd）。"""
+    s0, s1 = stop - n - BAY_TAPER, stop - n
+    mid = gap + LANE_W / 2
+    taper = []
+    for k in range(6):
+        p, d = point_at(path, s0 + BAY_TAPER * k / 6)
+        taper.append(add(p, mul(right_of(d), mid + (gap - BAY_W / 2 - mid) * smooth(k / 6))))
+    straight = [r2(p) for p in offset(cut(path, s1, stop), gap - BAY_W / 2)]
+    lane = {**inner, "id": f"{eid}_bay", "type": "left_only", "center": [r2(p) for p in taper] + straight, "j0": "", "i": -1, "turns": "L"}
+    out["lanes"].append(lane)
+    add_arrows(out, {"center": straight}, "L")
+    out["lines"].append({"id": f"{eid}_bd", "pts": [r2(p) for p in offset(cut(path, s0, s1), gap)], "style": "dashed"})
+    out["lines"].append({"id": f"{eid}_bs", "pts": [r2(p) for p in offset(cut(path, s1, stop), gap)], "style": "solid"})
+    # 與對向車道間為分向限制線；漸變段左側劃槽化線，邊線跟著車道往左偏
+    div = -gap + 0.3
+    out["lines"].append({"id": f"{eid}_by", "pts": [r2(p) for p in offset(cut(path, s0, stop), div)], "style": "double_yellow"})
+    edge = []
+    for k in range(7):
+        p, d = point_at(path, s0 + BAY_TAPER * k / 6)
+        edge.append(add(p, mul(right_of(d), gap - 0.1 - BAY_W * smooth(k / 6))))
+    out["lines"].append({"id": f"{eid}_be", "pts": [r2(p) for p in edge], "style": "yellow_solid"})
+    d = point_at(path, s0)[1]
+    out["hatches"].append({"pts": [r2(p) for p in offset(cut(path, s0, s1), div) + edge[::-1]], "dir": [round(d[0], 4), round(d[1], 4)]})
+    return lane
+
+
+def median_island(out, idx, pts, mid, s0, s1, hatch_a, hatch_b, bay_a, bay_b):
     """中央分隔島（s0～s1 為兩端停止線之間）。島兩側各劃單黃實線（設置規則 §165：距島 ≥ 10cm）；
     路口端島頭前 NOSE 公尺劃黃色槽化線（§171：斜紋線寬 20cm、間隔 30cm、斜 45°），島頭漆黃黑相間（條文待查）。
+    bay_a、bay_b：兩端偏心式左轉車道的等候段長度，沒有為 0；有的話島只到漸變段起點，那裡的標線由 left_bay 劃。
     路段太短放不下島時整段劃槽化線。回傳島的外緣（封閉路緣，島在行進方向右側）。"""
     yl = mid - 0.1
+    s0 += bay_a + BAY_TAPER if bay_a else 0.0
+    s1 -= bay_b + BAY_TAPER if bay_b else 0.0
     for side, tag in ((1, "r"), (-1, "l")):
         out["lines"].append({"id": f"e{idx}_m{tag}", "pts": [r2(p) for p in offset(cut(pts, s0, s1), side * yl)],
                              "style": "yellow_solid"})
@@ -512,14 +569,14 @@ def median_island(out, idx, pts, mid, s0, s1, hatch_a, hatch_b):
                 add(pb, mul(right_of(db), yl)), add(pa, mul(right_of(da), yl))]
         out["hatches"].append({"pts": [r2(q) for q in poly], "dir": [round(da[0], 4), round(da[1], 4)]})
 
-    a0 = s0 + (NOSE if hatch_a else 0.5)
-    b1 = s1 - (NOSE if hatch_b else 0.5)
+    a0 = s0 + (0.0 if bay_a else NOSE if hatch_a else 0.5)
+    b1 = s1 - (0.0 if bay_b else NOSE if hatch_b else 0.5)
     if b1 - a0 < 8.0:
         hatch(s0, s1)
         return []
-    if hatch_a:
+    if hatch_a and not bay_a:
         hatch(s0, a0)
-    if hatch_b:
+    if hatch_b and not bay_b:
         hatch(b1, s1)
     h = mid - ISLAND_IN
     body = cut(pts, a0, b1)
@@ -658,7 +715,7 @@ def add_arrows(out, lane, turns, first=5.0):
             break
         p, d = point_at(pts, L - back)
         out["arrows"].append({"pos": r2(p), "dir": [round(d[0], 4), round(d[1], 4)], "turns": turns})
-    if turns == "L" and L > 30.0:
+    if turns == "L" and L > 24.0:
         for k, ch in enumerate("左彎專用"):
             p, d = point_at(pts, L - 9.25 - k * 3.5)
             out["arrows"].append({"pos": r2(p), "dir": [round(d[0], 4), round(d[1], 4)], "text": ch})

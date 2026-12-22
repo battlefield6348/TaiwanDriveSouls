@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """檢查地圖的可行駛性：車道中心線與路口連接線（與 traffic.gd 的 _options/_link 相同接法）
-不得碰到路緣隱形牆或房子；號誌燈桿與行人號誌不得立在路面上（含路口範圍與轉角圓角）。
+不得碰到路緣或房子；號誌燈桿與行人號誌不得立在路面上（含路口範圍與轉角圓角）。
 
   python3 tools/check_map.py [maps/taiwan.json ...]
 
@@ -185,7 +185,7 @@ def links(m):
         if not cand:
             for k, o in enumerate(lanes):
                 v = sub(o["start"], l["end"])
-                if o["edge"] != l["edge"] and abs(height(o["start"]) - height(l["end"])) < 3 and length(v) < 30 and dot(v, l["end_dir"]) > 0 \
+                if o["j0"] != "" and o["edge"] != l["edge"] and abs(height(o["start"]) - height(l["end"])) < 3 and length(v) < 30 and dot(v, l["end_dir"]) > 0 \
                         and dot(o["start_dir"], l["end_dir"]) > -0.3:
                     cand.append(k)
         by_key = defaultdict(list)

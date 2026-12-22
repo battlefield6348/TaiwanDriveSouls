@@ -69,6 +69,7 @@ var _waits: Array = []     # 待轉區：{pos, dir, group, exit: 車道索引}
 var _tires: Array = []     # 輪子 MultiMesh：[汽車輪, 機車輪]，各 {mm, buf, r}
 const WHEELBASE := {false: 2.7, true: 1.3}   # 由行駛曲率推前輪轉向角用
 const MAX_STEER := 0.6
+const BAY_P := 0.35        # 內側車道的車進偏心式左轉車道的機率
 const TWO_STAGE_P := 0.4   # 有待轉區的車道，機車選擇兩段式左轉的機率
 
 
@@ -90,6 +91,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 			"group": d.group, "key": key, "edge": key.left(-1), "major": String(d.hw).trim_suffix("_link") in MAJOR,
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i, "motorway": String(d.hw).begins_with("motorway"),
 			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
+			"bay": -1, "from": 0.0,   # 偏心式左轉車道的索引，以及在本車道哪裡分出去
 			"pts": pts, "ys": ys, "y0": ys[0] if not ys.is_empty() else 0.0, "y1": ys[-1] if not ys.is_empty() else 0.0,
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
 			"end": pts[n - 1], "end_dir": (pts[n - 1] - pts[n - 2]).normalized()})
@@ -98,6 +100,11 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		if not by_start.has(d.j0):
 			by_start[d.j0] = []
 		by_start[d.j0].append(i)
+	for i in _lane.size():
+		if _lane[i].i < 0:
+			var inner: Dictionary = _lane[_by_slot[_lane[i].key + ":0"]]
+			inner.bay = i
+			inner.from = inner.curve.get_closest_offset(_lane[i].start)
 	for w in m.data.get("waits", []):
 		_waits.append({"pos": Vector2(w.pos[0], w.pos[1]), "dir": Vector2(w.dir[0], w.dir[1]), "group": w.group,
 			"exit": _ids.get(w.exit, -1)})
@@ -167,7 +174,7 @@ func _options(i: int, by_start: Dictionary) -> Array:
 			var k: int = _ids[near_lane.id]
 			var o: Dictionary = _lane[k]
 			var v: Vector2 = o.start - l.end
-			if o.edge != l.edge and absf(o.y0 - l.y1) < LaneMap.LEVEL and v.length() < 30 and v.dot(l.end_dir) > 0 and o.start_dir.dot(l.end_dir) > -0.3:
+			if o.i >= 0 and o.edge != l.edge and absf(o.y0 - l.y1) < LaneMap.LEVEL and v.length() < 30 and v.dot(l.end_dir) > 0 and o.start_dir.dot(l.end_dir) > -0.3:
 				cand.append(k)
 	var by_key := {}
 	for k in cand:
@@ -275,7 +282,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": 0.9 if scooter else 0.0,
 		"lane": lane, "curve": l.curve, "len": l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
-		"go": false, "halt": 0.0, "two": 0, "spin": 0.0, "steer": 0.0,
+		"go": false, "halt": 0.0, "two": 0, "bay": false, "spin": 0.0, "steer": 0.0,
 		"y": LaneMap.y_on(l.pts, l.ys, l.curve.sample_baked(s)), "pitch": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0,
 		"side0": 0.9 if scooter else 0.0, "tailgate": not scooter and randf() < TAILGATE, "by_player": false,
@@ -289,6 +296,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 func _choose(n: Dictionary) -> void:
 	var opts: Array = _next[n.lane]
 	n.two = 0
+	n.bay = _lane[n.lane].bay >= 0 and randf() < BAY_P
 	var w: int = _lane[n.lane].wait
 	if n.scooter and w >= 0 and _waits[w].exit >= 0 and randf() < TWO_STAGE_P:
 		# 兩段式左轉：1＝往待轉區、2＝在待轉區候轉、3＝橫向綠燈後駛出
@@ -380,6 +388,8 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		else:
 			n.speed = maxf(n.want, n.speed - HARD_BRAKE * dt)
 		n.s += n.speed * dt
+		if n.bay and not n.link:
+			_enter_bay(n, n.speed * dt)
 		if not _advance(n):
 			npcs.remove_at(i)
 			continue
@@ -534,11 +544,26 @@ func _react_to_player(n: Dictionary, dt: float) -> void:
 		_change_lane(n)
 
 
+## 要左轉的車開到漸變段起點就接進左轉車道（起點在內側車道中心線上，位置連續），之前 15m 開始打方向燈
+func _enter_bay(n: Dictionary, moved: float) -> void:
+	var l: Dictionary = _lane[n.lane]
+	if n.s > l.from - 15.0 and n.s <= l.from + moved:
+		n.blink = 2.5
+		n.blink_dir = -1
+	if n.s < l.from or n.s - moved >= l.from:
+		return
+	n.lane = l.bay
+	n.s -= l.from
+	n.curve = _lane[n.lane].curve
+	n.len = _lane[n.lane].len
+	_choose(n)
+
+
 func _change_lane(n: Dictionary) -> void:
 	var l: Dictionary = _lane[n.lane]
 	for di in [1, -1]:   # 先往外側（右）再往內側
 		var k = _by_slot.get("%s:%d" % [l.key, l.i + di])
-		if k == null or (n.scooter and _lane[k].no_scooter):
+		if k == null or l.i + di < 0 or (n.scooter and _lane[k].no_scooter):
 			continue
 		var c: Curve2D = _lane[k].curve
 		var s2 := c.get_closest_offset(n.pos)
