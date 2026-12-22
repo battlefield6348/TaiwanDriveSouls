@@ -181,7 +181,7 @@ func _add_signs(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> vo
 		var c := pole + Vector3(0, 3.2, 0) + face * 0.2
 		_disc(c, basis, 0.42, SIGN_RED)
 		_disc(c + face * 0.01, basis, 0.34, Color.WHITE)
-		_label(str(h.limit), Transform3D(basis, c + face * 0.02), 0.42, Color.BLACK)
+		_label(str(int(h.limit)), Transform3D(basis, c + face * 0.02), 0.42, Color.BLACK)
 	var name: String = h.get("cross", "")
 	if name.is_empty():
 		return
