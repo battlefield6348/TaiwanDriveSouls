@@ -21,6 +21,8 @@ const SCOOTER_VIEW := {
 		{"quad": Vector3(0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(0.3, 1.34, -0.55), "yaw": PI + 0.1, "fov": 30.0},
 	],
 }
+const SUN_LAYER := 4          # 太陽放在自己的圖層，鏡頭才能選要哪一個（Cockpit.LAYER 是 2）
+const MIRROR_SUN_LAYER := 8
 const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
 const GRIP := 7.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去（推頭）
@@ -66,6 +68,7 @@ func _ready() -> void:
 	cam.rotation.x = view.pitch
 	cam.near = 0.05
 	cam.fov = view.fov
+	cam.cull_mask &= ~MIRROR_SUN_LAYER
 	add_child(cam)
 	cam.current = true
 	for m in view.mirrors:
@@ -80,6 +83,7 @@ func _add_mirror(m: Dictionary) -> void:
 	add_child(vp)
 	var c := Camera3D.new()
 	c.fov = m.fov
+	c.cull_mask &= ~SUN_LAYER
 	c.near = 0.3
 	if absf(m.quad.x) < 0.2 and cockpit:   # 車內鏡的取景位置在後擋玻璃，看不到內裝；左右鏡要看得到自己的車身
 		c.cull_mask &= ~Cockpit.LAYER
@@ -120,12 +124,13 @@ func set_mirrors_active(on: bool) -> void:
 	_mirrors_on = on
 
 
-## 每幀只重畫一面後照鏡（輪流），整個場景多畫 1 次而不是 3 次
+## 三面後照鏡輪流重畫：順的時候每幀兩面（60 幀時每面每秒 40 次），幀數不足就只畫一面，優先保住主畫面
 func _process(_dt: float) -> void:
 	if not _mirrors_on or _mirrors.is_empty():
 		return
-	_mirror_turn = (_mirror_turn + 1) % _mirrors.size()
-	_mirrors[_mirror_turn].vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	for i in mini(_mirrors.size(), 2 if Engine.get_frames_per_second() >= 50.0 else 1):
+		_mirror_turn = (_mirror_turn + 1) % _mirrors.size()
+		_mirrors[_mirror_turn].vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func stopped() -> bool:

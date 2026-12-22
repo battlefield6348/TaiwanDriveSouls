@@ -88,6 +88,7 @@ func _show_stage(message: String, step: int, fraction := 0.0) -> void:
 func _show_menu() -> void:
 	var start: Dictionary = map.data.spawn
 	_preview = Camera3D.new()
+	_preview.cull_mask &= ~Vehicle.MIRROR_SUN_LAYER
 	_preview.position = Vector3(start.pos[0], 3.4, start.pos[1])
 	_preview.rotation = Vector3(-0.16, start.yaw + 0.28, 0)
 	add_child(_preview)
@@ -176,7 +177,12 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL   # 單層陰影，網頁版較省
+	sun.layers = Vehicle.SUN_LAYER
 	add_child(sun)
+	var mirror_sun: DirectionalLight3D = sun.duplicate()   # 後照鏡用同樣的陽光但沒有陰影，不必每面鏡子再畫一次陰影
+	mirror_sun.shadow_enabled = false
+	mirror_sun.layers = Vehicle.MIRROR_SUN_LAYER
+	add_child(mirror_sun)
 
 
 func _unhandled_input(e: InputEvent) -> void:

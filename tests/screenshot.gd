@@ -69,6 +69,7 @@ func _city(out: String, k: int) -> void:
 		root.get_texture().get_image().save_png(name + "fullmap.png")
 		main.hud._map.toggle_full()
 	var top := Camera3D.new()
+	top.cull_mask &= ~Vehicle.MIRROR_SUN_LAYER
 	main.add_child(top)
 	top.global_position = v.global_position + Vector3(0, 120, 0)
 	top.rotation_degrees.x = -90

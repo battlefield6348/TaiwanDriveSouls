@@ -40,6 +40,7 @@ func setup(world: Node3D, kind: String, clip: Array, witness: Dictionary, signal
 	_vis = VehicleVisuals.build(_ghost, kind)
 	_cam = Camera3D.new()
 	_cam.fov = 70
+	_cam.cull_mask &= ~Vehicle.MIRROR_SUN_LAYER
 	add_child(_cam)
 	_cam.current = true
 	_kind = kind
