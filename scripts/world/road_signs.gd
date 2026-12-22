@@ -90,6 +90,7 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		mesh.font_size = 64
 		mesh.pixel_size = 0.026
 		mesh.depth = 0.0
+		mesh.curve_step = 2.0   # 路面字不需要很圓，省三角形
 		mesh.text = parts[0]
 		mesh.material = MeshUtil.mat(Color.from_string(parts[1], Color.WHITE))
 		MapBuilder._multimesh(root, markings[key], mesh)

@@ -10,6 +10,7 @@ const FONT := preload("res://fonts/default_font.tres")
 const SIGN_GREEN := Color("006448")
 const SIGN_RED := Color("dc2527")
 const LABEL_RANGE := 150.0
+const LAMP_RANGE := 300.0    # 燈面看得到的距離；每個燈面各是一次繪製，不限距離會佔掉整個畫面一半的繪製次數
 
 var clock := 0.0
 var override_clock = null    # 重播時為錄下的時鐘
@@ -22,6 +23,7 @@ var _counters: Array = []    # 倒數計時顯示器：{label, group, ped}
 var _ped := {}               # 行人號誌群組 -> {R: material, G: material, st: {R/G: SurfaceTool}}
 var _ped_shown := {}
 var _last_second := -1
+var _last_tick := -1
 var _flash := {}             # 閃光號誌燈色 "Y"／"R" -> material（所有閃光號誌同步閃）
 
 
@@ -54,6 +56,7 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = []) -> void
 			var figure := MeshInstance3D.new()
 			figure.mesh = _ped[group].st[c].commit()
 			figure.material_override = _ped[group][c]
+			figure.visibility_range_end = LABEL_RANGE
 			figure.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(figure)
 	var mi := MeshInstance3D.new()
@@ -121,6 +124,10 @@ func countdown(group: String) -> Array:
 func _process(delta: float) -> void:
 	if override_clock == null:
 		clock += delta
+	var tick := int(now() * 10.0)   # 燈號每秒檢查 10 次就夠，不必每幀算完全市的路口
+	if tick == _last_tick:
+		return
+	_last_tick = tick
 	_update_peds()
 	var blink := fposmod(now(), 1.1) < 0.55   # 每分鐘約 55 次（§211-1：50–60 次）
 	for c in _flash:
@@ -157,7 +164,7 @@ func _add_head(st: SurfaceTool, h: Dictionary) -> void:
 	_add_counter(st, h.group, Transform3D(basis, head + Vector3(0, 5.6, 0)).translated_local(Vector3(-2.35, 0, 0)), 0.8, false)
 	var x := -1.0
 	for c in ["R", "Y", "G"]:
-		MeshUtil.lens(self, 0.3, 0.1, head + basis * Vector3(x, 5.6, 0.28), basis, _lamps[group][c])
+		MeshUtil.lens(self, 0.3, 0.1, head + basis * Vector3(x, 5.6, 0.28), basis, _lamps[group][c]).visibility_range_end = LAMP_RANGE
 		x += 1.0
 
 
@@ -170,7 +177,7 @@ func _add_flasher(st: SurfaceTool, f: Dictionary) -> void:
 	var pole := Vector3(f.pole[0], 0, f.pole[1])
 	MeshUtil.add_box(st, Vector3(0.2, 4.6, 0.2), Transform3D(basis, pole + Vector3(0, 2.3, 0)))
 	MeshUtil.add_box(st, Vector3(0.6, 0.6, 0.35), Transform3D(basis, pole + basis * Vector3(0, 4.3, 0.28)))
-	MeshUtil.lens(self, 0.21, 0.06, pole + basis * Vector3(0, 4.3, 0.48), basis, _flash[c])
+	MeshUtil.lens(self, 0.21, 0.06, pole + basis * Vector3(0, 4.3, 0.48), basis, _flash[c]).visibility_range_end = LAMP_RANGE
 
 
 ## 共桿標誌（設置規則 §18：同向至多三面，禁制在上）：燈桿上掛最高速限（限5，§85 號誌路口遠端），
