@@ -4,8 +4,8 @@ extends Node3D
 ## 城市地圖（tools/gen_city.py 隨機生成）有 NPC 車輛與行人；撞到後讓車禍演完，5 秒後結算。
 ## 檢舉與重播都來自其他車輛的行車紀錄器；車禍重播自己與對方的行車紀錄器。
 
-const MAPS := ["res://maps/city_1.json", "res://maps/city_2.json", "res://maps/city_3.json", "res://maps/test_intersection.json"]
-const TEST_MAP := 3   # 測試路口沒有 NPC，違規測試才可重現
+const MAPS := ["res://maps/taiwan.json", "res://maps/test_intersection.json"]
+const TEST_MAP := 1   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
 
@@ -115,7 +115,7 @@ func _show_menu() -> void:
 	subtitle.add_theme_color_override("font_color", Color("74e5ce"))
 	menu.add_child(subtitle)
 	var location := Label.new()
-	location.text = map.data.name + "\n" + ("市區車流與行人　碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
+	location.text = map.data.name + "\n" + ("市區、高架國道、鄉間小路與山路　碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
 	location.add_theme_font_size_override("font_size", 19)
 	menu.add_child(location)
 	for item in [["1　 汽車", spawn.bind("car")], ["2　 機車", spawn.bind("scooter")], ["M　切換地圖", _switch_map]]:

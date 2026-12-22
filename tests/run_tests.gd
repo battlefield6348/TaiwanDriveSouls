@@ -21,11 +21,11 @@ func _initialize() -> void:
 	test_signals()
 	test_levels()
 	test_direction_rules()
-	for path in CITY_MAPS:
-		test_city_map(path)
-		test_traffic(path)
-	test_rear_traffic("res://maps/city_1.json")
-	test_stop_reason("res://maps/city_1.json")
+	test_city_map(BIG_MAP)
+	test_traffic(BIG_MAP)
+	test_rear_traffic(BIG_MAP)
+	test_stop_reason(BIG_MAP)
+	test_highway(BIG_MAP)
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -404,7 +404,7 @@ func test_signals() -> void:
 	sig.free()
 
 
-const CITY_MAPS := ["res://maps/city_1.json", "res://maps/city_2.json", "res://maps/city_3.json"]
+const BIG_MAP := "res://maps/taiwan.json"
 
 
 func test_city_map(path: String) -> void:
@@ -512,6 +512,70 @@ func test_rear_traffic(path: String) -> void:
 	sig.free()
 
 
+## 國道與山路：沿車道走高度連續；國道上的 NPC 維持在橋面、跑得到高速，機車不上國道
+func test_highway(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var top := 0.0
+	for l in m.lanes:
+		if l.ys.is_empty():
+			continue
+		var y: float = l.ys[0]
+		for i in l.center.size() - 1:
+			for k in range(1, 5):
+				var p: Vector2 = l.center[i].lerp(l.center[i + 1], k / 4.0)
+				var next := m.height_at(p, y)
+				if absf(next - lerpf(l.ys[i], l.ys[i + 1], k / 4.0)) > 0.3:
+					check(false, "%s 在 %s 的路面高度 %.1f 應接近 %.1f" % [l.id, p, next, lerpf(l.ys[i], l.ys[i + 1], k / 4.0)])
+					return
+				y = next
+		if l.hw != "motorway":
+			top = maxf(top, y)
+	# 沿每條國道、匝道、單行道、山路車道的中心線合法行駛，不得有違規（沒停車，停車再開除外）
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	for l in m.lanes:
+		if not (l.oneway or l.hw.begins_with("motorway")) and l.ys.is_empty():
+			continue
+		var e := RuleEngine.new(rules, m, func(_g): return "G")
+		var prev := {}
+		var clock := 0.0
+		for i in l.center.size() - 1:
+			var a: Vector2 = l.center[i]
+			var b: Vector2 = l.center[i + 1]
+			var d := a.direction_to(b)
+			for k in maxi(1, int(a.distance_to(b) / 2.0)):
+				var u := k * 2.0 / maxf(a.distance_to(b), 2.0)
+				var p := a.lerp(b, u)
+				var cur := _snap(p, atan2(-d.x, -d.y), clock, {"pos": Vector3(p.x, 0.0 if l.ys.is_empty() else lerpf(l.ys[i], l.ys[i + 1], u), p.y)})
+				clock += 0.2
+				if not prev.is_empty():
+					for v in e.step(prev, cur):
+						check(v.id == "stop_sign", "%s 合法行駛卻被判 %s（%s）" % [l.id, v.id, p])
+				prev = cur
+	check(top > 50.0, "山路應爬到 50m 以上（最高 %.0f）" % top)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var me := {"pos": Vector2(0, m.lanes[t._ids["hem2f_l1"]].center[0].y), "dir": Vector2.RIGHT, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+	t.fill(me.pos)
+	var fast := 0.0
+	var high := 0
+	for f in 1200:
+		t.step(1.0 / 60, me, PackedVector2Array())
+		for n in t.npcs:
+			var up: bool = t._lane[n.lane].motorway and not t._lane[n.lane].ys.is_empty()
+			if up and not n.link:
+				high += 1
+				fast = maxf(fast, n.speed)
+				check(n.y > 9.9, "市區上方國道的 NPC 應在橋面（高度 %.1f）" % n.y) if absf(n.pos.x) < 500 else null
+			if n.scooter and t._lane[n.lane].motorway:
+				check(false, "NPC 機車不應上國道")
+				return
+	check(high > 0 and fast > 20.0, "國道應有高速車流（%d 筆、最快 %.0f m/s）" % [high, fast])
+	t.free()
+	sig.free()
+
+
 ## 停車再開的停止線前停住是正當理由；空曠路段停住不是。機車換道不進禁行機車車道
 func test_stop_reason(path: String) -> void:
 	var game = load("res://scripts/main.gd").new()
@@ -529,7 +593,7 @@ func test_stop_reason(path: String) -> void:
 		var l: Dictionary = t._lane[i]
 		if l.ctrl == "stop" and l.len > 20.0:
 			stop = i
-		if l.len > 120.0 and l.start.distance_to(l.end) > l.len - 1.0:
+		if l.len > 120.0 and l.ys.is_empty() and l.start.distance_to(l.end) > l.len - 1.0:
 			open = i
 			var k: int = t._by_slot.get("%s:%d" % [l.key, l.i - 1], -1)
 			if l.i == l.n - 1 and k >= 0 and t._lane[k].no_scooter:

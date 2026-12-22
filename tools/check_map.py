@@ -2,7 +2,7 @@
 """檢查地圖的可行駛性：車道中心線與路口連接線（與 traffic.gd 的 _options/_link 相同接法）
 不得碰到路緣隱形牆或房子；號誌燈桿與行人號誌不得立在路面上（含路口範圍與轉角圓角）。
 
-  python3 tools/check_map.py [maps/city_1.json ...]
+  python3 tools/check_map.py [maps/taiwan.json ...]
 
 有問題時印出位置並以非 0 結束。
 """
@@ -32,6 +32,9 @@ def norm(a):
     return (a[0] / L, a[1] / L) if L > 1e-9 else (0.0, 0.0)
 
 
+def height(p): return p[2] if len(p) > 2 else 0.0
+
+
 def seg_dist(p, a, b):
     ab = sub(b, a)
     l2 = dot(ab, ab)
@@ -53,7 +56,7 @@ def resample(pts, step):
     for a, b in zip(pts, pts[1:]):
         L = length(sub(b, a))
         n = max(1, math.ceil(L / step))
-        out += [add(a, mul(sub(b, a), k / n)) for k in range(1, n + 1)]
+        out += [(*add(a, mul(sub(b, a), k / n)), height(a) + (height(b) - height(a)) * k / n) for k in range(1, n + 1)]
     return out
 
 
@@ -76,12 +79,23 @@ class Walls:
         for ci, c in enumerate(m["curbs"]):
             for a, b in zip(c["pts"], c["pts"][1:]):
                 for k in self._cells(a, b, CLEAR):
-                    self.segs[k].append((tuple(a), tuple(b), ci))
+                    self.segs[k].append((tuple(a), tuple(b), ci, min(height(a), height(b)), max(height(a), height(b)) + 1.2))
+        for bi, r in enumerate(m.get("barriers", [])):   # 國道護欄：低處下方是擋土牆，高處只擋橋面上的車
+            for a, b in zip(r["pts"], r["pts"][1:]):
+                low = min(height(a), height(b))
+                for k in self._cells(a, b, CLEAR):
+                    self.segs[k].append((tuple(a), tuple(b), ("r", bi), 0.0 if low < 6 else low - 0.5, max(height(a), height(b)) + 1.2))
+        for pi, r in enumerate(m.get("piers", [])):
+            d = r["dir"]
+            c = [add(add(r["pos"], mul(d, x)), mul((-d[1], d[0]), y)) for x, y in ((-0.8, -1), (0.8, -1), (0.8, 1), (-0.8, 1))]
+            for a, b in zip(c, c[1:] + c[:1]):
+                for k in self._cells(a, b, CLEAR):
+                    self.segs[k].append((a, b, ("p", pi), 0.0, r["pos"][2] - 1.2))
         for bi, b in enumerate(m["buildings"]):
             pts = [tuple(p) for p in b["pts"]]
             for a, q in zip(pts, pts[1:] + pts[:1]):
                 for k in self._cells(a, q, CLEAR):
-                    self.segs[k].append((a, q, ("b", bi)))
+                    self.segs[k].append((a, q, ("b", bi), 0.0, b["h"]))
             xs, zs = [p[0] for p in pts], [p[1] for p in pts]
             for k in self._cells((min(xs), min(zs)), (max(xs), max(zs)), 0):
                 self.polys[k].append((pts, bi))
@@ -94,10 +108,11 @@ class Walls:
 
     def hit(self, p):
         k = (math.floor(p[0] / CELL), math.floor(p[1] / CELL))
-        for a, b, who in self.segs.get(k, ()):
-            if seg_dist(p, a, b) < CLEAR:
+        y = height(p)
+        for a, b, who, lo, hi in self.segs.get(k, ()):
+            if y + 1.5 > lo and y < hi and seg_dist(p, a, b) < CLEAR:
                 return who
-        for poly, bi in self.polys.get(k, ()):
+        for poly, bi in self.polys.get(k, ()) if y < 6 else ():
             if inside(p, poly):
                 return ("b", bi)
         return None
@@ -154,19 +169,23 @@ def links(m):
     for d in m["lanes"]:
         pts = [tuple(p) for p in d["center"]]
         key = d["id"].split("_")[0]
-        lanes.append({"id": d["id"], "pts": pts, "j0": d["j0"], "j1": d["j1"], "i": d["i"], "n": d["n"], "turns": d.get("turns", ""),
+        lanes.append({"id": d["id"], "pts": pts, "j0": d["j0"], "j1": d["j1"], "i": d["i"], "n": d["n"], "turns": d.get("turns", ""), "next": d.get("next"),
                       "key": key, "edge": key[:-1], "start": pts[0], "end": pts[-1],
                       "start_dir": norm(sub(pts[1], pts[0])), "end_dir": norm(sub(pts[-1], pts[-2]))})
     by_start = defaultdict(list)
     for i, l in enumerate(lanes):
         by_start[l["j0"]].append(i)
     out = []
+    index = {l["id"]: i for i, l in enumerate(lanes)}
     for i, l in enumerate(lanes):
+        if l["next"]:   # 國道：地圖直接指定
+            out += [(i, index[k], 0) for k in l["next"]]
+            continue
         cand = [k for k in by_start[l["j1"]] if lanes[k]["edge"] != l["edge"]]
         if not cand:
             for k, o in enumerate(lanes):
                 v = sub(o["start"], l["end"])
-                if o["edge"] != l["edge"] and length(v) < 30 and dot(v, l["end_dir"]) > 0 \
+                if o["edge"] != l["edge"] and abs(height(o["start"]) - height(l["end"])) < 3 and length(v) < 30 and dot(v, l["end_dir"]) > 0 \
                         and dot(o["start_dir"], l["end_dir"]) > -0.3:
                     cand.append(k)
         by_key = defaultdict(list)
@@ -236,6 +255,8 @@ def check(path):
     for a, b, turn in conns:
         la, lb = lanes[a], lanes[b]
         pts = link_path(la, lb)
+        y0, y1 = height(la["end"]), height(lb["start"])
+        pts = [(*p[:2], y0 + (y1 - y0) * k / (len(pts) - 1)) for k, p in enumerate(pts)]
         kind = {0: "直行", 1: "右轉", -1: "左轉", 2: "迴轉"}[turn]
         scan(pts, ("link", f"{la['id']} → {lb['id']}（{kind}）"))
     paved = Paved(m)
@@ -252,9 +273,11 @@ def check(path):
             if depth > 0:
                 problems[("pole", f"x{i}{at}")] = (pole, f"行人穿越道 {x['walk']} 的行人號誌立在路面上（深入 {depth:.1f}m）")
     for i, g in enumerate(m.get("signs", [])):
+        if len(g["pos"]) > 2:   # 橋上、山路的標誌立在護欄外
+            continue
         depth = paved.dist_in(tuple(g["pos"]))
         if depth > 0:
-            problems[("pole", f"g{i}")] = (tuple(g["pos"]), f"{'停車再開' if g['kind'] == 'stop' else '讓路'}標誌立在路面上（深入 {depth:.1f}m）")
+            problems[("pole", f"g{i}")] = (tuple(g["pos"]), f"{g['kind']} 標誌立在路面上（深入 {depth:.1f}m）")
     for i, f in enumerate(m.get("flashers", [])):
         depth = paved.dist_in(tuple(f["pole"]))
         if depth > 0:
@@ -263,7 +286,7 @@ def check(path):
         if kind == "pole":
             print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}")
             continue
-        wall = f"房子 #{who[1]}" if isinstance(who, tuple) else f"路緣 #{who}" + ("（轉角）" if m["curbs"][who].get("corner") else "")
+        wall = {"b": "房子", "r": "國道護欄", "p": "橋墩"}[who[0]] + f" #{who[1]}" if isinstance(who, tuple) else f"路緣 #{who}" + ("（轉角）" if m["curbs"][who].get("corner") else "")
         print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}  撞到 {wall}")
     return len(problems)
 
