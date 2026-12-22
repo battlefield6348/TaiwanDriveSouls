@@ -38,6 +38,8 @@ BAY_W = 3.0                    # 偏心式左轉車道寬
 BAY_LEN = 30.0                 # 偏心式左轉車道等候段長度（路段不夠長時縮短，至少 BAY_MIN）
 BAY_MIN = 12.0
 BAY_TAPER = 12.0               # 由內側車道往左偏入的漸變段長度
+TWIST = 20.0                   # 扭扭路：直行車道往右偏的漸變段長度（偏移量等於左轉車道寬）
+TWIST_P = 0.6                  # 放得下的幹道路段做成扭扭路的比例
 NOSE = 6.0                     # 路口端島頭前的槽化線長度
 ISLAND_IN = 0.3                # 島緣離兩向車道邊緣（單黃線畫在島外 0.2m）
 WAIT_ROOM = 3.0                # 有機車兩段式左轉的路口，範圍往外擴（放待轉區）
@@ -166,6 +168,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
     pending_signs = []               # 遵1／遵2 的位置要等路面範圍建好才找得到人行道（路邊）
     flash_apps = defaultdict(list)   # 閃光號誌路口 -> 各進入方向
     approaches = defaultdict(list)   # 號誌路口 -> [(進入方向, 道路等級權重, 群組設定用)]
+    twist_rng = random.Random(7)     # 獨立亂數，調整扭扭路不影響地圖其他部分
     crosswalks = []                  # 行人穿越道兩端，號誌分組後再決定行人跟哪一組走
 
     for idx, e in enumerate(edges):
@@ -179,6 +182,10 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                     and {"L", "S"} <= exits(touching[n], e, n, d_at_end(path))]
         bay_len = min(BAY_LEN, (L - clear(idx, e["a"]) - clear(idx, e["b"]) - 2.0) / max(1, len(bay_ends)) - BAY_TAPER)
         bays = {n: bay_len for n in bay_ends if bay_len >= BAY_MIN}
+        twist = plan_twist(L - clear(idx, e["a"]) - clear(idx, e["b"]), bay_ends, twist_rng) if e["hw"] != "trunk" else None
+        if twist:
+            bays = twist
+        twist_end = next(iter(twist)) if twist else None
         for direction, n_lanes, end, begin in ((1, e["f"], e["b"], e["a"]), (-1, e["b_lanes"], e["a"], e["b"])):
             if n_lanes == 0:
                 continue
@@ -197,9 +204,15 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
             s0, s1 = clear(idx, begin), L - car_s
             if s1 - s0 < 4.0:
                 continue
-            body = cut(path, s0, s1)
-            front = cut(path, s0, L - stop_s)   # 禁行機車車道沒有停等區，停在前面那條停止線
+            front_s = L - stop_s   # 禁行機車車道沒有停等區，停在前面那條停止線
             gap = e["mid"] if two_way else -n_lanes * lw / 2
+            twisty = twist is not None and end == twist_end
+            if twisty:
+                # 直行車道內側邊緣離中線的距離：對向有左轉車道的那一端先靠右，再往左偏；路口前讓出左轉車道往右偏
+                near = clear(idx, begin) + bays.get(begin, 0.0)
+                inner = lambda s: gap - BAY_W * (smooth((s - near) / BAY_TAPER) if begin in bays else 1.0) \
+                    + BAY_W * smooth((s - (L - stop_s - bays[end] - TWIST)) / TWIST)
+            along = lambda s_to, off: weave(path, s0, s_to, lambda s: inner(s) + off) if twisty else offset(cut(path, s0, s_to), gap + off)
             eid = f"e{idx}{'f' if direction == 1 else 'b'}"
             group_lanes = []
             # 路口端每條車道可走的方向（L 左、S 直、R 右）；非路口端（死巷、直線接續）不限
@@ -217,11 +230,13 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                 # j0/j1：起訖節點，NPC 依此接到下一條車道；i 由左（靠中線）往右數；group：終點的號誌群組
                 # limit：最高速限 km/h；no_scooter：禁行機車車道
                 lane = {"id": f"{eid}_l{i}", "type": "through", "road": e["name"], "hw": e["hw"],
-                        "center": [r2(p) for p in offset(body if i >= k0 else front, gap + (i + 0.5) * lw)],
+                        "center": [r2(p) for p in along(s1 if i >= k0 else front_s, (i + 0.5) * lw)],
                         "j0": str(begin), "j1": str(end), "i": i, "n": n_lanes, "group": "",
                         "limit": speed_limit(e), "no_scooter": i < k0}
                 if not two_way:
                     lane["oneway"] = True
+                if twisty:
+                    lane["twist"] = True
                 if ctrl:
                     lane["ctrl"] = ctrl
                 if turns:
@@ -231,7 +246,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                         add_arrows(out, lane, turns[i], 9.0 if minor else 5.0)   # 支線道停止線前留給「停」字
                 out["lanes"].append(lane)
                 group_lanes.append(lane)
-            bay = left_bay(out, eid, path, L - stop_s, bays[end], gap, group_lanes[0]) if end in bays else None
+            bay = left_bay(out, eid, path, L - stop_s, bays[end], gap, group_lanes[0], twist and ("ahead" if twisty else "plain")) if end in bays else None
             if not two_way:
                 # 單行道：起點右側立遵行方向標誌，終點立「禁止進入」給逆向的人看
                 right = gap + n_lanes * lw
@@ -242,15 +257,23 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                     pending_signs.append({"kind": kind, "p": p, "d": mul(d, sign), "right": right})
             if e["marked"]:
                 for k in range(1, n_lanes):
-                    line = off_road(offset(body if k >= k0 else front, gap + k * lw), touching[begin], e)
+                    line = off_road(along(s1 if k >= k0 else front_s, k * lw), touching[begin], e)
                     if not sig_end:
                         line = off_road(line[::-1], touching[end], e)[::-1]
                     blen = poly_len(line)
-                    if sig_end and blen > NO_CHANGE + 2:
-                        out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in cut(line, 0, blen - NO_CHANGE)], "style": "dashed"})
-                        out["lines"].append({"id": f"{eid}_s{k}", "pts": [r2(p) for p in cut(line, blen - NO_CHANGE, blen)], "style": "solid"})
+                    solid = min(NO_CHANGE, bays[end]) if twisty else NO_CHANGE   # 扭扭路的漸變段是可變換車道的白虛線
+                    if sig_end and blen > solid + 2:
+                        out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in cut(line, 0, blen - solid)], "style": "dashed"})
+                        out["lines"].append({"id": f"{eid}_s{k}", "pts": [r2(p) for p in cut(line, blen - solid, blen)], "style": "solid"})
                     else:
                         out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in line], "style": "solid" if sig_end else "dashed"})
+            if twisty:
+                # 分向限制線貼著直行車道左側，到路口前不跟著往右偏；路面邊線在最外側車道右側
+                twist_s = front_s - bays[end] - TWIST
+                out["lines"].append({"id": f"{eid}_ty", "pts": [r2(p) for p in weave(path, s0, front_s, lambda s: inner(min(s, twist_s)) - 0.3)],
+                                     "style": "double_yellow"})
+                out["lines"].append({"id": f"{eid}_te", "pts": [r2(p) for p in weave(path, near + (BAY_TAPER / 2 if begin in bays else 0.0),
+                                     twist_s + TWIST / 2, lambda s: inner(s) + n_lanes * lw)], "style": "edge"})
             if minor:
                 # 停止線（§170）在車道終點；停車再開與閃紅燈加「停」字（§177），讓路改劃讓路線（§172）
                 w = n_lanes * lw
@@ -301,7 +324,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
         if two_way and e["marked"]:
             s0 = clear(idx, e["a"])
             s1 = L - clear(idx, e["b"])
-            if s1 - s0 > 4.0 and e["median"]:
+            if twist:
+                pass   # 分向限制線在上面隨車道劃
+            elif s1 - s0 > 4.0 and e["median"]:
                 islands += median_island(out, idx, pts, e["mid"], s0, s1, e["a"] in junction, e["b"] in junction,
                                          bays.get(e["a"], 0.0), bays.get(e["b"], 0.0))
             elif s1 - s0 > 4.0:
@@ -521,22 +546,56 @@ def dot2(a, b):
     return a[0] * b[0] + a[1] * b[1]
 
 
-def left_bay(out, eid, path, stop, n, gap, inner):
+def weave(path, s0, s1, off):
+    """沿 path 的 s0～s1、往右偏移 off(s) 公尺的線；每 2m 取一點，再去掉共線的點。"""
+    n = max(1, math.ceil((s1 - s0) / 2.0))
+    pts = []
+    for k in range(n + 1):
+        s = s0 + (s1 - s0) * k / n
+        p, d = point_at(path, s)
+        pts.append(add(p, mul(right_of(d), off(s))))
+    return _simplify(pts, 0.02)
+
+
+def plan_twist(room, bay_ends, rng):
+    """扭扭路：沒有分隔島，左轉車道占用內側車道的正前方，直行車道在路口前整排往右偏 BAY_W。
+    每條路段只有一端是扭的（同一斷面放不下兩個方向都偏）；另一端放得下就保留對向的左轉車道。
+    回傳 {路口: 左轉車道等候段長度}，第一個是扭的那一端；放不下或沒抽中回傳 None。"""
+    if not bay_ends or rng.random() > TWIST_P:
+        return None
+    ends = bay_ends[:]
+    rng.shuffle(ends)
+    room -= TWIST + 12.0   # 至少留一段正常的直路，才看得出偏移
+    for keep in (ends, ends[:1]):
+        n = min(BAY_LEN, (room - (BAY_TAPER if len(keep) > 1 else 0.0)) / len(keep))
+        if n >= BAY_MIN:
+            return {end: n for end in keep}
+    return None
+
+
+def left_bay(out, eid, path, stop, n, gap, inner, twist=None):
     """偏心式左轉車道：中央分隔島在路口前切開，左轉車由內側車道往左偏入（漸變段 BAY_TAPER，可跨越的白虛線），
     再進入等候段（長 n，與直行車道間為禁止變換車道線）；直行車不必變換車道。
-    起點接在內側車道中心線上，j0 留空：只能從同路段的內側車道進入（traffic.gd）。"""
-    s0, s1 = stop - n - BAY_TAPER, stop - n
-    mid = gap + LANE_W / 2
+    起點接在內側車道中心線上，j0 留空：只能從同路段的內側車道進入（traffic.gd）。
+    twist：扭扭路（plan_twist）沒有分隔島，分向限制線另外劃；"ahead" 是扭的那一端，左轉車道在內側車道正前方，
+    換成直行車道往右讓開，"plain" 是另一端。"""
+    ahead = twist == "ahead"
+    length_ = TWIST if ahead else BAY_TAPER
+    s0, s1 = stop - n - length_, stop - n
+    mid = gap + LANE_W / 2 - (BAY_W if ahead else 0.0)
     taper = []
     for k in range(6):
-        p, d = point_at(path, s0 + BAY_TAPER * k / 6)
+        p, d = point_at(path, s0 + length_ * k / 6)
         taper.append(add(p, mul(right_of(d), mid + (gap - BAY_W / 2 - mid) * smooth(k / 6))))
     straight = [r2(p) for p in offset(cut(path, s1, stop), gap - BAY_W / 2)]
     lane = {**inner, "id": f"{eid}_bay", "type": "left_only", "center": [r2(p) for p in taper] + straight, "j0": "", "i": -1, "turns": "L"}
     out["lanes"].append(lane)
     add_arrows(out, {"center": straight}, "L")
-    out["lines"].append({"id": f"{eid}_bd", "pts": [r2(p) for p in offset(cut(path, s0, s1), gap)], "style": "dashed"})
+    out["lines"].append({"id": f"{eid}_bd", "style": "dashed", "pts": [r2(p) for p in (
+        weave(path, s0, s1, lambda s: gap - BAY_W * (1.0 - smooth((s - s0) / TWIST))) if ahead else offset(cut(path, s0, s1), gap))]})
     out["lines"].append({"id": f"{eid}_bs", "pts": [r2(p) for p in offset(cut(path, s1, stop), gap)], "style": "solid"})
+    if twist:
+        return lane
     # 與對向車道間為分向限制線；漸變段左側劃槽化線，邊線跟著車道往左偏
     div = -gap + 0.3
     out["lines"].append({"id": f"{eid}_by", "pts": [r2(p) for p in offset(cut(path, s0, stop), div)], "style": "double_yellow"})
@@ -966,7 +1025,7 @@ def pick_spawn(lanes):
     best, bd = None, 1e18
     for l in lanes:
         c = l["center"]
-        if l["hw"] != "primary" or len(c) < 2 or length(sub(c[1], c[0])) < 60:
+        if l["hw"] != "primary" or l["no_scooter"] or len(c) < 2 or length(sub(c[1], c[0])) < 60:
             continue
         dist = length(c[0]) - l["i"] * 0.5
         if dist < bd:

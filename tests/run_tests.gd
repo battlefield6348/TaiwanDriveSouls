@@ -539,6 +539,29 @@ func test_left_bays(path: String) -> void:
 						ids.append_array(e.step(prev, cur).map(func(v): return v.id))
 					prev = cur
 			check(ids == ([] if turn else ["lane_change_no_signal"]), "%s 開進左轉車道（方向燈 %d）得到 %s" % [l.id, turn, ids])
+	# 扭扭路：沿車道線走不違規；照路段中間的方向直直開，路口前會壓過偏移的車道線
+	var twisted: Array = m.data.lanes.filter(func(l): return l.get("twist", false) and l.i == 1)
+	check(twisted.size() >= 25, "幹道應有扭扭路（%d 處）" % twisted.size())
+	for l in twisted:
+		var c := Geom.to_pts(l.center)
+		var curve := Curve2D.new()
+		for p in c:
+			curve.add_point(p)
+		var bay_len: float = m.lanes[m.lanes.find_custom(func(x): return x.id == l.id.get_slice("_", 0) + "_bay")].center[0].distance_to(c[-1])
+		var from := curve.sample_baked(curve.get_baked_length() - bay_len - 3.0)
+		var dir := (from - curve.sample_baked(curve.get_baked_length() - bay_len - 8.0)).normalized()
+		var follow := _drive(RuleEngine.new(rules, m, func(_g): return "G"), c[0], c[0], atan2(-dir.x, -dir.y), {}, 0.0, 1)
+		var e := RuleEngine.new(rules, m, func(_g): return "G")
+		var prev := {}
+		for s in range(0, int(curve.get_baked_length()), 1):
+			var p := curve.sample_baked(s)
+			var cur := _snap(p, atan2(-dir.x, -dir.y), s * 0.1, {})
+			if not prev.is_empty():
+				follow.append_array(e.step(prev, cur).map(func(v): return v.id))
+			prev = cur
+		check(follow.is_empty(), "%s 沿扭扭路的車道走不應違規，得到 %s" % [l.id, follow])
+		var straight := _drive(RuleEngine.new(rules, m, func(_g): return "G"), from, from + dir * (bay_len - 8.0), atan2(-dir.x, -dir.y))
+		check("lane_change_no_signal" in straight, "%s 直直開應判未打方向燈，得到 %s" % [l.id, straight])
 	var sig := SignalSystem.new()
 	sig.setup(m.data.signals)
 	var t := Traffic.new()

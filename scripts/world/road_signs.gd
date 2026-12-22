@@ -48,7 +48,7 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		if samples.is_empty():
 			continue
 		var pose := _pose(samples[0][0], samples[0][1])
-		_roadside(pose.translated_local(Vector3(2.26,0,0)), light)
+		_roadside(pose.translated_local(Vector3(5.26 if lane.get("twist", false) else 2.26,0,0)), light)   # 扭扭路的外側車道旁有 3m 路肩
 		if lane.n >= 3 and not lane.road.is_empty() and pts[0].distance_to(pts[1]) > 56:
 			var dir := pts[0].direction_to(pts[1])
 			var frame := _pose(pts[0] + dir*39, dir)
