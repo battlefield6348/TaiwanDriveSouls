@@ -17,10 +17,11 @@ const SPECS := {
 const SCOOTER_VIEW := {
 	"eye": Vector3(0, 1.5, 0.3), "fov": 78.0, "pitch": 0.0,
 	"mirrors": [
-		{"quad": Vector3(-0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(-0.3, 1.34, -0.55), "yaw": PI - 0.1},
-		{"quad": Vector3(0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(0.3, 1.34, -0.55), "yaw": PI + 0.1},
+		{"quad": Vector3(-0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(-0.3, 1.34, -0.55), "yaw": PI - 0.1, "fov": 30.0},
+		{"quad": Vector3(0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(0.3, 1.34, -0.55), "yaw": PI + 0.1, "fov": 30.0},
 	],
 }
+const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
 const GRIP := 7.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去（推頭）
 
@@ -73,13 +74,14 @@ func _ready() -> void:
 
 func _add_mirror(m: Dictionary) -> void:
 	var vp := SubViewport.new()
-	vp.size = Vector2i(int(m.size.x * 700), int(m.size.y * 700))
+	vp.size = Vector2i(int(m.size.x * MIRROR_PX), int(m.size.y * MIRROR_PX))
+	vp.msaa_3d = Viewport.MSAA_2X
 	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(vp)
 	var c := Camera3D.new()
-	c.fov = 30
+	c.fov = m.fov
 	c.near = 0.3
-	if m.quad.x == 0.0:   # 車內鏡的取景位置在後擋玻璃，看不到內裝；左右鏡要看得到自己的車身
+	if absf(m.quad.x) < 0.2 and cockpit:   # 車內鏡的取景位置在後擋玻璃，看不到內裝；左右鏡要看得到自己的車身
 		c.cull_mask &= ~Cockpit.LAYER
 	c.far = 150.0   # 後照鏡只需要看近處，遠景本來就在霧裡
 	vp.add_child(c)
@@ -101,6 +103,17 @@ func _add_mirror(m: Dictionary) -> void:
 	quad.rotation.y = m.turn
 	add_child(quad)
 	_mirrors.append({"vp": vp, "cam": c, "marker": marker})
+
+
+## 右後照鏡不在畫面內（視窗較窄或轉頭看左邊）時回傳它的畫面，給 HUD 另外顯示；看得到就回傳 null
+func hidden_right_mirror() -> Texture2D:
+	if not cockpit:
+		return null
+	var m: Dictionary = Cockpit.SEDAN.mirrors[1]
+	var seen := true
+	for side in [-0.5, 0.5]:
+		seen = seen and cam.is_position_in_frustum(to_global(m.quad + Basis(Vector3.UP, m.turn).x * m.size.x * side))
+	return null if seen else _mirrors[1].vp.get_texture()
 
 
 func set_mirrors_active(on: bool) -> void:

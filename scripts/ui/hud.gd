@@ -17,6 +17,7 @@ var _hint: Label
 var _started := false   # 車子第一次開動後就不再顯示開場提示
 var _map: MiniMap
 var _fps: Label
+var _mirror: TextureRect   # 右後照鏡在畫面外時的小畫面
 
 
 static func panel_style() -> StyleBoxFlat:
@@ -59,6 +60,22 @@ func _ready() -> void:
 	_fps.offset_top = 8
 	_fps.visible = false
 	add_child(_fps)
+	_mirror = TextureRect.new()
+	_mirror.flip_h = true
+	_mirror.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_mirror.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_mirror.offset_right = -12
+	_mirror.offset_left = -282
+	_mirror.offset_bottom = -MiniMap.MINI_SIZE - 24
+	_mirror.offset_top = _mirror.offset_bottom - 167   # 與鏡面同比例
+	_mirror.visible = false
+	var border := ReferenceRect.new()
+	border.set_anchors_preset(Control.PRESET_FULL_RECT)
+	border.border_color = Color(0.05, 0.05, 0.06)
+	border.border_width = 5
+	border.editor_only = false
+	_mirror.add_child(border)
+	add_child(_mirror)
 
 
 func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
@@ -94,6 +111,8 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func show_state(v: Vehicle, lane: Dictionary) -> void:
+	_mirror.texture = v.hidden_right_mirror()
+	_mirror.visible = _mirror.texture != null
 	var c := v.controls
 	var car := v.kind == "car"
 	var blink := c.blink_lit(v.clock)

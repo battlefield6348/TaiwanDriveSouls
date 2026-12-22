@@ -4,15 +4,15 @@ extends Node3D
 ## 前方為 -z、駕駛座在左。模型由 tools/gen_cockpit.py 產生，方向盤、螢幕、後照鏡是獨立物件，依下面的參數擺放。
 
 ## 每種車一組參數，鏡頭位置、視野、方向盤大小可各自調整。
-## mirrors：鏡面位置、鏡面大小、鏡面轉向駕駛的角度、取景相機位置、取景朝向（PI＝正後方）
+## mirrors：鏡面位置、鏡面大小、鏡面轉向駕駛的角度、取景相機位置、取景朝向（PI＝正後方）、取景視野（度，越小越放大）
 const SEDAN := {
 	"model": preload("res://assets/vehicles/cockpit/sedan.glb"),
 	"eye": Vector3(-0.35, 1.27, 0.25), "fov": 62.0, "pitch": deg_to_rad(2),
 	"wheel_pos": Vector3(-0.35, 0.85, -0.3), "wheel_radius": 0.17,
 	"mirrors": [
-		{"quad": Vector3(-0.99, 0.99, -0.72), "size": Vector2(0.2, 0.12), "turn": 0.45, "cam": Vector3(-1.0, 1.0, -0.9), "yaw": PI - 0.12},
-		{"quad": Vector3(0.95, 0.99, -1.15), "size": Vector2(0.2, 0.12), "turn": -0.6, "cam": Vector3(1.0, 1.0, -0.9), "yaw": PI + 0.2},
-		{"quad": Vector3(0, 1.45, -0.2), "size": Vector2(0.17, 0.045), "turn": -0.3, "cam": Vector3(0, 1.3, 1.45), "yaw": PI},
+		{"quad": Vector3(-0.99, 1.03, -0.76), "size": Vector2(0.25, 0.155), "turn": 0.45, "cam": Vector3(-1.0, 1.0, -0.9), "yaw": PI - 0.17, "fov": 22.0},
+		{"quad": Vector3(0.97, 1.03, -0.76), "size": Vector2(0.25, 0.155), "turn": -0.65, "cam": Vector3(1.0, 1.0, -0.9), "yaw": PI + 0.17, "fov": 22.0},
+		{"quad": Vector3(-0.02, 1.45, -0.25), "size": Vector2(0.2, 0.055), "turn": -0.3, "cam": Vector3(0, 1.3, 1.45), "yaw": PI, "fov": 15.0},
 	],
 }
 
@@ -22,6 +22,7 @@ const SKIRT := VehicleVisuals.SKIRT
 const LAYER := 2               # 內裝自己一層，車內鏡不必重畫
 const WHEEL_TILT := -0.42      # 盤面朝向駕駛
 const MODEL_WHEEL_R := 0.17    # 模型方向盤的半徑
+const MODEL_MIRRORS := {"MirrorL": Vector2(0.2, 0.12), "MirrorR": Vector2(0.2, 0.12), "MirrorIn": Vector2(0.17, 0.045)}   # 模型外殼對應的鏡面大小
 
 static var _mats := {}
 
@@ -89,11 +90,12 @@ func _model() -> void:
 	_screen = model.get_node("ClusterScreen")
 	_screen.transform = Transform3D(Basis(Vector3.RIGHT, -0.25), Vector3(cfg.wheel_pos.x, 0.918, -0.615))
 	model.get_node("CenterScreen").transform = Transform3D(Basis.from_euler(Vector3(-0.12, -0.18, 0)), Vector3(0.05, 0.925, -0.545))
-	var names := ["MirrorL", "MirrorR", "MirrorIn"]
+	var names := MODEL_MIRRORS.keys()
 	for i in 3:
 		var m: Dictionary = cfg.mirrors[i]
 		var basis := Basis(Vector3.UP, m.turn)
-		model.get_node(names[i]).transform = Transform3D(basis, m.quad - basis.z * 0.0015)
+		var ratio: Vector2 = m.size / MODEL_MIRRORS[names[i]]
+		model.get_node(names[i]).transform = Transform3D(basis * Basis.from_scale(Vector3(ratio.x, ratio.y, 1)), m.quad - basis.z * 0.0015)
 
 
 ## 儀表：從方向盤上緣內側看得到
