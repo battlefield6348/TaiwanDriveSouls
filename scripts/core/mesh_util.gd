@@ -85,6 +85,19 @@ static func add_ground_quad(st: SurfaceTool, a: Vector2, b: Vector2, c: Vector2,
 	add_ground_tri(st, a, c, d, y)
 
 
+## 有坡度的路面四邊形：四角各自的高度
+static func add_slope_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	for t in [[a, b, c], [a, c, d]]:
+		var n: Vector3 = (t[1] - t[0]).cross(t[2] - t[0])
+		if n.length_squared() < 0.0000001:
+			continue
+		var order: Array = t if n.y < 0 else [t[0], t[2], t[1]]
+		n = n.normalized() if n.y > 0 else -n.normalized()
+		for p in order:
+			st.set_normal(n)
+			st.add_vertex(p)
+
+
 ## 地面三角形：依繞向調整頂點順序，讓正面朝上（Godot 以順時針為正面）
 static func add_ground_tri(st: SurfaceTool, a: Vector2, b: Vector2, c: Vector2, y: float) -> void:
 	var cross := (b - a).cross(c - a)

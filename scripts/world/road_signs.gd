@@ -30,6 +30,8 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		_paint("慢", pose.translated_local(Vector3(0, 0, 18)))
 		_overhead(pose.translated_local(Vector3(0, 0, 23)), width, "測試路口")
 	for lane in map.data.lanes:
+		if String(lane.get("hw", "")).begins_with("motorway"):   # 國道的標誌由地圖資料指定
+			continue
 		if lane.get("no_scooter", false):
 			_no_scooter(Geom.to_pts(lane.center))
 		if not lane.has("i") or lane.i != lane.n - 1:
@@ -62,7 +64,13 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		else:
 			_arrow(pos, dir, a.turns)
 	for g in map.data.get("signs", []):
-		_regulatory(_pose(Vector2(g.pos[0], g.pos[1]), Vector2(g.dir[0], g.dir[1])), g.kind)
+		var pose := _pose(Vector2(g.pos[0], g.pos[1]), Vector2(g.dir[0], g.dir[1]))
+		if g.pos.size() > 2:
+			pose.origin.y = g.pos[2]
+		if g.kind == "gantry":
+			_overhead(pose, g.width, g.text)
+		else:
+			_regulatory(pose, g.kind, g.get("text", ""))
 	for y in map.data.get("yield_lines", []):
 		_yield_line(Vector2(y.a[0], y.a[1]), Vector2(y.b[0], y.b[1]), Vector2(y.dir[0], y.dir[1]))
 	for bx in map.data.get("boxes", []):
@@ -221,8 +229,9 @@ func _glyph(word: String, pose: Transform3D, height: float, color: Color) -> voi
 
 
 ## 遵1 停車再開（§58：八角形紅底白字白邊）、遵2 讓路（§59：倒三角形白底紅邊黑字），立在停止線右側路邊；
-## 遵20 機慢車兩段左轉立在停止線前 20m
-func _regulatory(pose: Transform3D, kind: String) -> void:
+## 遵20 機慢車兩段左轉立在停止線前 20m；單行道遵行方向與禁止進入立在單行道兩端；
+## 國道入口、最高速限（text 為數字）、彎道警告（§彎路標誌，圖案簡化為白底紅邊的「彎」字）
+func _regulatory(pose: Transform3D, kind: String, text := "") -> void:
 	_box(pose, Vector3(0,1.2,0), Vector3(0.081,2.4,0.081), STEEL)
 	var face := pose.translated_local(Vector3(0,2.3,0.055))
 	if kind == "two_stage":   # 遵20 機慢車兩段左轉（§65）：藍底圓形；圖案簡化為白字
@@ -230,6 +239,32 @@ func _regulatory(pose: Transform3D, kind: String) -> void:
 		_face(face.translated_local(Vector3(0,0,0.012)), Color("12449b"), 0.41, 24)
 		_glyph("兩段", face.translated_local(Vector3(0,0.1,0.03)), 0.2, Color.WHITE)
 		_glyph("左轉", face.translated_local(Vector3(0,-0.13,0.03)), 0.2, Color.WHITE)
+	elif kind == "oneway":   # 藍底白色箭頭
+		_box(face, Vector3.ZERO, Vector3(0.62, 0.92, 0.02), Color.WHITE)
+		_box(face, Vector3(0, 0, 0.012), Vector3(0.56, 0.86, 0.02), Color("12449b"))
+		_box(face, Vector3(0, -0.12, 0.026), Vector3(0.12, 0.4, 0.01), Color.WHITE)
+		_face(face.translated_local(Vector3(0, 0.14, 0.032)), Color.WHITE, 0.2, 3)
+	elif kind == "no_entry":   # 紅底圓形、白色橫槓
+		_face(face, Color.WHITE, 0.45, 24)
+		_face(face.translated_local(Vector3(0,0,0.012)), RED, 0.42, 24)
+		_box(face, Vector3(0, 0, 0.026), Vector3(0.6, 0.15, 0.01), Color.WHITE)
+	elif kind == "limit":
+		_face(face, RED, 0.45, 24)
+		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.36, 24)
+		_glyph(text, face.translated_local(Vector3(0,0,0.03)), 0.34 if text.length() < 3 else 0.26, INK)
+	elif kind == "curve":
+		_face(face, RED, 0.6, 3)
+		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.44, 3)
+		_glyph("彎", face.translated_local(Vector3(0,-0.04,0.03)), 0.28, INK)
+	elif kind == "motorway":   # 國道入口：綠底白字，下方禁行機車
+		_box(face, Vector3(0, 0.35, 0), Vector3(1.5, 0.62, 0.02), Color.WHITE)
+		_box(face, Vector3(0, 0.35, 0.012), Vector3(1.42, 0.54, 0.02), GREEN)
+		_glyph("國道入口", face.translated_local(Vector3(0, 0.35, 0.03)), 0.3, Color.WHITE)
+		var ban := face.translated_local(Vector3(0, -0.42, 0))
+		_face(ban, RED, 0.42, 24)
+		_face(ban.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.34, 24)
+		_glyph("禁行", ban.translated_local(Vector3(0,0.1,0.03)), 0.19, INK)
+		_glyph("機車", ban.translated_local(Vector3(0,-0.11,0.03)), 0.19, INK)
 	elif kind == "stop":
 		_face(face, Color.WHITE, 0.45, 8, PI/8)
 		_face(face.translated_local(Vector3(0,0,0.012)), RED, 0.41, 8, PI/8)

@@ -222,7 +222,7 @@ func spawn(kind: String) -> void:
 	engine = RuleEngine.new(rules_data, map, signals.state)
 	hud = Hud.new()
 	add_child(hud)
-	hud.setup_map(map.data.roads + map.data.get("decks", []), vehicle)
+	hud.setup_map(map.data.roads, map.data.get("decks", []), vehicle)
 	if has_traffic:   # 有車道連接資料的地圖才放 NPC
 		await _show_stage("建立行人", 3)
 		crowd = Crowd.new()

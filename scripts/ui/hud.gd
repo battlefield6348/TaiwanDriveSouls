@@ -76,10 +76,10 @@ func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
 	return r
 
 
-func setup_map(roads: Array, vehicle: Node3D) -> void:
+func setup_map(roads: Array, decks: Array, vehicle: Node3D) -> void:
 	_map = MiniMap.new()
 	add_child(_map)
-	_map.setup(roads, vehicle)
+	_map.setup(roads + decks, vehicle, roads.size())
 
 
 func _unhandled_input(e: InputEvent) -> void:

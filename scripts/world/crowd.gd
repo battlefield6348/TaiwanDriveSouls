@@ -31,7 +31,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 	_map = m
 	_signals = signals
 	for c in data.curbs:
-		if c.get("corner", false) or c.get("island", false):   # 分隔島上不走人
+		if c.get("corner", false) or c.get("island", false) or c.has("kind"):   # 分隔島、鄉間與山路沒有人行道
 			continue
 		var pts := Geom.to_pts(c.pts)
 		if pts.size() >= 2 and pts[0].distance_to(pts[-1]) > 20.0:

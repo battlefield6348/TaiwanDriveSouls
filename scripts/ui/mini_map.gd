@@ -8,26 +8,31 @@ const MINI_RANGE := 150.0          # 小地圖中心到邊緣代表的公尺數
 const BG := Color(0.1, 0.12, 0.14, 0.82)
 const ROAD := Color(0.78, 0.78, 0.78)
 const MAJOR_ROAD := Color(1.0, 0.85, 0.45)
+const HIGHWAY := Color(0.45, 0.75, 1.0)
 const CAR := Color(1.0, 0.25, 0.2)
 
 var full := false
 var _roads: Array = []   # {pts, w, box, color}
 var _full_major := PackedVector2Array()   # 全圖用：所有線段兩兩一組，一次畫完
 var _full_minor := PackedVector2Array()
+var _full_highway := PackedVector2Array()
 var _bounds := Rect2()
 var _vehicle: Node3D
 
 
-func setup(roads: Array, vehicle: Node3D) -> void:
+## roads：平面道路接著高架橋面，前 flat_count 筆是平面道路
+func setup(roads: Array, vehicle: Node3D, flat_count: int) -> void:
 	_vehicle = vehicle
-	for r in roads:
+	for k in roads.size():
+		var r: Dictionary = roads[k]
 		var pts := Geom.to_pts(r.pts)
 		var box := Rect2(pts[0], Vector2.ZERO)
 		for p in pts:
 			box = box.expand(p)
 		var w: float = r.wl + r.wr
-		_roads.append({"pts": pts, "w": w, "box": box, "color": MAJOR_ROAD if w > 12.0 else ROAD})
-		var segs := _full_major if w > 12.0 else _full_minor
+		var elevated := k >= flat_count
+		_roads.append({"pts": pts, "w": w, "box": box, "color": HIGHWAY if elevated else (MAJOR_ROAD if w > 12.0 else ROAD)})
+		var segs := _full_highway if elevated else (_full_major if w > 12.0 else _full_minor)
 		for i in pts.size() - 1:
 			segs.append_array([pts[i], pts[i + 1]])
 		_bounds = box if _bounds.size == Vector2.ZERO else _bounds.merge(box)
@@ -76,6 +81,8 @@ func _draw() -> void:
 		var px := 1.0 / xf.get_scale().x
 		draw_multiline(_full_minor, ROAD, 1.5 * px)
 		draw_multiline(_full_major, MAJOR_ROAD, 3.0 * px)
+		if not _full_highway.is_empty():
+			draw_multiline(_full_highway, HIGHWAY, 4.0 * px)
 	else:
 		for r in _roads:
 			if view.intersects(r.box):
