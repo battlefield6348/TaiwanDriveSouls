@@ -3,7 +3,8 @@
   "處罰條例": "115-08-17",
   "安全規則": "115-11-06",
   "設置規則": "115-03-11",
-  "裁罰基準": "115-10-30"
+  "裁罰基準": "115-10-30",
+  "高速公路管制規則": "115-01-02"
  },
  "rules": {
   "red_light": {
@@ -187,6 +188,50 @@
    "report_chance": 1.0,
    "verified": false,
    "explain": "非遇突發狀況（前方紅燈、車輛或行人），不得任意驟然減速、煞車或於車道中暫停，前車須減速暫停時應先顯示燈光告知後車。罰鍰 6,000～36,000 元並當場禁止駕駛。實務上法院多要求有擋車意圖、造成後車危險才成立。"
+  },
+  "wrong_way": {
+   "name": "不按遵行方向行駛（單行道逆向）",
+   "law": "處罰條例 §45 第1項第1款",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 900, "scooter": 900},
+   "points": 1,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.3,
+   "explain": "單行道只能依標誌箭頭方向行駛；路口立有「禁止進入」（紅底白橫槓）的那一端不得駛入。"
+  },
+  "highway_scooter": {
+   "name": "機車行駛高速公路",
+   "law": "處罰條例 §33 第4項；高速公路管制規則 §19 第1項第4款",
+   "vehicles": ["scooter"],
+   "fine": {"scooter": 3000},
+   "points": 0,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.5,
+   "explain": "機車不得行駛及進入高速公路。550cc 以上大型重型機車只有在公告開放的路段及時段才可以，遊戲中的機車為普通重型機車。"
+  },
+  "highway_shoulder": {
+   "name": "未依規定使用路肩",
+   "law": "處罰條例 §33 第1項第9款；高速公路管制規則 §9 第1項第2款",
+   "vehicles": ["car"],
+   "fine": {"car": 4000},
+   "points": 2,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.3,
+   "explain": "不得在路肩上行駛或利用路肩超越前車；只有公告或標誌允許的出口匝道路段例外。車輛故障才可停在路肩待援。"
+  },
+  "highway_wrong_way": {
+   "name": "高速公路迴車、倒車或逆向行駛",
+   "law": "處罰條例 §43 第1項第6款、第4項；高速公路管制規則 §9 第1項第1款",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 24000, "scooter": 24000},
+   "points": 3,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "explain": "錯過出口只能繼續開到下一個出口。罰鍰 6,000～36,000 元並當場禁止駕駛，吊扣汽車牌照 6 個月。"
   }
  }
 }

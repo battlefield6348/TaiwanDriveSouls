@@ -20,6 +20,7 @@ func _initialize() -> void:
 	test_rules()
 	test_signals()
 	test_levels()
+	test_direction_rules()
 	for path in CITY_MAPS:
 		test_city_map(path)
 		test_traffic(path)
@@ -308,6 +309,29 @@ func test_rules() -> void:
 	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0)
 	ids += _drive(e, Vector2(4.95, 50), Vector2(1.65, 40), atan2(3.3, 10), {}, 20.0, 50)
 	check(ids == ["lane_change_no_signal"], "6 分鐘內同規定應合併，得到 %s" % [ids])
+
+
+## 單行道逆向、國道逆向與倒車、機車上國道、行駛路肩
+func test_direction_rules() -> void:
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	var up := {"speed": 10.0}
+	var cases := [   # [車道類型, 車頭與車道同向, 附加狀態, 應得違規]
+		["residential", true, up, []], ["residential", false, up, ["wrong_way"]],
+		["residential", true, {"speed": -3.0}, []], ["motorway", true, up, []],
+		["motorway", false, up, ["highway_wrong_way"]], ["motorway", true, {"speed": -3.0}, ["highway_wrong_way"]],
+		["motorway", true, {"kind": "scooter"}, ["highway_scooter"]],
+	]
+	for c in cases:
+		var m := LaneMap.new()
+		m.lanes.append({"id": "a", "type": "through", "center": PackedVector2Array([Vector2(0, 100), Vector2(0, -100)]), "ys": PackedFloat32Array(), "hw": c[0], "oneway": true})
+		m._index("lanes", 0, m.lanes[0].center)
+		m.lines.append({"id": "s", "pts": PackedVector2Array([Vector2(1.8, 100), Vector2(1.8, -100)]), "ys": PackedFloat32Array(), "style": "shoulder", "dashed_side": ""})
+		m._index("lines", 0, m.lines[0].pts)
+		var ids := _drive(RuleEngine.new(rules, m, func(_g): return "G"), Vector2.ZERO, Vector2(0, -40), 0.0 if c[1] else PI, c[2])
+		check(ids == c[3], "%s 應得 %s，得到 %s" % [c.slice(0, 3), c[3], ids])
+		if c[0] == "motorway" and c[1] and c[2] == up:
+			ids = _drive(RuleEngine.new(rules, m, func(_g): return "G"), Vector2.ZERO, Vector2(3, -40), 0.0)
+			check(ids == ["highway_shoulder"], "駛入路肩應違規，得到 %s" % [ids])
 
 
 ## 高架橋：同一位置橋上、橋下各查各的車道、標線與高度；橋上的車不會被判橋下的紅燈

@@ -11,6 +11,7 @@ const STOP_SPEED := 0.3
 const OVERHANG_MAX := 4.0     # 越過自己停止線多遠內算「停等越線」（再往前就是進入路口）
 const HALT_BEFORE := 8.0      # 停車再開：車頭停在停止線前這麼遠內才算有停（遊戲判定）
 const HALT_FRESH := 30.0      # 停下後幾秒內越線才算數
+const WRONG_SEC := 1.0        # 與車道方向相反行駛超過幾秒算逆向（遊戲判定）
 const BOX_SEC := 1.0          # 在網狀線內停住超過幾秒算違規
 const CURB_SEC := 3.0         # 紅線旁停住超過幾秒算臨時停車（遊戲判定）
 const CURB_NEAR := 1.0        # 車身中心離紅線多近算「靠邊停」（在車道中間排隊約 1.4m）
@@ -31,6 +32,8 @@ var _box_done := false
 var _curb_done := false
 var _two_stage := {}          # 機車越過兩段式左轉路口的停止線：{dir, t}
 var _wait_done := false
+var _wrong_for := 0.0
+var _on_highway := false
 
 
 func _init(rule_data: Dictionary, lane_map: LaneMap, state_fn: Callable) -> void:
@@ -60,6 +63,7 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
+	_check_direction(p2, fwd, cur, dt, out)
 	_check_watch(p2, cur, out)
 	_check_fog(cur, out)
 	return out
@@ -221,8 +225,31 @@ func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Ar
 					_lane_change(l.pts, a, b, p1, fwd, s, out)
 				else:
 					_emit("cross_no_change_line", s, out)
+			"shoulder":
+				_emit("highway_shoulder", s, out)
 			"dashed":
 				_lane_change(l.pts, a, b, p1, fwd, s, out)
+
+
+## 單行道逆向；國道上機車進入、逆向與倒車。每次進入國道、每次開始逆向各判一次
+func _check_direction(p: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Array) -> void:
+	var lane := map.lane_at(p, s.pos.y)
+	if lane.is_empty():   # 路口內、路肩上：維持前一刻的狀態
+		return
+	var highway: bool = lane.hw.begins_with("motorway")
+	if highway and not _on_highway:
+		_emit("highway_scooter", s, out)
+	_on_highway = highway
+	# 一般道路倒車（路邊停車）不算逆向，國道倒車算
+	var moving := fwd * signf(s.speed) if highway else fwd
+	if not (highway or lane.oneway) or (s.speed < 1.0 and not (highway and s.speed < -1.0)) \
+			or moving.dot(Geom.dir_at(lane.center, p)) > -0.5:
+		_wrong_for = 0.0
+		return
+	var before := _wrong_for
+	_wrong_for += dt
+	if before < WRONG_SEC and _wrong_for >= WRONG_SEC:
+		_emit("highway_wrong_way" if highway else "wrong_way", s, out)
 
 
 ## 合法可跨的線：方向燈需為移動方向、已亮夠久，並開始監看是否提早關閉

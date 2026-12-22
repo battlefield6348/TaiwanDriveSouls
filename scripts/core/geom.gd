@@ -69,3 +69,15 @@ static func obb_overlap(c1: Vector2, f1: Vector2, h1: Vector2, c2: Vector2, f2: 
 		if absf(d.dot(axis)) > r1 + r2:
 			return false
 	return true
+
+
+## 多段線上離 p 最近那一段的方向
+static func dir_at(pts: PackedVector2Array, p: Vector2) -> Vector2:
+	var best := Vector2.ZERO
+	var best_d := INF
+	for i in pts.size() - 1:
+		var d := Geometry2D.get_closest_point_to_segment(p, pts[i], pts[i + 1]).distance_squared_to(p)
+		if d < best_d and pts[i] != pts[i + 1]:
+			best_d = d
+			best = pts[i].direction_to(pts[i + 1])
+	return best
