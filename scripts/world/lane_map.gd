@@ -31,7 +31,8 @@ static func load_json(path: String) -> LaneMap:
 		m._index("lines", m.lines.size() - 1, m.lines[-1].pts, m.lines[-1].ys)
 	for l in parsed.lanes:
 		m.lanes.append({"id": l.id, "type": l.type, "center": Geom.to_pts(l.center), "ys": Geom.to_ys(l.center),
-			"hw": String(l.get("hw", "")), "oneway": bool(l.get("oneway", false))})
+			"hw": String(l.get("hw", "")), "oneway": bool(l.get("oneway", false)),
+			"no_scooter": bool(l.get("no_scooter", false))})
 		m._index("lanes", m.lanes.size() - 1, m.lanes[-1].center, m.lanes[-1].ys)
 	for s in parsed.stop_lines:
 		var a := Vector2(s.a[0], s.a[1])

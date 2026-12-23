@@ -21,6 +21,7 @@ func _initialize() -> void:
 	test_signals()
 	test_levels()
 	test_direction_rules()
+	test_lane_rules()
 	test_cockpit()
 	test_curbs(BIG_MAP)
 	test_left_bays(BIG_MAP)
@@ -372,6 +373,21 @@ func test_direction_rules() -> void:
 		if c[0] == "motorway" and c[1] and c[2] == up:
 			ids = _drive(RuleEngine.new(rules, m, func(_g): return "G"), Vector2.ZERO, Vector2(3, -40), 0.0)
 			check(ids == ["highway_shoulder"], "駛入路肩應違規，得到 %s" % [ids])
+
+
+## 開過一條自訂車道，回傳違規 id
+func _lane_run(lane: Dictionary, extra: Dictionary) -> Array:
+	var m := LaneMap.new()
+	m.lanes.append({"id": "a", "type": "through", "center": PackedVector2Array([Vector2(0, 100), Vector2(0, -300)]), "ys": PackedFloat32Array(), "hw": "primary", "oneway": false}.merged(lane, true))
+	m._index("lanes", 0, m.lanes[0].center)
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	return _drive(RuleEngine.new(rules, m, func(_g): return "G"), Vector2.ZERO, Vector2(0, -100), 0.0, extra)
+
+
+func test_lane_rules() -> void:
+	for c in [[{"no_scooter": true}, {"kind": "scooter"}, ["scooter_ban_lane"]], [{"no_scooter": true}, {}, []], [{}, {"kind": "scooter"}, []]]:
+		var ids := _lane_run(c[0], c[1])
+		check(ids == c[2], "%s 應得 %s，得到 %s" % [c.slice(0, 2), c[2], ids])
 
 
 ## 高架橋：同一位置橋上、橋下各查各的車道、標線與高度；橋上的車不會被判橋下的紅燈

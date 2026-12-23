@@ -12,6 +12,7 @@ const OVERHANG_MAX := 4.0     # 越過自己停止線多遠內算「停等越線
 const HALT_BEFORE := 8.0      # 停車再開：車頭停在停止線前這麼遠內才算有停（遊戲判定）
 const HALT_FRESH := 30.0      # 停下後幾秒內越線才算數
 const WRONG_SEC := 1.0        # 與車道方向相反行駛超過幾秒算逆向（遊戲判定）
+const BAN_SEC := 1.0          # 機車在禁行機車車道行駛超過幾秒算違規（遊戲判定）
 const BOX_SEC := 1.0          # 在網狀線內停住超過幾秒算違規
 const CURB_SEC := 3.0         # 紅線旁停住超過幾秒算臨時停車（遊戲判定）
 const CURB_NEAR := 1.0        # 車身中心離紅線多近算「靠邊停」（在車道中間排隊約 1.4m）
@@ -34,6 +35,7 @@ var _two_stage := {}          # 機車越過兩段式左轉路口的停止線：
 var _wait_done := false
 var _wrong_for := 0.0
 var _on_highway := false
+var _ban_for := 0.0
 var _belt_done := []           # 這次沒繫安全帶期間已記過的違規
 
 
@@ -65,7 +67,10 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
-	_check_direction(p2, fwd, cur, dt, out)
+	var lane := map.lane_at(p2, cur.pos.y)
+	if not lane.is_empty():   # 路口內、路肩上：維持前一刻的狀態
+		_check_direction(lane, p2, fwd, cur, dt, out)
+		_check_scooter_ban(lane, cur, dt, out)
 	_check_watch(p2, cur, out)
 	_check_fog(cur, out)
 	_check_belt(cur, out)
@@ -244,10 +249,7 @@ func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Ar
 
 
 ## 單行道逆向；國道上機車進入、逆向與倒車。每次進入國道、每次開始逆向各判一次
-func _check_direction(p: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Array) -> void:
-	var lane := map.lane_at(p, s.pos.y)
-	if lane.is_empty():   # 路口內、路肩上：維持前一刻的狀態
-		return
+func _check_direction(lane: Dictionary, p: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Array) -> void:
 	var highway: bool = lane.hw.begins_with("motorway")
 	if highway and not _on_highway:
 		_emit("highway_scooter", s, out)
@@ -306,3 +308,14 @@ func _check_belt(s: Dictionary, out: Array) -> void:
 	if absf(s.speed) > 1.0 and not id in _belt_done:
 		_belt_done.append(id)
 		_emit(id, s, out)
+
+
+## 機車在禁行機車車道行駛；離開車道前只記一次
+func _check_scooter_ban(lane: Dictionary, s: Dictionary, dt: float, out: Array) -> void:
+	if not lane.get("no_scooter", false):
+		_ban_for = 0.0
+	elif absf(s.speed) > STOP_SPEED:
+		var before := _ban_for
+		_ban_for += dt
+		if before < BAN_SEC and _ban_for >= BAN_SEC:
+			_emit("scooter_ban_lane", s, out)
