@@ -100,7 +100,7 @@
    "name": "停車再開未停車",
    "law": "處罰條例 §45 第1項第18款；設置規則 §58、§177、§211",
    "vehicles": ["car", "scooter"],
-   "fine": {"car": 1500, "scooter": 1500},
+   "fine": {"car": 1500, "scooter": 1200},
    "points": 1,
    "reportable": false,
    "camera": false,
