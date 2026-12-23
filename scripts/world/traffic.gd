@@ -600,6 +600,15 @@ func take_rear_end() -> Dictionary:
 	return n
 
 
+## 路口 j 的幹線道上，有沒有行駛中的車 secs 秒內會到停止線
+func major_coming(j: String, secs: float) -> bool:
+	for n in npcs:
+		var l: Dictionary = _lane[n.lane]
+		if l.j1 == j and l.ctrl in ["", "flash_yellow"] and not n.link and not n.crashed and n.speed > 2.0 and n.len - n.s < n.speed * secs:
+			return true
+	return false
+
+
 ## 被玩家擋住、已經在按喇叭的後車
 func blocked_behind() -> Dictionary:
 	for n in npcs:

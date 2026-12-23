@@ -248,6 +248,7 @@ func spawn(kind: String) -> void:
 		add_child(traffic)
 		traffic.setup(map, signals)
 		traffic.fill(Geom.v2(vehicle.global_position))
+		engine.major_coming = traffic.major_coming
 	await _show_stage("準備駕駛視角", int(_progress.max_value))
 	get_viewport().disable_3d = false
 	if DisplayServer.get_name() != "headless":

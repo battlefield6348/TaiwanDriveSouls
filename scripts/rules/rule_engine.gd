@@ -17,6 +17,7 @@ const SPEED_TOL := 10.0       # 超過速限未逾 10 公里不記（處理細�
 const SPEED_SEC := 2.0        # 超速持續幾秒才記（剛開進速限較低的路段要有時間減速，遊戲判定）
 const SPEED_RULES := {false: ["speeding", "speeding_20", "speeding_40", "speeding_60"],   # 一般道路、國道，各級距每 20 公里
 	true: ["speeding_highway", "speeding_highway_20", "speeding_40", "speeding_60"]}
+const MAJOR_SEC := 3.0        # 支線道越線時，幹線道的車幾秒內會到路口算沒讓（遊戲判定）
 const TURN_MIN := deg_to_rad(45)       # 轉向超過這個角度才算轉彎，小於 STRAIGHT_MAX 才算直行；中間的斜路口不判
 const STRAIGHT_MAX := deg_to_rad(25)
 const TURN_MAX := deg_to_rad(150)      # 再大就是迴車，另有規定
@@ -28,6 +29,7 @@ const QUEUE_LOOK := 25.0      # 前方這麼遠內有自己方向的停止線＝
 var rules: Dictionary
 var map: LaneMap
 var signal_state: Callable    # func(group: String) -> "R" / "Y" / "G"
+var major_coming := Callable()   # func(路口 id, 秒數) -> bool：幹線道有沒有車快到了；沒有 NPC 的地圖不設
 var intersections := 0        # 經過路口次數（越過進入路口的停止線）
 var _last := {}               # rule_id -> {t, inter}
 var _watch := {}              # 變換車道中：{pts, dir}
@@ -122,6 +124,8 @@ func _check_red_light(f1: Vector2, f2: Vector2, s: Dictionary, out: Array) -> vo
 			_emit("red_light", s, out)
 		elif (l.ctrl == "stop" or l.ctrl == "flash_red") and not _halted_at(l, s.t):
 			_emit("stop_sign", s, out)
+		elif l.ctrl != "" and major_coming.is_valid() and not _from.is_empty() and major_coming.call(_from.j1, MAJOR_SEC):
+			_emit("no_yield_major", s, out)
 
 
 ## 越線前有沒有在這條停止線前停住過（車頭在線前 HALT_BEFORE 內、線的左右範圍內）

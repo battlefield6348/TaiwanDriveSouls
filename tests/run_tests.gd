@@ -24,6 +24,7 @@ func _initialize() -> void:
 	test_lane_rules()
 	test_turn_rules(BIG_MAP)
 	test_yield_pedestrian()
+	test_yield_major(BIG_MAP)
 	test_cockpit()
 	test_curbs(BIG_MAP)
 	test_left_bays(BIG_MAP)
@@ -463,6 +464,38 @@ func test_yield_pedestrian() -> void:
 	crowd.peds[0].moving = true
 	check(not crowd.must_yield(Vector2(0, 5), Vector2(0, 4), 0.9), "還沒開進穿越道不算")
 	crowd.free()
+
+
+
+## 支線道越線：幹線道來車快到了要讓；還遠、停著、同在支線道的不算
+func test_yield_major(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var t := Traffic.new()
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	t.setup(m, sig)
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	var minor := -1
+	var major := -1
+	for i in t._lane.size():
+		if t._lane[i].ctrl == "yield" and t._lane[i].len > 20.0:
+			for k in t._lane.size():
+				if t._lane[k].j1 == t._lane[i].j1 and t._lane[k].ctrl == "" and t._lane[k].len > 60.0:
+					minor = i
+					major = k
+	check(minor >= 0, "應找得到讓路路口")
+	var l: Dictionary = t._lane[minor]
+	for c in [[major, 15.0, 10.0, true], [major, 50.0, 10.0, false], [major, 15.0, 0.0, false], [minor, 15.0, 10.0, false]]:   # 車道、離路口、車速、應違規
+		t.npcs.clear()
+		t._spawn(c[0], t._lane[c[0]].len - c[1], false)
+		t.npcs[0].speed = c[2]
+		var e := RuleEngine.new(rules, m, func(_g): return "G")
+		e.major_coming = t.major_coming
+		var d: Vector2 = l.end_dir
+		var ids := _drive(e, l.end - d * 8.0, l.end + d * 1.0, atan2(-d.x, -d.y))
+		check(("no_yield_major" in ids) == c[3], "%s 應違規＝%s，得到 %s" % [c.slice(1, 3), c[3], ids])
+	t.free()
+	sig.free()
 
 
 ## 高架橋：同一位置橋上、橋下各查各的車道、標線與高度；橋上的車不會被判橋下的紅燈
