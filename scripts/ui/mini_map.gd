@@ -9,6 +9,7 @@ const BG := Color(0.1, 0.12, 0.14, 0.82)
 const ROAD := Color(0.78, 0.78, 0.78)
 const MAJOR_ROAD := Color(1.0, 0.85, 0.45)
 const HIGHWAY := Color(0.45, 0.75, 1.0)
+const RIVER := Color(0.2, 0.4, 0.55)
 const CAR := Color(1.0, 0.25, 0.2)
 
 var full := false
@@ -20,14 +21,19 @@ var _full_scale := 1.0
 var _full_major := PackedVector2Array()   # 全圖用：所有線段兩兩一組，一次畫完
 var _full_minor := PackedVector2Array()
 var _full_highway := PackedVector2Array()
+var _rivers: Array = []
 var _bounds := Rect2()
 var _vehicle: Node3D
 
 
 ## roads：平面道路接著高架橋面，前 flat_count 筆是平面道路
-func setup(roads: Array, vehicle: Node3D, flat_count: int) -> void:
+func setup(roads: Array, vehicle: Node3D, flat_count: int, river: Array = []) -> void:
 	_vehicle = vehicle
 	var list := []   # {pts, w, color}
+	for r in river:
+		var pts := Geom.to_pts(r.pts)
+		list.append({"pts": pts, "w": r.w[-1] * 2.0, "color": RIVER})
+		_rivers.append([pts, r.w[-1] * 2.0])
 	for k in roads.size():
 		var r: Dictionary = roads[k]
 		var pts := Geom.to_pts(r.pts)
@@ -108,6 +114,8 @@ func _draw() -> void:
 func _draw_net() -> void:
 	if full:   # 整區 2000 多條路畫成固定像素寬的線段
 		var px := 1.0 / _full_scale
+		for r in _rivers:
+			_net.draw_polyline(r[0], RIVER, r[1])
 		_net.draw_multiline(_full_minor, ROAD, 1.5 * px)
 		_net.draw_multiline(_full_major, MAJOR_ROAD, 3.0 * px)
 		if not _full_highway.is_empty():

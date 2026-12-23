@@ -117,7 +117,7 @@ func _show_menu() -> void:
 	subtitle.add_theme_color_override("font_color", Color("74e5ce"))
 	menu.add_child(subtitle)
 	var location := Label.new()
-	location.text = map.data.name + "\n" + ("市區、高架國道、鄉間小路與山路　碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
+	location.text = map.data.name + "\n" + ("市區、環狀高速公路、跨河橋、鄉間與山路　碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
 	location.add_theme_font_size_override("font_size", 19)
 	menu.add_child(location)
 	for item in [["1　 汽車", spawn.bind("car")], ["2　 機車", spawn.bind("scooter")], ["M　切換地圖", _switch_map]]:
@@ -158,6 +158,8 @@ func _build_environment() -> void:
 	sky.sky_top_color = Color("386ca0")
 	sky.sky_horizon_color = Color("c4d9e4")
 	sky.sky_curve = 0.24
+	sky.ground_horizon_color = Color("c4d9e4")   # 從高處看，地圖盡頭與天空同色，不露出棕色的帶子
+	sky.ground_bottom_color = Color(0.72, 0.78, 0.86)
 	env.environment.sky.sky_material = sky
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR   # 相容渲染器用天空環境光會整片泛白
 	env.environment.ambient_light_color = Color(0.62, 0.66, 0.72)
@@ -236,7 +238,7 @@ func spawn(kind: String) -> void:
 	engine = RuleEngine.new(rules_data, map, signals.state)
 	hud = Hud.new()
 	add_child(hud)
-	hud.setup_map(map.data.roads, map.data.get("decks", []), vehicle)
+	hud.setup_map(map.data.roads, map.data.get("decks", []), vehicle, map.data.get("river", []))
 	if has_traffic:   # 有車道連接資料的地圖才放 NPC
 		await _show_stage("建立行人", 3)
 		crowd = Crowd.new()
