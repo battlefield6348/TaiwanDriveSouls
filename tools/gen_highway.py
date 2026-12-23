@@ -105,7 +105,7 @@ def build(m, paved, ring, feet):
 
         def lanes(key, t0, t1, offs, j0, j1, nexts, limit, y=lambda t: H, step=10.0):
             for i, off in enumerate(offs):
-                ln = {"id": f"h{tag}{key}f_l{i}", "type": "through", "road": "環狀高速公路", "hw": "motorway",
+                ln = {"id": f"h{tag}{key}f_l{i}", "type": "through", "road": "國道匝道" if key.endswith("r") else "環狀高速公路", "hw": "motorway",
                       "center": path(sgn, t0, t1, off, y, step), "j0": j0, "j1": j1, "i": i, "n": len(offs), "group": "",
                       "limit": limit, "no_scooter": True, "oneway": True}
                 if nexts:   # NPC 只能接這些車道（其他車道在 traffic.gd 依路口角度推算）

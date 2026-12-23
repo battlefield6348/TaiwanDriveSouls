@@ -7,6 +7,7 @@ const GREEN := Color("006448")
 const RED := Color("dc2527")
 const INK := Color("162435")
 const LANE := 3.3
+const SEP := 2.2   # 快慢車道之間分隔島的寬度（gen_city.py 有相同的值）
 const YELLOW := Color(1.0, 0.78, 0.1)
 const GLYPH := 64 * 0.026   # TextMesh 一個字的邊長（公尺）
 
@@ -48,11 +49,12 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		if samples.is_empty():
 			continue
 		var pose := _pose(samples[0][0], samples[0][1])
+		var sep := SEP if lane.has("part") else 0.0
 		_roadside(pose.translated_local(Vector3(5.26 if lane.get("twist", false) else 2.26,0,0)), light)   # 扭扭路的外側車道旁有 3m 路肩
 		if lane.n >= 3 and not lane.road.is_empty() and pts[0].distance_to(pts[1]) > 56:
 			var dir := pts[0].direction_to(pts[1])
 			var frame := _pose(pts[0] + dir*39, dir)
-			_overhead(frame.translated_local(Vector3(-LANE*(lane.n-1)/2,0,0)), LANE*lane.n, lane.road)
+			_overhead(frame.translated_local(Vector3(-(LANE*(lane.n-1)+sep)/2,0,0)), LANE*lane.n + sep, lane.road)
 			if not light:
 				_paint("慢", frame.translated_local(Vector3(0,0,23)))
 	for a in map.data.get("arrows", []):
@@ -60,7 +62,7 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		var dir := Vector2(a.dir[0], a.dir[1])
 		if a.has("text"):
 			var size: Array = a.get("size", [1.0, 2.5])
-			_paint(a.text, _pose(pos, dir), Vector2(size[0], size[1]))
+			_paint(a.text, _pose(pos, dir), Vector2(size[0], size[1]), YELLOW if a.has("limit") else Color.WHITE)   # 速限標字為黃色
 		else:
 			_arrow(pos, dir, a.turns)
 	for g in map.data.get("signs", []):
@@ -272,6 +274,11 @@ func _regulatory(pose: Transform3D, kind: String, text := "") -> void:
 		_face(face, Color.WHITE, 0.45, 24)
 		_face(face.translated_local(Vector3(0,0,0.012)), RED, 0.42, 24)
 		_box(face, Vector3(0, 0, 0.026), Vector3(0.6, 0.15, 0.01), Color.WHITE)
+	elif kind == "to_slow":   # 快慢車道分隔島開口前：藍底白字
+		_box(face, Vector3.ZERO, Vector3(1.5, 0.92, 0.02), Color.WHITE)
+		_box(face, Vector3(0, 0, 0.012), Vector3(1.44, 0.86, 0.02), Color("12449b"))
+		_glyph("右轉車", face.translated_local(Vector3(0,0.2,0.03)), 0.3, Color.WHITE)
+		_glyph("走慢車道", face.translated_local(Vector3(0,-0.2,0.03)), 0.3, Color.WHITE)
 	elif kind == "limit":
 		_face(face, RED, 0.45, 24)
 		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.36, 24)
