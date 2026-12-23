@@ -40,6 +40,7 @@ func _initialize() -> void:
 
 func _city(out: String, k: int) -> void:
 	load("res://scripts/main.gd").map_index = k
+	load("res://scripts/main.gd").spawn_at = "-28,-13"   # 固定在車站前
 	var name := "%s/city%d_" % [out, k + 1]
 	var t0 := Time.get_ticks_msec()
 	var main = load("res://scenes/main.tscn").instantiate()

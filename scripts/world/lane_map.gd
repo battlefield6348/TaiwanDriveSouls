@@ -4,6 +4,8 @@ class_name LaneMap
 
 const CELL := 40.0
 const LEVEL := 3.0          # 高度差超過這個就是不同層（高架橋上、橋下），互不影響
+const SPAWN_S := 12.0       # 出生點離車道起點多遠
+const SPAWN_CLEAR := 40.0   # 出生點前方要有這麼長的直路
 const STEP_UP := 2.5        # 找路面時，與目前高度最多差多少
 
 var data: Dictionary
@@ -34,7 +36,7 @@ static func load_json(path: String) -> LaneMap:
 			"hw": String(l.get("hw", "")), "oneway": bool(l.get("oneway", false)),
 			"no_scooter": bool(l.get("no_scooter", false)),
 			"limit": float(l.get("limit", 0)),   # 0＝沒有速限資料
-			"j0": String(l.get("j0", "")), "j1": String(l.get("j1", "")), "n": int(l.get("n", 1)), "turns": String(l.get("turns", ""))})
+			"j0": String(l.get("j0", "")), "j1": String(l.get("j1", "")), "n": int(l.get("n", 1)), "part": String(l.get("part", "")), "turns": String(l.get("turns", ""))})
 		m._index("lanes", m.lanes.size() - 1, m.lanes[-1].center, m.lanes[-1].ys)
 	for s in parsed.stop_lines:
 		var a := Vector2(s.a[0], s.a[1])
@@ -63,6 +65,52 @@ static func load_json(path: String) -> LaneMap:
 	for r in parsed.roads + parsed.get("decks", []):
 		m._add_surface(r)
 	return m
+
+
+## 出生點 {pos: Vector3, yaw}。地圖固定了出生點（測試路口）就用它，否則每次隨機挑一條前方夠直的一般車道。
+## want 指定地點："x,z" 座標（取最近的車道）或路名的一部分（含國道）；找不到就照平常隨機。
+func pick_spawn(want := "") -> Dictionary:
+	var at := want.split_floats(",")
+	if want.count(",") == 1 and want.split(",")[0].strip_edges().is_valid_float() and want.split(",")[1].strip_edges().is_valid_float():
+		var p := Vector2(at[0], at[1])
+		var best := 0
+		for i in lanes.size():
+			if Geom.dist_to_polyline(lanes[i].center, p) < Geom.dist_to_polyline(lanes[best].center, p):
+				best = i
+		return _spawn_on(lanes[best], _curve(lanes[best]).get_closest_offset(p))
+	if want == "" and data.has("spawn"):
+		return {"pos": Vector3(data.spawn.pos[0], 0, data.spawn.pos[1]), "yaw": data.spawn.yaw}
+	var pool: Array = []
+	for i in lanes.size():
+		var l: Dictionary = lanes[i]
+		var named: bool = want != "" and String(data.lanes[i].get("road", "")).contains(want)
+		if data.lanes[i].get("i", 0) < 0 or l.no_scooter and not (named and l.hw.begins_with("motorway")) or (want != "" and not named):
+			continue
+		var c := _curve(l)
+		if c.get_baked_length() < SPAWN_S + SPAWN_CLEAR:
+			continue
+		var a := c.sample_baked(SPAWN_S)
+		if a.direction_to(c.sample_baked(SPAWN_S + 3.0)).dot(a.direction_to(c.sample_baked(SPAWN_S + SPAWN_CLEAR))) > 0.98:
+			pool.append(l)
+	if pool.is_empty():
+		push_warning("找不到符合「%s」的出生點，改用隨機" % want)
+		return pick_spawn()
+	return _spawn_on(pool.pick_random(), SPAWN_S)
+
+
+func _curve(l: Dictionary) -> Curve2D:
+	var c := Curve2D.new()
+	for p in l.center:
+		c.add_point(p)
+	return c
+
+
+func _spawn_on(l: Dictionary, s: float) -> Dictionary:
+	var c := _curve(l)
+	s = minf(s, c.get_baked_length() - 1.0)
+	var p := c.sample_baked(s)
+	var d := p.direction_to(c.sample_baked(s + 1.0))
+	return {"pos": Vector3(p.x, y_on(l.center, l.ys, p), p.y), "yaw": atan2(-d.x, -d.y)}
 
 
 func _cell(p: Vector2) -> Vector2i:

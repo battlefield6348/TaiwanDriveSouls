@@ -1,6 +1,6 @@
 extends SceneTree
 ## 效能量測（需要顯示環境）：godot --path . --rendering-driver opengl3 --script res://tests/perf.gd
-## 在大地圖出生點量每幀時間、繪製呼叫與三角形數，並逐項關閉功能看各自的成本。
+## 在大地圖車站前量每幀時間、繪製呼叫與三角形數，並逐項關閉功能看各自的成本。
 ## 軟體繪圖環境的毫秒數只能看相對比例。
 
 func _measure(label: String) -> void:
@@ -20,6 +20,7 @@ func _measure(label: String) -> void:
 
 func _initialize() -> void:
 	load("res://scripts/main.gd").map_index = 0
+	load("res://scripts/main.gd").spawn_at = "-28,-13"   # 固定在車站前，每次量的才能比
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await main.menu_ready

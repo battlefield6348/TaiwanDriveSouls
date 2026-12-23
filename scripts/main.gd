@@ -9,6 +9,7 @@ const TEST_MAP := 1   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
 
+static var spawn_at := ""   # 指定出生點（"x,z" 或路名），空字串＝隨機；也可用網址 ?spawn= 或命令列 -- --spawn= 指定
 static var map_index := 0   # 切換地圖時重載場景，用 static 保留選擇
 
 var map: LaneMap
@@ -26,6 +27,7 @@ var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _chooser: CanvasLayer
 var _preview: Camera3D
 var _ended := false
+var _start := {}       # 這一局的出生點 {pos, yaw}
 var _loading := CanvasLayer.new()
 var _stage := Label.new()
 var _loading_title := "台灣駕駛魂"
@@ -86,12 +88,23 @@ func _show_stage(message: String, step: int, fraction := 0.0) -> void:
 	await get_tree().process_frame
 
 
+func _spawn_request() -> String:
+	if spawn_at != "":
+		return spawn_at
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--spawn="):
+			return a.trim_prefix("--spawn=")
+	if OS.has_feature("web"):
+		return str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('spawn') || ''"))
+	return ""
+
+
 func _show_menu() -> void:
-	var start: Dictionary = map.data.spawn
+	_start = map.pick_spawn(_spawn_request())
 	_preview = Camera3D.new()
 	_preview.cull_mask &= ~Vehicle.MIRROR_SUN_LAYER
-	_preview.position = Vector3(start.pos[0], 3.4, start.pos[1])
-	_preview.rotation = Vector3(-0.16, start.yaw + 0.28, 0)
+	_preview.position = _start.pos + Vector3.UP * 3.4
+	_preview.rotation = Vector3(-0.16, _start.yaw + 0.28, 0)
 	add_child(_preview)
 	_chooser = CanvasLayer.new()
 	add_child(_chooser)
@@ -230,9 +243,8 @@ func spawn(kind: String) -> void:
 	vehicle.setup(kind)
 	vehicle.process_mode = Node.PROCESS_MODE_DISABLED
 	add_child(vehicle)
-	var s: Dictionary = map.data.spawn
-	vehicle.global_position = Vector3(s.pos[0], 0, s.pos[1])
-	vehicle.rotation.y = s.yaw
+	vehicle.global_position = _start.pos
+	vehicle.rotation.y = _start.yaw
 	vehicle.height_at = map.height_at
 	vehicle.moved.connect(_on_moved)
 	engine = RuleEngine.new(rules_data, map, signals.state)
