@@ -33,7 +33,8 @@ def cut(pts, s0: float, s1: float):
                 out.append(pa)
             out.append(pb)
         run += seg
-    return out
+    # 切點剛好在折點旁邊會留下幾公分的線段，之後往旁邊偏移時方向會反過來
+    return [p for i, p in enumerate(out) if i in (0, len(out) - 1) or min(length(sub(p, out[0])), length(sub(p, out[-1]))) > 0.3]
 
 
 def point_at(pts, s: float):
@@ -77,7 +78,8 @@ def ease(u, a=0.2):
 
 
 def seg_dist(p, a, b):
-    ab = sub(b, a)
-    l2 = ab[0] * ab[0] + ab[1] * ab[1]
-    t = 0.0 if l2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2))
-    return length(sub(p, add(a, mul(ab, t))))
+    # 呼叫次數以百萬計，直接展開計算
+    dx, dz, ex, ez = b[0] - a[0], b[1] - a[1], p[0] - a[0], p[1] - a[1]
+    t = (ex * dx + ez * dz) / ((dx * dx + dz * dz) or 1.0)
+    t = 0.0 if t < 0 else 1.0 if t > 1 else t
+    return math.hypot(ex - dx * t, ez - dz * t)
