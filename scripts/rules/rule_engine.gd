@@ -13,6 +13,10 @@ const HALT_BEFORE := 8.0      # 停車再開：車頭停在停止線前這麼遠
 const HALT_FRESH := 30.0      # 停下後幾秒內越線才算數
 const WRONG_SEC := 1.0        # 與車道方向相反行駛超過幾秒算逆向（遊戲判定）
 const BAN_SEC := 1.0          # 機車在禁行機車車道行駛超過幾秒算違規（遊戲判定）
+const SPEED_TOL := 10.0       # 超過速限未逾 10 公里不記（處理細則 §12 第1項第11款得勸導免罰）
+const SPEED_SEC := 2.0        # 超速持續幾秒才記（剛開進速限較低的路段要有時間減速，遊戲判定）
+const SPEED_RULES := {false: ["speeding", "speeding_20", "speeding_40", "speeding_60"],   # 一般道路、國道，各級距每 20 公里
+	true: ["speeding_highway", "speeding_highway_20", "speeding_40", "speeding_60"]}
 const BOX_SEC := 1.0          # 在網狀線內停住超過幾秒算違規
 const CURB_SEC := 3.0         # 紅線旁停住超過幾秒算臨時停車（遊戲判定）
 const CURB_NEAR := 1.0        # 車身中心離紅線多近算「靠邊停」（在車道中間排隊約 1.4m）
@@ -36,6 +40,9 @@ var _wait_done := false
 var _wrong_for := 0.0
 var _on_highway := false
 var _ban_for := 0.0
+var _speed_tier := -1         # 目前的超速級距，-1＝沒超速
+var _speed_for := 0.0         # 在這個級距（或更高）持續幾秒
+var _speeding := {}           # 最近一次超速違規：{v, tier, t, inter, on: 還沒降下來}
 var _belt_done := []           # 這次沒繫安全帶期間已記過的違規
 
 
@@ -71,6 +78,7 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	if not lane.is_empty():   # 路口內、路肩上：維持前一刻的狀態
 		_check_direction(lane, p2, fwd, cur, dt, out)
 		_check_scooter_ban(lane, cur, dt, out)
+		_check_speed(lane, cur, dt, out)
 	_check_watch(p2, cur, out)
 	_check_fog(cur, out)
 	_check_belt(cur, out)
@@ -319,3 +327,27 @@ func _check_scooter_ban(lane: Dictionary, s: Dictionary, dt: float, out: Array) 
 		_ban_for += dt
 		if before < BAN_SEC and _ban_for >= BAN_SEC:
 			_emit("scooter_ban_lane", s, out)
+
+
+## 超速：同一次超速（或 6 分鐘內未經路口）只記最高級距，級距升高時以 replaces 取代前一筆
+func _check_speed(lane: Dictionary, s: Dictionary, dt: float, out: Array) -> void:
+	var limit: float = lane.get("limit", 0.0)
+	var over := absf(s.speed) * 3.6 - limit
+	var tier := -1 if limit <= 0.0 or over <= SPEED_TOL else clampi(ceili(over / 20.0) - 1, 0, 3)
+	_speed_for = 0.0 if tier > _speed_tier else _speed_for + dt
+	_speed_tier = tier
+	if tier < 0:
+		if not _speeding.is_empty():
+			_speeding.on = false
+		return
+	if _speed_for < SPEED_SEC:
+		return
+	var same: bool = not _speeding.is_empty() and (_speeding.on or (s.t - _speeding.t < DEDUPE_SEC and _speeding.inter == intersections))
+	if same and tier <= _speeding.tier:
+		_speeding.on = true
+		return
+	var v := {"id": SPEED_RULES[lane.hw.begins_with("motorway")][tier], "t": s.t, "pos": s.pos, "yaw": s.yaw}
+	if same:
+		v.replaces = _speeding.v
+	_speeding = {"v": v, "tier": tier, "t": s.t, "inter": intersections, "on": true}
+	out.append(v)

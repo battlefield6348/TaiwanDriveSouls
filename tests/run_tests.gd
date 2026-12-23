@@ -385,9 +385,28 @@ func _lane_run(lane: Dictionary, extra: Dictionary) -> Array:
 
 
 func test_lane_rules() -> void:
-	for c in [[{"no_scooter": true}, {"kind": "scooter"}, ["scooter_ban_lane"]], [{"no_scooter": true}, {}, []], [{}, {"kind": "scooter"}, []]]:
+	for c in [[{"no_scooter": true}, {"kind": "scooter"}, ["scooter_ban_lane"]], [{"no_scooter": true}, {}, []], [{}, {"kind": "scooter"}, []],
+			[{"limit": 50.0}, {"speed": 59.0 / 3.6}, []], [{"limit": 50.0}, {"speed": 65.0 / 3.6}, ["speeding"]],
+			[{"limit": 50.0}, {"speed": 85.0 / 3.6}, ["speeding_20"]], [{"limit": 40.0, "hw": "motorway"}, {"speed": 95.0 / 3.6}, ["speeding_40"]],
+			[{"limit": 80.0, "hw": "motorway"}, {"speed": 105.0 / 3.6}, ["speeding_highway_20"]], [{}, {"speed": 30.0}, []]]:
 		var ids := _lane_run(c[0], c[1])
 		check(ids == c[2], "%s 應得 %s，得到 %s" % [c.slice(0, 2), c[2], ids])
+
+	# 同一次超速升級距：新的一筆取代舊的；降速後 6 分鐘內沒過路口，同級距不再記；瞬間超過不記
+	var m := LaneMap.new()
+	m.lanes.append({"id": "a", "type": "through", "center": PackedVector2Array([Vector2(0, 100), Vector2(0, -900)]), "ys": PackedFloat32Array(), "hw": "primary", "oneway": false, "limit": 50.0})
+	m._index("lanes", 0, m.lanes[0].center)
+	var e := RuleEngine.new(JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json")), m, func(_g): return "G")
+	var got: Array = []
+	var prev := _snap(Vector2.ZERO, 0.0, 0.0, {"speed": 0.0})
+	for i in range(1, 400):   # 20 秒：65（5 秒）→ 85（5 秒）→ 40（2 秒）→ 65（3 秒）→ 40 → 130（1 秒）→ 40
+		var t := i * 0.05
+		var kmh := 65.0 if t < 5 else 85.0 if t < 10 else 40.0 if t < 12 else 65.0 if t < 15 else 40.0 if t < 17 else 130.0 if t < 18 else 40.0
+		var cur := _snap(Vector2(0, -t * 10), 0.0, t, {"speed": kmh / 3.6})
+		got.append_array(e.step(prev, cur))
+		prev = cur
+	check(got.map(func(v): return v.id) == ["speeding", "speeding_20"], "同一次超速應升級一次，得到 %s" % [got.map(func(v): return v.id)])
+	check(got.size() == 2 and is_same(got[1].replaces, got[0]), "升級的一筆應取代前一筆")
 
 
 ## 高架橋：同一位置橋上、橋下各查各的車道、標線與高度；橋上的車不會被判橋下的紅燈

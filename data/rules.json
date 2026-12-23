@@ -288,6 +288,72 @@
    "camera": false,
    "report_chance": 0.3,
    "explain": "地上有黃色「禁行機車」標字的車道，機車不得行駛，要走外側車道，左轉則改用兩段式。（遊戲判定：行駛超過 1 秒）"
+  },
+  "speeding": {
+   "name": "超速（20 公里以內）",
+   "law": "處罰條例 §40；安全規則 §93",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 1600, "scooter": 1200},
+   "points": 1,
+   "reportable": false,
+   "camera": true,
+   "report_chance": 0,
+   "explain": "最高速限看標誌或標線；沒有的話一般道路 50 公里，未劃車道線與分向線的道路 30 公里。（遊戲判定：超過速限逾 10 公里、持續 2 秒才記，未逾 10 公里實務上得勸導免罰。）"
+  },
+  "speeding_20": {
+   "name": "超速（逾 20 至 40 公里）",
+   "law": "處罰條例 §40；安全規則 §93",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 1800, "scooter": 1400},
+   "points": 1,
+   "reportable": false,
+   "camera": true,
+   "report_chance": 0,
+   "explain": "最高速限看標誌或標線；沒有的話一般道路 50 公里，未劃車道線與分向線的道路 30 公里。超得越多罰得越重。"
+  },
+  "speeding_40": {
+   "name": "嚴重超速（逾 40 至 60 公里）",
+   "law": "處罰條例 §43 第1項第2款",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 12000, "scooter": 12000},
+   "points": 3,
+   "reportable": false,
+   "camera": true,
+   "report_chance": 0,
+   "explain": "超過最高時速 40 公里屬危險駕駛，罰鍰 6,000～36,000 元並當場禁止駕駛。"
+  },
+  "speeding_60": {
+   "name": "嚴重超速（逾 60 公里）",
+   "law": "處罰條例 §43 第1項第2款",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 16000, "scooter": 16000},
+   "points": 3,
+   "reportable": false,
+   "camera": true,
+   "report_chance": 0,
+   "explain": "超過最高時速 40 公里屬危險駕駛，罰鍰 6,000～36,000 元並當場禁止駕駛，超速越多罰得越重。"
+  },
+  "speeding_highway": {
+   "name": "高速公路超速（20 公里以內）",
+   "law": "處罰條例 §33 第1項第1款；高速公路管制規則 §5",
+   "vehicles": ["car"],
+   "fine": {"car": 3000},
+   "points": 2,
+   "reportable": false,
+   "camera": true,
+   "report_chance": 0,
+   "explain": "高速公路依速限標誌行駛，匝道的速限比主線低很多，下匝道要提早減速。（遊戲判定：超過速限逾 10 公里、持續 2 秒才記，未逾 10 公里實務上得勸導免罰。）"
+  },
+  "speeding_highway_20": {
+   "name": "高速公路超速（逾 20 至 40 公里）",
+   "law": "處罰條例 §33 第1項第1款；高速公路管制規則 §5",
+   "vehicles": ["car"],
+   "fine": {"car": 3500},
+   "points": 2,
+   "reportable": false,
+   "camera": true,
+   "report_chance": 0,
+   "explain": "高速公路依速限標誌行駛，匝道的速限比主線低很多，下匝道要提早減速。"
   }
  }
 }

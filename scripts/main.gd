@@ -289,6 +289,9 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 			finish()
 		return
 	for v in engine.step(prev, cur):
+		if v.has("replaces"):   # 同一次超速升到更高級距
+			violations.erase(v.replaces)
+			v.erase("replaces")
 		v.witness = _pick_witness(v)
 		violations.append(v)
 	# 違規後再錄 POST 秒才定稿證據片段
