@@ -127,8 +127,6 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 		parts.append(_ind("後霧", "orange", c.fog_rear))
 	parts.append("[color=white]引擎[/color]" if c.engine_on else "[color=#ff8176]引擎未發動[/color]")
 	parts.append(_ind("手煞車" if car else "腳架", "red", c.parked))
-	if not c.belt:
-		parts.append("[color=#ff8176]未繫安全帶[/color]" if car else "[color=#ff8176]未戴安全帽[/color]")
 	if c.door_open:
 		parts.append("[color=#ff8176]車門開[/color]")
 	if c.trunk_open:
@@ -154,8 +152,6 @@ func _next_step(v: Vehicle) -> String:
 	var car := v.kind == "car"
 	if c.door_open:
 		return "按 O 關上車門"
-	if not c.belt:
-		return "按 B 繫上安全帶" if car else "按 B 戴上安全帽"
 	if not c.engine_on:
 		return "按 I 發動引擎"
 	if c.parked:

@@ -309,6 +309,12 @@ func test_rules() -> void:
 	ids = _drive(e, Vector2(4.95, 140), Vector2(4.95, 130), 0.0, {"fog_front": true})
 	check(ids == ["fog_light_clear"], "行駛中開霧燈應違規一次，得到 %s" % [ids])
 
+	# 安全帶、安全帽：開車後才算，繫上前只記一次；沒動不算
+	for c in [[{"belt": false}, ["no_belt"]], [{"belt": false, "kind": "scooter"}, ["no_helmet"]], [{"belt": false, "speed": 0.0}, []], [{"belt": true}, []]]:
+		e = _engine()
+		ids = _drive(e, Vector2(4.95, 140), Vector2(4.95, 130), 0.0, c[0])
+		check(ids == c[1], "%s 應得 %s，得到 %s" % [c[0], c[1], ids])
+
 	# 6 分鐘內未經路口，同一規定只罰一次
 	e = _engine()
 	ids = _drive(e, Vector2(4.95, 120), Vector2(4.95, 50), 0.0)
@@ -353,6 +359,7 @@ func test_direction_rules() -> void:
 		["residential", true, {"speed": -3.0}, []], ["motorway", true, up, []],
 		["motorway", false, up, ["highway_wrong_way"]], ["motorway", true, {"speed": -3.0}, ["highway_wrong_way"]],
 		["motorway", true, {"kind": "scooter"}, ["highway_scooter"]],
+		["motorway", true, {"speed": 10.0, "belt": false}, ["no_belt_highway"]],
 	]
 	for c in cases:
 		var m := LaneMap.new()

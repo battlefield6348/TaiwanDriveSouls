@@ -37,6 +37,7 @@ func _initialize() -> void:
 	main.hud.show_state(v, {})
 	check(main.hud._label.text.contains("倒車"), "倒退時應標示倒車")
 	v.controls.engine_on = true
+	v.controls.belt = true
 	v.controls.parked = false
 	v.global_position = Vector3(4.95, 0, 90)
 	for i in 240:   # 約 4 秒、每秒約 12m，跨過 z≈59 的偏移虛線

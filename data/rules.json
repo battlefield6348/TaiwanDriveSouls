@@ -244,6 +244,39 @@
    "camera": false,
    "report_chance": 0,
    "explain": "錯過出口只能繼續開到下一個出口。罰鍰 6,000～36,000 元並當場禁止駕駛，吊扣汽車牌照 6 個月。"
+  },
+  "no_belt": {
+   "name": "未繫安全帶",
+   "law": "處罰條例 §31 第1項；安全規則 §89 第1項第5款",
+   "vehicles": ["car"],
+   "fine": {"car": 1500},
+   "points": 0,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "explain": "駕駛人、前座與小型車後座乘客都要繫安全帶，上路前就要繫好。"
+  },
+  "no_belt_highway": {
+   "name": "高速公路未繫安全帶",
+   "law": "處罰條例 §31 第2項；安全規則 §89 第1項第5款",
+   "vehicles": ["car"],
+   "fine": {"car": 3000},
+   "points": 0,
+   "reportable": false,
+   "camera": false,
+   "report_chance": 0,
+   "explain": "行駛高速公路或快速公路未繫安全帶，罰鍰提高到 3,000～6,000 元。"
+  },
+  "no_helmet": {
+   "name": "騎機車未戴安全帽",
+   "law": "處罰條例 §31 第6項；安全規則 §88",
+   "vehicles": ["scooter"],
+   "fine": {"scooter": 500},
+   "points": 0,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.3,
+   "explain": "機車駕駛人與附載座人都要戴安全帽，民眾也可以檢舉。"
   }
  }
 }

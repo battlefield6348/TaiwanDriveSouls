@@ -2,7 +2,7 @@ class_name RuleEngine
 ## 每個物理幀比對前後兩個車輛狀態，找出違規。規則的說明、罰則在 data/rules.json；
 ## 這裡只放可重用的判定器（越線、號誌、方向燈、燈光）。
 ##
-## 車輛狀態 snapshot：{t, pos: Vector3, yaw, speed, kind, half_len, turn, turn_age, hazard, fog_front, fog_rear}
+## 車輛狀態 snapshot：{t, pos: Vector3, yaw, speed, kind, half_len, turn, turn_age, hazard, fog_front, fog_rear, belt}
 
 const SIGNAL_MIN_AGE := 1.0   # 跨線時方向燈至少已亮幾秒（遊戲判定，法規僅寫「先顯示」）
 const CLEAR_DIST := 1.0       # 跨線後車身中心離線多遠才算變換完成
@@ -34,6 +34,7 @@ var _two_stage := {}          # 機車越過兩段式左轉路口的停止線：
 var _wait_done := false
 var _wrong_for := 0.0
 var _on_highway := false
+var _belt_done := []           # 這次沒繫安全帶期間已記過的違規
 
 
 func _init(rule_data: Dictionary, lane_map: LaneMap, state_fn: Callable) -> void:
@@ -67,6 +68,7 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	_check_direction(p2, fwd, cur, dt, out)
 	_check_watch(p2, cur, out)
 	_check_fog(cur, out)
+	_check_belt(cur, out)
 	return out
 
 
@@ -293,3 +295,14 @@ func _check_fog(s: Dictionary, out: Array) -> void:
 	elif absf(s.speed) > 1.0 and not _fog_done:
 		_fog_done = true
 		_emit("fog_light_clear", s, out)
+
+
+## 行駛中沒繫安全帶、沒戴安全帽；繫上之前只記一次，國道罰則不同另記
+func _check_belt(s: Dictionary, out: Array) -> void:
+	if s.get("belt", true):
+		_belt_done.clear()
+		return
+	var id := "no_helmet" if s.kind == "scooter" else ("no_belt_highway" if _on_highway else "no_belt")
+	if absf(s.speed) > 1.0 and not id in _belt_done:
+		_belt_done.append(id)
+		_emit(id, s, out)
