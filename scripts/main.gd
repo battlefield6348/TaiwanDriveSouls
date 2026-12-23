@@ -312,6 +312,11 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	if not rear.is_empty():
 		_rear_ended(cur, me, rear)
 		return
+	if cur.pos.y < LaneMap.LEVEL and cur.speed > 0.0 and crowd.must_yield(
+			Geom.v2(prev.pos) + Geom.forward_of(prev.yaw) * prev.half_len, me.pos + me.dir * cur.half_len, me.half.x):
+		for v in engine.report("no_yield_pedestrian", cur):
+			v.witness = _pick_witness(v)
+			violations.append(v)
 	var behind := traffic.blocked_behind()
 	if not behind.is_empty() and not _stop_reason(me):
 		_report_stop(cur, behind)

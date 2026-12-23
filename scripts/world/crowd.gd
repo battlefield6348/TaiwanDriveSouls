@@ -3,6 +3,7 @@ extends Node3D
 ## 行人：人行道上來回散步；號誌路口的行人等行人綠燈才過斑馬線，走到一半變燈會走完。
 ## 只在玩家附近。身體各部位（頭、頭髮、軀幹、手、腳）各用一個 MultiMesh，每人換色、擺手擺腳。
 
+const YIELD_DIST := 3.0     # 警政署取締認定基準：與行人距離一個車道寬（約 3 公尺）
 const Profile := preload("res://scripts/core/profile_mesh.gd")
 const RANGE := 180.0
 const SPAWN_MIN := 40.0
@@ -256,6 +257,18 @@ func positions() -> PackedVector2Array:
 	for n in peds:
 		out.append(n.pos)
 	return out
+
+
+## 車頭 a→b 開進行人穿越道時，有沒有還沒走過車前、離車身不到 YIELD_DIST 的過街行人。
+## shortcut: 只在車頭越過穿越道中線的那一刻判定，壓在穿越道上停住再起步不算；要更嚴再改成整段車身
+func must_yield(a: Vector2, b: Vector2, half_w: float) -> bool:
+	for n in peds:
+		if n.xw == null or not n.moving or n.has("path") or n.has("fall") or not Geom.crosses(a, b, n.xw.a, n.xw.b):
+			continue
+		var ahead: float = (b - n.pos).dot(n.pos.direction_to(n.target))   # 行人沿行進方向離車子中線多遠
+		if ahead > -half_w and ahead < half_w + YIELD_DIST:
+			return true
+	return false
 
 
 ## 玩家車身撞到的行人，沒有回傳空字典

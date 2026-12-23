@@ -376,6 +376,17 @@
    "camera": false,
    "report_chance": 0.3,
    "explain": "路口前的箭頭（指向線）規定這條車道能走的方向：左轉專用車道不能直行，直行車道不能左右轉。走錯車道時，應照箭頭走，之後再繞回來。"
+  },
+  "no_yield_pedestrian": {
+   "name": "不暫停讓行人先行",
+   "law": "處罰條例 §44 第2項；安全規則 §103 第2項",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 6000, "scooter": 1200},
+   "points": 3,
+   "reportable": true,
+   "camera": true,
+   "report_chance": 0.5,
+   "explain": "行人穿越道上有行人時，不論有沒有號誌，都要停下來讓行人先走。警政署取締基準是車頭進入穿越道、與行人行進方向的距離在一個車道寬（約 3 公尺）以內。另須接受道安講習。"
   }
  }
 }

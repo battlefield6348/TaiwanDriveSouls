@@ -23,6 +23,7 @@ func _initialize() -> void:
 	test_direction_rules()
 	test_lane_rules()
 	test_turn_rules(BIG_MAP)
+	test_yield_pedestrian()
 	test_cockpit()
 	test_curbs(BIG_MAP)
 	test_left_bays(BIG_MAP)
@@ -449,6 +450,19 @@ func _turn_ids(rules: Dictionary, m: LaneMap, from: int, to: int, turn: int) -> 
 		var d := Geom.dir_at(l.center, p)
 		e._check_turn(l, p, d, _snap(p, 0.0, 0.0, {"turn": turn, "turn_age": 3.0}), out)
 	return out.map(func(v): return v.id)
+
+
+
+## 過街行人在車前 3m 內要讓；還遠、已走過、還在路邊等的不算
+func test_yield_pedestrian() -> void:
+	var crowd := Crowd.new()
+	var x := {"a": Vector2(-10, 0), "b": Vector2(10, 0)}
+	for c in [[-3.0, true, true], [-6.0, true, false], [0.0, true, true], [2.0, true, false], [-3.0, false, false]]:   # 行人位置、已起步、應讓
+		crowd.peds = [{"xw": x, "pos": Vector2(c[0], 0), "target": x.b, "moving": c[1]}]
+		check(crowd.must_yield(Vector2(0, 0.1), Vector2(0, -0.1), 0.9) == c[2], "行人在 %s 應讓＝%s" % [c.slice(0, 2), c[2]])
+	crowd.peds[0].moving = true
+	check(not crowd.must_yield(Vector2(0, 5), Vector2(0, 4), 0.9), "還沒開進穿越道不算")
+	crowd.free()
 
 
 ## 高架橋：同一位置橋上、橋下各查各的車道、標線與高度；橋上的車不會被判橋下的紅燈
