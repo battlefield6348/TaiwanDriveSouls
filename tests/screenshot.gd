@@ -84,7 +84,7 @@ func _city(out: String, k: int) -> void:
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(name + "junction.png")
 	v.cam.current = true
-	for spot in [["highway", "hem1f_l1", 0.3], ["ramp", "hexrf_l0", 0.45], ["onramp", "henrf_l0", 0.3]]:
+	for spot in [["highway", "he0m0f_l1", 0.3], ["ramp", "he0xrf_l0", 0.45], ["onramp", "he0nrf_l0", 0.3]]:
 		for l in main.map.lanes:
 			if l.id == spot[1]:
 				await _drive_view(main, l, spot[2], name + spot[0])
@@ -96,7 +96,7 @@ func _city(out: String, k: int) -> void:
 		if not farm and d.road == "" and d.hw == "unclassified" and l.center.size() > 8:
 			farm = true
 			await _drive_view(main, l, 0.3, name + "farm")
-		if d.road == "山區產業道路" and d.id.contains("f_") and not l.ys.is_empty():
+		if d.road.begins_with("山路") and d.id.contains("f_") and not l.ys.is_empty():
 			hill += 1
 			await _drive_view(main, l, 0.4, name + "hill%d" % hill)
 	_under(main, top)

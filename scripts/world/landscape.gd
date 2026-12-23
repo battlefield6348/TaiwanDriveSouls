@@ -7,6 +7,8 @@ const ROCK := Color(0.42, 0.37, 0.31)
 const STEEL := Color(0.72, 0.75, 0.78)
 const WATER := Color(0.25, 0.33, 0.33)
 const FIELDS := [Color(0.38, 0.56, 0.22), Color(0.68, 0.62, 0.28), Color(0.29, 0.48, 0.26), Color(0.45, 0.36, 0.24), Color(0.36, 0.47, 0.44)]
+const RIVER := Color(0.2, 0.36, 0.38)
+const BANK := 6.0          # 平地河道護岸的水平寬度（與 gen_river.py 相同）
 const DECK_T := 1.2        # 橋面（含箱梁）厚度
 const RAIL_H := 0.95       # 國道水泥護欄高度
 const SOLID_BELOW := 6.0   # 橋面低於這個高度時下方是實心擋土牆（與 gen_highway.py 的 SIDE_OPEN 相同）
@@ -26,6 +28,12 @@ static func build(root: Node3D, data: Dictionary) -> void:
 			"ditch": _ditch(tiles, Geom.to_pts(c.pts))
 			"rail": _guardrail(tiles, c.pts)
 			"rock": _rock(tiles, c.pts)
+			"parapet": _extrude(tiles, _line3(c.pts), [[0.1, -0.02], [0.1, RAIL_H], [0.4, RAIL_H], [0.4, -DECK_T]], CONCRETE)
+	for b in data.get("bridges", []):
+		_bridge(tiles, b)
+	var water := TiledMesh.new()
+	for r in data.get("river", []):
+		_river(tiles, water, r)
 	for f in data.get("fields", []):
 		_field(tiles, f)
 	if data.has("terrain"):
@@ -33,6 +41,11 @@ static func build(root: Node3D, data: Dictionary) -> void:
 	var mat := MeshUtil.vertex_color_mat()
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	tiles.commit(root, mat, true)
+	var wet := StandardMaterial3D.new()
+	wet.albedo_color = RIVER
+	wet.roughness = 0.12
+	wet.cull_mode = BaseMaterial3D.CULL_DISABLED
+	water.commit(root, wet)
 	var trees := {}
 	for t in data.get("trees", []):
 		var h := absf(sin(t[0] * 12.9898 + t[1] * 78.233))
@@ -131,13 +144,52 @@ static func _deck(tiles: TiledMesh, d: Dictionary) -> void:
 				Vector3(r[i + 1].x, b1, r[i + 1].y), Vector3(l[i + 1].x, b1, l[i + 1].y), CONCRETE.darkened(0.4))
 
 
+## 跨河的橋：橋面板（人行道、路面下方）、兩側面與底面。路面由 MapBuilder 鋪柏油
+static func _bridge(tiles: TiledMesh, b: Dictionary) -> void:
+	var line := _line3(b.pts)
+	var flat := Geom.to_pts(b.pts)
+	var l := MapBuilder._offset(flat, -b.wl)
+	var r := MapBuilder._offset(flat, b.wr)
+	for i in line.size() - 1:
+		var q := []
+		for y in [-0.02, -DECK_T]:
+			for e in [[l, i], [r, i], [r, i + 1], [l, i + 1]]:
+				q.append(Vector3(e[0][e[1]].x, line[e[1]].y + y, e[0][e[1]].y))
+		_quad(tiles, q[0], q[1], q[2], q[3], CONCRETE.darkened(0.25))
+		_quad(tiles, q[4], q[5], q[6], q[7], CONCRETE.darkened(0.4))
+		_quad(tiles, q[0], q[3], q[7], q[4], CONCRETE.darkened(0.12))
+		_quad(tiles, q[1], q[2], q[6], q[5], CONCRETE.darkened(0.12))
+
+
+## 河面；平地河段另外畫兩側的護岸。山區的溪谷由地形切出來，水面稍寬才不會與谷底留縫
+static func _river(tiles: TiledMesh, water: TiledMesh, r: Dictionary) -> void:
+	var line := _line3(r.pts)
+	var flat := Geom.to_pts(r.pts)
+	var unit := MapBuilder._offset(flat, 1.0)
+	for i in line.size() - 1:
+		var n0 := unit[i] - flat[i]
+		var n1 := unit[i + 1] - flat[i + 1]
+		var at := func(k: int, off: float, y: float) -> Vector3:
+			var p: Vector2 = flat[i + k] + (n1 if k else n0) * off
+			return Vector3(p.x, y, p.y)
+		var w0: float = r.w[i] + 2.0
+		var w1: float = r.w[i + 1] + 2.0
+		MeshUtil.add_slope_quad(water.at(flat[i]), at.call(0, -w0, line[i].y), at.call(0, w0, line[i].y), at.call(1, w1, line[i + 1].y), at.call(1, -w1, line[i + 1].y))
+		if line[i].y > 0.0:
+			continue
+		for side in [-1.0, 1.0]:
+			_quad(tiles, at.call(0, side * (r.w[i] + BANK), 0.0), at.call(1, side * (r.w[i + 1] + BANK), 0.0),
+				at.call(1, side * r.w[i + 1], line[i + 1].y - 0.8), at.call(0, side * r.w[i], line[i].y - 0.8), CONCRETE.darkened(0.2))
+
+
 static func _pier(tiles: TiledMesh, walls: PackedVector3Array, p: Dictionary) -> void:
 	var pos := Vector2(p.pos[0], p.pos[1])
 	var top: float = p.pos[2] - DECK_T
+	var base: float = p.get("base", 0.0)   # 立在河裡的橋墩往下延伸到河床
 	var basis := Basis(Vector3.UP, atan2(-p.dir[0], -p.dir[1]))
 	var st := tiles.at(pos)
 	st.set_color(CONCRETE.darkened(0.08))
-	MeshUtil.add_box(st, Vector3(2.0, top, 1.6), Transform3D(basis, Vector3(pos.x, top / 2, pos.y)))
+	MeshUtil.add_box(st, Vector3(2.0, top - base, 1.6), Transform3D(basis, Vector3(pos.x, (top + base) / 2, pos.y)))
 	if p.w > 4.0:   # 主線的 T 形帽梁
 		MeshUtil.add_box(st, Vector3(p.w, 1.0, 1.8), Transform3D(basis, Vector3(pos.x, top - 0.5, pos.y)))
 	var c := [Vector3(-1, 0, -0.8), Vector3(1, 0, -0.8), Vector3(1, 0, 0.8), Vector3(-1, 0, 0.8)]
@@ -204,11 +256,11 @@ static func _terrain(tiles: TiledMesh, walls: PackedVector3Array, t: Dictionary)
 	var cell: float = t.cell
 	var at := func(i: int, j: int) -> Vector3:
 		var y: float = t.ys[j * (nx + 1) + i]
-		return Vector3(t.x + i * cell, y if y > 0.05 else -0.3, t.z + j * cell)
+		return Vector3(t.x + i * cell, y if absf(y) > 0.3 or y > 0.05 else -0.3, t.z + j * cell)
 	for j in t.ys.size() / (nx + 1) - 1:
 		for i in nx:
 			var v := [at.call(i, j), at.call(i + 1, j), at.call(i + 1, j + 1), at.call(i, j + 1)]
-			if maxf(maxf(v[0].y, v[1].y), maxf(v[2].y, v[3].y)) < 0.0:
+			if v.all(func(p): return is_equal_approx(p.y, -0.3)):   # 整格都是平地
 				continue
 			for tri in [[0, 1, 2], [0, 2, 3]]:
 				var n: Vector3 = (v[tri[2]] - v[tri[0]]).cross(v[tri[1]] - v[tri[0]]).normalized()

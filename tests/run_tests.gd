@@ -819,7 +819,7 @@ func test_highway(path: String) -> void:
 	sig.setup(m.data.signals)
 	var t := Traffic.new()
 	t.setup(m, sig)
-	var me := {"pos": Vector2(0, m.lanes[t._ids["hem2f_l1"]].center[0].y), "dir": Vector2.RIGHT, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+	var me := {"pos": m.lanes[t._ids["he0m1f_l1"]].center[0], "dir": Vector2.RIGHT, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
 	t.fill(me.pos)
 	var fast := 0.0
 	var high := 0
@@ -830,7 +830,7 @@ func test_highway(path: String) -> void:
 			if up and not n.link:
 				high += 1
 				fast = maxf(fast, n.speed)
-				check(n.y > 9.9, "市區上方國道的 NPC 應在橋面（高度 %.1f）" % n.y) if absf(n.pos.x) < 500 else null
+				check(n.y > 9.9, "國道主線的 NPC 應在橋面（高度 %.1f）" % n.y) if t._lane[n.lane].limit == 100.0 else null
 			if n.scooter and t._lane[n.lane].motorway:
 				check(false, "NPC 機車不應上國道")
 				return

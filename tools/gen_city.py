@@ -3,8 +3,8 @@
 
   python3 tools/gen_city.py
 
-中央約 1.2km 見方是市區：不規則棋盤街區、斜向大馬路（六岔路口）、彎曲的舊市區與死巷、成對單行道、
-沿河的快速道路。外圍是縣道、鄉間小路與山路（gen_country.py），高架國道東西向貫穿全圖（gen_highway.py）。
+路網（gen_streets.py）：幹道從車站前往外放射，加一圈環城路、一圈外環路，街道與巷弄由街廓切分而成；
+高架國道是環狀線（gen_highway.py）；河從東北山區斜穿市區往西南流（gen_river.py）；外圍是農地與山區（gen_country.py）。
 座標：+x 東、-z 北（公尺），與遊戲座標相同。
 車道與標線依道路等級推算：
   幹道雙向 → 中央雙黃線；其他有劃線道路 → 黃虛線（分向線）
@@ -22,6 +22,8 @@ from pathlib import Path
 
 import gen_country
 import gen_highway
+import gen_river
+import gen_streets
 from check_map import Paved
 from geo import add, cut, length, mul, norm, offset, point_at, poly_len, r2, right_of, seg_dist, smooth, sub
 
@@ -31,7 +33,6 @@ LANE_W = 3.3
 NO_CHANGE = 30.0               # 號誌路口前禁止變換車道線長度
 XWALK = 3.0                    # 行人穿越道寬
 BOX = 3.3                      # 機慢車停等區縱深
-DEAD_END_GAP = 18.0            # 死巷末端與其他道路中心線的最小距離
 POLE_CLEAR = 0.8               # 號誌燈桿離路面邊緣的最小距離
 MEDIAN_W = 3.6                 # 中央分隔島路段：兩向車道之間的寬度（島＋兩側單黃線），路口前切開放得下偏心式左轉車道
 BAY_W = 3.0                    # 偏心式左轉車道寬
@@ -46,7 +47,7 @@ WAIT_ROOM = 3.0                # 有機車兩段式左轉的路口，範圍往�
 WAIT_L = 2.5                   # 待轉區沿機車候轉方向的長度
 CURB_STEP = 1.0                # 路緣取樣間距
 GRID = 20.0                    # 路緣計算用的空間格大小
-HALF = 600.0                   # 地圖半寬
+SEED = 13                      # 換種子會換一批街道；換完要跑 check_map.py
 
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
 SIGNAL_HW = MAJOR | {"tertiary"}
@@ -81,9 +82,9 @@ def lane_counts(t: dict, hw: str):
     return side, side, marked
 
 
-def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
+def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozenset()) -> tuple:
     """nodes：節點 id -> (x, z)；ways：[{nodes: [id...], tags: {highway, name, lanes, oneway, kind, lw}}]。
-    回傳 (地圖, 路段, 路面範圍)。"""
+    no_ban：放不下待轉區的進入方向 {路段＋方向}，內側車道不禁行機車。回傳 (地圖, 路段, 路面範圍, 放不下待轉區的進入方向)。"""
     roads = [w for w in ways if w.get("tags", {}).get("highway") in DRIVABLE]
 
     # 切成「路口到路口」的邊
@@ -153,13 +154,19 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
     def clear(idx, n):
         return radius.get(n, 0) + (back[(idx, n)] + XWALK + 0.5 if n in signal_of else 0)
 
+    def d_stop(path, idx, n):
+        """駛入路口 n 的車在停止線處的方向。"""
+        L = poly_len(path)
+        return point_at(path, max(L - clear(idx, n), L / 2))[1]
+
     out = {"name": name,
            "lines": [], "lanes": [], "stop_lines": [], "paints": [], "roads": [], "junctions": [],
            "buildings": [], "areas": [], "signals": []}
     touching = defaultdict(list)   # 節點 -> [(離開路口的方向, 路段)]
     for e in edges:
-        touching[e["a"]].append((norm(sub(e["pts"][1], e["pts"][0])), e))
-        touching[e["b"]].append((norm(sub(e["pts"][-2], e["pts"][-1])), e))
+        i, L = e["idx"], poly_len(e["pts"])   # 彎路：方向取車道起訖處，與 traffic.gd 判斷轉向的角度一致
+        touching[e["a"]].append((point_at(e["pts"], min(clear(i, e["a"]), L / 2))[1], e))
+        touching[e["b"]].append((mul(point_at(e["pts"], max(L - clear(i, e["b"]), L / 2))[1], -1), e))
     out["arrows"] = []
     out["yield_lines"] = []
     out["hatches"] = []              # 槽化線範圍
@@ -179,10 +186,12 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                              "wl": round(edge_widths(e)[0], 2), "wr": round(edge_widths(e)[1], 2)})
         two_way = e["b_lanes"] > 0
         bay_ends = [n for n, path in ((e["a"], pts[::-1]), (e["b"], pts)) if e["median"] and not motorway and n in signal_of
-                    and {"L", "S"} <= exits(touching[n], e, n, d_at_end(path))]
+                    and {"L", "S"} <= exits(touching[n], e, n, d_stop(path, idx, n))]
         bay_len = min(BAY_LEN, (L - clear(idx, e["a"]) - clear(idx, e["b"]) - 2.0) / max(1, len(bay_ends)) - BAY_TAPER)
         bays = {n: bay_len for n in bay_ends if bay_len >= BAY_MIN}
         twist = plan_twist(L - clear(idx, e["a"]) - clear(idx, e["b"]), bay_ends, twist_rng) if e["hw"] != "trunk" else None
+        if twist and bent(pts if next(iter(twist)) == e["b"] else pts[::-1]):
+            twist = None
         if twist:
             bays = twist
         twist_end = next(iter(twist)) if twist else None
@@ -196,13 +205,16 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
             k0 = n_lanes if motorway else n_lanes - 1 if n_lanes >= 3 and e["hw"].replace("_link", "") in MAJOR else 0
             # 內側禁行機車就必須兩段式左轉（安全規則 §99）；左側有路、右側沒有路的丁字路口放不下待轉區，
             # 不劃禁行機車，讓機車從左轉車道直接左轉
-            if k0 and not motorway and sig_end and no_wait_room(touching[end], e, end, d_at_end(path)):
+            if f"e{idx}{'f' if direction == 1 else 'b'}" in no_ban or \
+                    k0 and not motorway and sig_end and no_wait_room(touching[end], e, end, d_stop(path, idx, end)):
                 k0 = 0
             box = sig_end and n_lanes >= 2 and e["hw"] in MAJOR and not motorway and speed_limit(e) <= 60   # §174-2
             stop_s = clear(idx, end)
             car_s = stop_s + BOX if box else stop_s
             s0, s1 = clear(idx, begin), L - car_s
             if s1 - s0 < 4.0:
+                p = point_at(pts, L / 2)[0]
+                print(f"路段太短，放不下車道：{e['name'] or e['hw']} 長 {L:.0f}m，在 ({p[0]:.0f}, {p[1]:.0f})")
                 continue
             front_s = L - stop_s   # 禁行機車車道沒有停等區，停在前面那條停止線
             gap = e["mid"] if two_way else -n_lanes * lw / 2
@@ -216,7 +228,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
             eid = f"e{idx}{'f' if direction == 1 else 'b'}"
             group_lanes = []
             # 路口端每條車道可走的方向（L 左、S 直、R 右）；非路口端（死巷、直線接續）不限
-            turns = assign_turns(n_lanes, exits(touching[end], e, end, d_at_end(path)), rng) if end in junction else None
+            turns = assign_turns(n_lanes, exits(touching[end], e, end, d_stop(path, idx, end)), rng) if end in junction else None
             if end in bays:   # 左轉車都進偏心式左轉車道，內側車道改為直行
                 turns[0] = "S"
             # 無號誌路口的管制：支線道 stop／yield／flash_red，閃光號誌路口的幹線道 flash_yellow
@@ -393,9 +405,11 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
         off = rng.randrange(int(sum(c["t"] for c in cycle)))
         out["signals"].append({"id": jid, "cycle": cycle, "offset": off, "heads": heads})
         main_axis[n] = axes
-    out["waits"] = []
+    out["waits"], missing = [], set()
     for n in sorted(two_stage & set(approaches), key=str):
         wait_boxes(out, paved, n, nodes[n], approaches[n], radius[n], back)
+        missing |= {a["lanes"][0]["id"].split("_")[0] for a in approaches[n] if a["lanes"][0]["no_scooter"] and not a["lanes"][0]["hw"].startswith("motorway") and "wait" not in a["lanes"][0]
+                    and (a["bay"] or "L" in a["lanes"][0].get("turns", ""))}
     # 穿越某條路的行人，跟「與這條路垂直」的車流同時通行
     out["crosswalks"] = []
     for c in crosswalks:
@@ -414,7 +428,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
     zs = [p[1] for p in nodes.values()]
     out["ground"] = [min(xs) - 50, min(zs) - 50, max(xs) + 50, max(zs) + 50]
     out["spawn"] = pick_spawn(out["lanes"])
-    return out, edges, paved
+    return out, edges, paved, missing
 
 
 def exits(touch, e_in, node, d_in):
@@ -476,7 +490,7 @@ def no_wait_room(touch, e_in, node, d_in):
     """可以左轉，但右方沒有車流駛入路口（待轉區要放在那條橫向車道上）。"""
     if "L" not in exits(touch, e_in, node, d_in):
         return False
-    return not any(dot2(away, right_of(d_in)) > 0.85 and ((e2["b"] == node and e2["f"] > 0) or (e2["a"] == node and e2["b_lanes"] > 0))
+    return not any(dot2(away, right_of(d_in)) > 0.7 and ((e2["b"] == node and e2["f"] > 0) or (e2["a"] == node and e2["b_lanes"] > 0))
                    for away, e2 in touch if e2 is not e_in)
 
 
@@ -490,7 +504,7 @@ def wait_boxes(out, paved, n, center, apps, radius, back):
             continue
         dA = a["dir"]
         left = (dA[1], -dA[0])
-        bs = [b for b in apps if dot2(b["dir"], left) > 0.85]
+        bs = [b for b in apps if dot2(b["dir"], left) > 0.7]
         if not bs:
             continue
         b = bs[0]
@@ -555,6 +569,12 @@ def weave(path, s0, s1, off):
         p, d = point_at(path, s)
         pts.append(add(p, mul(right_of(d), off(s))))
     return _simplify(pts, 0.02)
+
+
+def bent(path, reach=70.0):
+    """路口前 reach 公尺是不是彎的：彎路上看不出直行車道偏移，不做扭扭路。"""
+    L = poly_len(path)
+    return dot2(point_at(path, max(0.0, L - reach))[1], point_at(path, L - 10.0)[1]) < math.cos(math.radians(4))
 
 
 def plan_twist(room, bay_ends, rng):
@@ -1021,18 +1041,18 @@ def _paint(center, w, l, d):
 
 
 def pick_spawn(lanes):
-    """主幹道上、前方 60m 是直路的車道中，挑離地圖中心最近、偏外側的一條。"""
+    """主幹道上、前方 60m 接近直路、離起點路口 12m 的車道中，挑離地圖中心最近、偏外側的一條。"""
     best, bd = None, 1e18
     for l in lanes:
-        c = l["center"]
-        if l["hw"] != "primary" or l["no_scooter"] or len(c) < 2 or length(sub(c[1], c[0])) < 60:
+        c = [tuple(p) for p in l["center"]]
+        if l["hw"] != "primary" or l["no_scooter"] or l["i"] < 0 or poly_len(c) < 80:
             continue
-        dist = length(c[0]) - l["i"] * 0.5
-        if dist < bd:
-            best, bd = l, dist
-    c = best["center"]
-    d = norm(sub(c[1], c[0]))
-    return {"pos": r2(c[0]), "yaw": round(math.atan2(-d[0], -d[1]), 4), "lane": best["id"]}
+        (p, d), (q, _) = point_at(c, 12.0), point_at(c, 72.0)
+        dist = length(p) - l["i"] * 0.5
+        if dist < bd and d[0] * norm(sub(q, p))[0] + d[1] * norm(sub(q, p))[1] > 0.999:
+            best, bd = (l, p, d), dist
+    l, p, d = best
+    return {"pos": r2(p), "yaw": round(math.atan2(-d[0], -d[1]), 4), "lane": l["id"]}
 
 
 # ---------- 號誌時制 ----------
@@ -1068,213 +1088,6 @@ def make_cycle(apps, rng):
 
 # ---------- 路網生成 ----------
 
-PRIMARY_NAMES = ["中山路", "中正路", "民生路", "民權路", "復興路", "建國路", "和平路", "信義路", "忠孝路", "仁愛路", "光復路", "中華路"]
-SECONDARY_NAMES = ["文化街", "成功街", "自由街", "光明街", "長安街", "福德街", "永康街", "青田街", "溫州街", "龍泉街", "泰順街", "麗水街"]
-TERTIARY_NAMES = ["新生路", "公園路", "大學路", "市場路", "學府路", "興隆路", "博愛路", "府前路", "站前路", "林森路"]
-# old：舊市區佔東西向的比例；diag：斜向大馬路條數。種子挑過：高架橋穿過的街廓要夠寬（約 170m）
-CITY = {"seed": 20, "name": "台灣大地圖（隨機生成）", "old": 0.3, "diag": 2}
-
-
-def gaps(rng, lo, hi):
-    """從 -HALF 到 HALF 切成間距約 lo～hi 的格線位置。"""
-    n = round(2 * HALF / ((lo + hi) / 2))
-    g = [rng.uniform(lo, hi) for _ in range(n)]
-    k = 2 * HALF / sum(g)
-    out = [-HALF]
-    for x in g:
-        out.append(out[-1] + x * k)
-    out[-1] = HALF
-    return out
-
-
-def line_classes(rng, n):
-    """格線（0..n）各自的道路等級：兩條主幹道、兩條次要、兩條三級，其餘巷道；外圈用三級道路圍起來。"""
-    cls = ["residential"] * (n + 1)
-    cls[0] = cls[n] = "tertiary"
-    inner = list(range(1, n))
-    for want, k in (("primary", 2), ("secondary", 2), ("tertiary", 2)):
-        if want == "primary":   # 主幹道大約在三分之一、三分之二處
-            picks = [max(1, min(n - 1, round(n * f) + rng.choice((-1, 0, 1)))) for f in (1 / 3, 2 / 3)]
-        else:
-            picks = rng.sample([i for i in inner if cls[i] == "residential"], k)
-        for i in picks:
-            cls[i] = want
-    return cls
-
-
-def generate(cfg: dict) -> tuple:
-    rng = random.Random(cfg["seed"])
-    nodes, ways = {}, []
-
-    def node(p):
-        nid = len(nodes) + 1
-        nodes[nid] = p
-        return nid
-
-    def way(ids, hw, name="", lanes=None, oneway=False, **extra):
-        tags = {"highway": hw, "name": name, **extra}
-        if lanes:
-            tags["lanes"] = str(lanes)
-        if oneway:
-            tags["oneway"] = "yes"
-        ways.append({"nodes": ids, "tags": tags})
-
-    xs = gaps(rng, 95, 165)
-    zs = gaps(rng, 95, 165)
-    nx, nz = len(xs) - 1, len(zs) - 1
-    old_x = -HALF + cfg["old"] * 2 * HALF
-    in_old = lambda x: x < old_x
-    vcls, hcls = line_classes(rng, nx), line_classes(rng, nz)
-    names = {"primary": PRIMARY_NAMES[:], "secondary": SECONDARY_NAMES[:], "tertiary": TERTIARY_NAMES[:]}
-    for v in names.values():
-        rng.shuffle(v)
-    vname = [names[c].pop() if c in names else "" for c in vcls]
-    hname = [names[c].pop() if c in names else "" for c in hcls]
-
-    # 格點：舊市區抖動大、幹道上的點抖動小
-    g = {}
-    for i, x in enumerate(xs):
-        for j, z in enumerate(zs):
-            edge = i in (0, nx) or j in (0, nz)
-            big = vcls[i] in ("primary", "secondary") or hcls[j] in ("primary", "secondary")
-            amp = 0 if edge else (3 if big else (11 if in_old(x) else 2))
-            g[i, j] = node((x + rng.uniform(-amp, amp), z + rng.uniform(-amp, amp)))
-
-    # 單行道：舊市區以外的巷道／三級道路挑兩對相鄰格線，方向相反
-    oneway_dir = {}
-    for axis, cls, n in (("v", vcls, nx), ("h", hcls, nz)):
-        cand = [i for i in range(1, n - 1) if cls[i] in ("residential", "tertiary") and cls[i + 1] in ("residential", "tertiary")]
-        rng.shuffle(cand)
-        used = set()
-        for i in cand:
-            if len(used) >= 4 or i in used or i + 1 in used:
-                continue
-            oneway_dir[axis, i], oneway_dir[axis, i + 1] = 1, -1
-            used |= {i, i + 1}
-
-    # 格線上的每一段路：(a, b, 等級, 路名, 軸, 線號)
-    segs = []
-    for j in range(nz + 1):
-        for i in range(nx):
-            segs.append([g[i, j], g[i + 1, j], hcls[j], hname[j], "h", j])
-    for i in range(nx + 1):
-        for j in range(nz):
-            segs.append([g[i, j], g[i, j + 1], vcls[i], vname[i], "v", i])
-    for s in segs:   # 舊市區內的三級道路降為巷道
-        if s[2] == "tertiary" and in_old(nodes[s[0]][0]) and in_old(nodes[s[1]][0]) and s[5] not in (0, nx if s[4] == "v" else nz):
-            s[2], s[3] = "residential", ""
-
-    # 高架國道從北半部最寬的街廓中間穿過；匝道平面端接在市區東西兩側的外圍道路上
-    jz = max((j for j in range(1, nz - 1) if zs[j + 1] < 0), key=lambda j: zs[j + 1] - zs[j])
-    zc = (zs[jz] + zs[jz + 1]) / 2
-    ramp_nodes = {}
-    for i in (0, nx):
-        s = next(s for s in segs if s[4] == "v" and s[5] == i and s[0] == g[i, jz])
-        north, south = (node((xs[i], zc + k * gen_highway.RAMP_OFF)) for k in (-1, 1))
-        ramp_nodes[i > 0, -1], ramp_nodes[i > 0, 1] = north, south
-        end, s[1] = s[1], north
-        segs += [[north, south, *s[2:]], [south, end, *s[2:]]]
-
-    # 拆掉部分巷道做出 T 字路口：兩端都還要保有三條以上的路
-    degree = Counter()
-    for s in segs:
-        degree[s[0]] += 1
-        degree[s[1]] += 1
-    keep = []
-    for s in segs:
-        p = rng.random()
-        if s[2] == "residential" and (s[4], s[5]) not in oneway_dir and p < (0.3 if in_old(nodes[s[0]][0]) else 0.12) \
-                and degree[s[0]] > 3 and degree[s[1]] > 3:
-            degree[s[0]] -= 1
-            degree[s[1]] -= 1
-            continue
-        keep.append(s)
-
-    # 斜向大馬路：沿格點對角線穿過街廓，與格線交會成六岔路口；兩條斜路不在同一個街廓交叉
-    diag_cells = set()
-    for k in range(cfg["diag"]):
-        step = 1 if k % 2 == 0 else -1
-        for _ in range(50):
-            i, j = rng.randrange(0, 3), (rng.randrange(0, 3) if step == 1 else rng.randrange(nz - 2, nz + 1))
-            cells = []
-            while 0 <= i < nx and 0 <= j + (0 if step == 1 else -1) < nz and 0 <= j + step <= nz:
-                cells.append((i, j, j + step))
-                i, j = i + 1, j + step
-            if len(cells) >= 5 and not {(c[0], min(c[1], c[2])) for c in cells} & diag_cells:
-                break
-        name = names["primary"].pop()
-        ids = [g[cells[0][0], cells[0][1]]] + [g[c[0] + 1, c[2]] for c in cells]
-        for a, b in zip(ids, ids[1:]):
-            keep.append([a, b, "secondary", name, "d", k])
-        diag_cells |= {(c[0], min(c[1], c[2])) for c in cells}
-
-    # 輸出格線路段：舊市區巷道彎曲，單行道依方向排列節點
-    alley_spots = []
-    for a, b, hw, name, axis, idx in keep:
-        pa, pb = nodes[a], nodes[b]
-        ids = [a]
-        if hw == "residential" and in_old(pa[0]) and in_old(pb[0]):
-            d = norm(sub(pb, pa))
-            amp = rng.uniform(-12, 12)
-            for t in (0.25, 0.5, 0.75):
-                q = add(add(pa, mul(sub(pb, pa), t)), mul(right_of(d), amp * math.sin(math.pi * t)))
-                ids.append(node(q))
-            alley_spots.append((ids[2], d, axis, idx, a))
-        ids.append(b)
-        lanes = {"primary": 6, "secondary": 4}.get(hw)
-        ow = oneway_dir.get((axis, idx))
-        if ow == -1:
-            ids.reverse()
-        way(ids, hw, name, lanes, ow is not None)
-
-    # 舊市區死巷：從彎曲巷道中點往街廓內伸進去，避開斜路經過的街廓
-    road_segs = [(nodes[w["nodes"][k]], nodes[w["nodes"][k + 1]], set(w["nodes"])) for w in ways for k in range(len(w["nodes"]) - 1)]
-    for mid, d, axis, idx, a in alley_spots:
-        if rng.random() > 0.55:
-            continue
-        side = rng.choice((-1, 1))
-        n = mul(right_of(d), side)
-        q = nodes[mid]
-        cell_i = sum(1 for x in xs if x < q[0] + n[0] * 20) - 1
-        cell_j = sum(1 for z in zs if z < q[1] + n[1] * 20) - 1
-        if (cell_i, cell_j) in diag_cells or not (0 <= cell_i < nx and 0 <= cell_j < nz):
-            continue
-        depth = max(32.0, (zs[1] - zs[0] if axis == "h" else xs[1] - xs[0]) * rng.uniform(0.35, 0.42))
-        # 巷道本身彎進街廓、格點又有抖動，死巷可能伸到對面道路旁邊（路面幾乎相接卻被路緣隔開）：
-        # 縮短到離其他道路至少 DEAD_END_GAP，太短就不做
-        while depth >= 20.0 and any(seg_dist(add(q, mul(n, t)), pa, pb) < DEAD_END_GAP
-                                    for t in range(10, int(depth) + 1, 2) for pa, pb, own in road_segs if mid not in own):
-            depth -= 2.0
-        if depth < 20.0:
-            continue
-        end = add(q, mul(n, depth))
-        tip = node(end)
-        way([mid, tip], "living_street")
-        road_segs.append((q, end, {mid, tip}))   # 之後的死巷也要避開這條
-
-    # 沿河快速道路：從地圖左下角繞到右下角，與南北向主、次要道路的延伸段相接
-    river = [g[0, nz]]
-    phase = rng.uniform(0, math.tau)
-    joins = {xs[i]: i for i in range(1, nx) if vcls[i] in ("primary", "secondary")}
-    xsamp = sorted(set([x for x in range(-560, 561, 30)] + [round(x) for x in joins]))
-    river_z = lambda x: HALF + 110 + 30 * math.sin(x / 170 + phase)
-    join_nodes = {}
-    for x in xsamp:
-        nid = node((x, river_z(x)))
-        river.append(nid)
-        for jx, i in joins.items():
-            if round(jx) == x:
-                join_nodes[i] = nid
-    river.append(g[nx, nz])
-    way(river, "trunk", "環河快速道路", 6)
-    for i, nid in join_nodes.items():
-        way([g[i, nz], nid], vcls[i], vname[i], {"primary": 6, "secondary": 4}[vcls[i]])
-
-    hz = gen_highway.stubs(node, way, ramp_nodes, zc)
-    country = gen_country.network(rng, nodes, node, way, g, xs, zs, hz, ramp_nodes)
-    # 給蓋房子用：是否在河道（快速道路南側）以北
-    return nodes, ways, rng, (lambda p: p[1] < river_z(p[0]) - 20), zc, ramp_nodes, country
-
 
 # ---------- 房子 ----------
 
@@ -1282,12 +1095,12 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
     """沿每段路緣在人行道後方蓋白色方塊：離路緣 4.5m 起，寬 8～22m、深 9～18m，多數 3～5 層、少數高樓。
     離所有路面與路口至少 3.5m、彼此不重疊、不蓋在河岸那側。"""
     cell = 40.0
-    segs = defaultdict(list)   # 空間格 -> [(a, b, 半寬)]
+    segs = defaultdict(set)    # 空間格 -> {(a, b, 半寬)}，已含格外 25m 內的路，查詢只看自己那格
     for r in m["roads"] + m["decks"]:
         hw = max(r["wl"], r["wr"])
         for a, b in zip(r["pts"], r["pts"][1:]):
             for c in _cells(a, b, hw + 25):
-                segs[(c[0] * GRID // cell, c[1] * GRID // cell)].append((a, b, hw))
+                segs[(c[0] * GRID // cell, c[1] * GRID // cell)].add((tuple(a[:2]), tuple(b[:2]), hw))
     discs = [(j["pos"], j["r"]) for j in m["junctions"]]
     disc_grid = defaultdict(list)
     for pos, r in discs:
@@ -1304,7 +1117,7 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
                 yield from grid.get((k[0] + dx, k[1] + dz), ())
 
     def clear(p):
-        for a, b, hw in near(segs, p):
+        for a, b, hw in segs.get(key(p), ()):
             if seg_dist(p, a, b) < hw + 3.5:
                 return False
         return all(length(sub(p, pos)) > r + 3.5 for pos, r in near(disc_grid, p))
@@ -1359,20 +1172,49 @@ def obb_overlap(c1, f1, h1, c2, f2, h2):
 
 
 def main():
-    nodes, ways, rng, city_side, zc, ramp_nodes, country = generate(CITY)
-    m, edges, paved = build(nodes, ways, CITY["name"], rng)
-    gen_country.lift(m, edges, country)
-    gen_highway.build(m, paved, ramp_nodes, zc)
-    m["buildings"] = place_buildings(m, rng, city_side)
-    gen_country.scenery(m, rng, country)
+    rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else SEED)   # 可指定種子試不同的街道
+    net = gen_streets.Net(rng)
+    gen_river.attach(net)
+    nodes, ways, node = gen_streets.to_ways(net, rng)
+
+    def way(ids, hw, name="", lanes=None, oneway=False, **extra):
+        tags = {"highway": hw, "name": name, **extra}
+        if lanes:
+            tags["lanes"] = str(lanes)
+        if oneway:
+            tags["oneway"] = "yes"
+        ways.append({"nodes": ids, "tags": tags})
+
+    ring = gen_highway.Ring(net)
+    feet = gen_highway.stubs(ring, node, way)
+    mountain = gen_country.Mountain(net)
+    mountain.ways(node, way)
+    # 有的路口放不下待轉區（斜交、右方沒有來車）：那個方向就不禁行機車，重新劃一次標線
+    missing, state = set(), rng.getstate()
+    while True:
+        rng.setstate(state)
+        m, edges, paved, more = build(nodes, ways, "台灣大地圖（隨機生成）", rng, missing)
+        if not more - missing:
+            break
+        missing |= more
+    gen_country.lift(m, edges, mountain)
+    gen_highway.build(m, paved, ring, feet)
+    gen_river.build(m, edges, net, paved)
+
+    def buildable(c):
+        """河岸、山區與國道旁的綠帶不蓋房子。"""
+        return gen_streets.near_line(c, net.river) > gen_streets.BAND and not gen_streets.inside(c, mountain.area) \
+            and (gen_streets.inside(c, net.city) or not gen_streets.inside(c, net.ring[:-1]))
+    m["buildings"] = place_buildings(m, rng, buildable)
+    gen_country.scenery(m, rng, net, mountain)
     # 市區鋪面範圍；其餘地面是草地
-    m["paving"] = [-HALF - 8, -HALF - 8, HALF + 8, HALF + 150]
-    out = ROOT / "maps" / "taiwan.json"
+    m["paving"] = [r2(p) for p in offset(net.city, -30.0)[::2]]
+    out = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "maps" / "taiwan.json"
     out.write_text(json.dumps(m, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {out.name} ({out.stat().st_size // 1024} KB): roads={len(m['roads'])} lanes={len(m['lanes'])} "
           f"lines={len(m['lines'])} stops={len(m['stop_lines'])} signals={len(m['signals'])} "
           f"多時相={sum(1 for s in m['signals'] if 'C' in s['cycle'][0])} curbs={len(m['curbs'])} "
-          f"buildings={len(m['buildings'])} decks={len(m['decks'])} trees={len(m['trees'])} spawn={m['spawn']}")
+          f"buildings={len(m['buildings'])} decks={len(m['decks'])} bridges={len(m['bridges'])} trees={len(m['trees'])} spawn={m['spawn']}")
 
 
 if __name__ == "__main__":

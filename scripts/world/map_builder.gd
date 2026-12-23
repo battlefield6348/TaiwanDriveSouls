@@ -11,6 +11,7 @@ const CURB := Color(0.55, 0.54, 0.52)
 const CURB_W := 0.25
 const CURB_H := 0.15
 const WALL_H := 1.2       # 水溝、護欄、樹幹、桿子的碰撞高度（低於行車紀錄器的視線 1.4）
+const GROUND_CELL := 40.0
 const PROP_CHUNK := 200.0
 const PROP_RANGE := 220.0
 const LINE_W := 0.12
@@ -30,9 +31,12 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	var body := MeshUtil.solid_box(root, Vector3(g[2] - g[0], 1, g[3] - g[1]), Vector3((g[0] + g[2]) / 2, -0.5, (g[1] + g[3]) / 2), SIDEWALK)
 	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以畫面改用細分過的平面
 	body.get_child(0).queue_free()
-	_plane(root, m.data.get("paving", g), 0.0, _paving_mat())
-	if m.data.has("paving"):   # 市區以外是草地
-		_plane(root, g, -0.03, MeshUtil.mat(Landscape.GRASS))
+	if m.data.has("paving"):   # 市區（外環路以內）是鋪面，以外是草地；河道的地方挖空
+		var holes := _river_holes(m.data)
+		_ground(root, g, 0.0, _paving_mat(), holes, Geom.to_pts(m.data.paving))
+		_ground(root, g, -0.03, MeshUtil.mat(Landscape.GRASS), holes)
+	else:
+		_plane(root, g, 0.0, _paving_mat())
 	var asphalt := TiledMesh.new()
 	for index in m.data.roads.size():
 		if index > 0 and index % 1024 == 0:
@@ -44,14 +48,14 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 		var pts := Geom.to_pts(d.pts)
 		_strip(asphalt, _offset(pts, -d.wl), _offset(pts, d.wr), Y_ROAD, Geom.to_ys(d.pts))
 	for j in m.data.junctions:
-		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.get("pave", j.r), Y_ROAD + 0.002)
+		_disc(asphalt, Vector2(j.pos[0], j.pos[1]), j.get("pave", j.r), Y_ROAD + 0.002 + j.get("y", 0.0))
 	# 轉角圓角內側（路緣弧線與兩路邊緣交點之間）也是路面，路口圓盤蓋不到的部分補鋪
 	for c in m.data.curbs:
 		if c.has("ctrl"):
 			var tip := Vector2(c.ctrl[0], c.ctrl[1])
 			var arc := Geom.to_pts(c.pts)
 			for i in arc.size() - 1:
-				MeshUtil.add_ground_tri(asphalt.at(tip), tip, arc[i], arc[i + 1], Y_ROAD + 0.001)
+				MeshUtil.add_ground_tri(asphalt.at(tip), tip, arc[i], arc[i + 1], Y_ROAD + 0.001 + (c.pts[4][2] if c.pts[4].size() > 2 else 0.0))
 	asphalt.commit(root, _asphalt_mat())
 
 	await progress.call("繪製路面標線", 3)
@@ -94,6 +98,52 @@ static func _plane(root: Node3D, area: Array, y: float, mat: Material) -> void:
 	var mi := MeshInstance3D.new()
 	mi.mesh = plane
 	mi.position = Vector3((area[0] + area[2]) / 2, y, (area[1] + area[3]) / 2)
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+
+
+## 平地河道（含護岸）的四邊形，依 GROUND_CELL 方格分組
+static func _river_holes(data: Dictionary) -> Dictionary:
+	var out := {}
+	for r in data.get("river", []).slice(0, 1):
+		var pts := Geom.to_pts(r.pts)
+		var sides := []
+		for side in [-1.0, 1.0]:
+			var row := PackedVector2Array()
+			var far := _offset(pts, side)
+			for i in pts.size():
+				row.append(pts[i] + (far[i] - pts[i]) * (float(r.w[i]) + Landscape.BANK))
+			sides.append(row)
+		for i in pts.size() - 1:
+			if r.pts[i + 1][2] > 0.0:   # 山區的溪谷由地形切出來
+				continue
+			var quad := PackedVector2Array([sides[0][i], sides[1][i], sides[1][i + 1], sides[0][i + 1]])
+			var lo := (quad[0].min(quad[1]).min(quad[2]).min(quad[3]) / GROUND_CELL).floor()
+			var hi := (quad[0].max(quad[1]).max(quad[2]).max(quad[3]) / GROUND_CELL).floor()
+			for x in range(int(lo.x), int(hi.x) + 1):
+				for y in range(int(lo.y), int(hi.y) + 1):
+					out.get_or_add(Vector2i(x, y), []).append(quad)
+	return out
+
+
+## 細分成方格的地面（霧是逐頂點計算，不能用一整塊大平面），扣掉 holes；給了 within 就只鋪這個範圍內
+static func _ground(root: Node3D, area: Array, y: float, mat: Material, holes: Dictionary, within := PackedVector2Array()) -> void:
+	var st := _tool()
+	for i in range(floori(area[0] / GROUND_CELL), ceili(area[2] / GROUND_CELL)):
+		for j in range(floori(area[1] / GROUND_CELL), ceili(area[3] / GROUND_CELL)):
+			var o := Vector2(i, j) * GROUND_CELL
+			var cell := PackedVector2Array([o, o + Vector2(GROUND_CELL, 0), o + Vector2.ONE * GROUND_CELL, o + Vector2(0, GROUND_CELL)])
+			var pieces: Array = [cell] if within.is_empty() else Array(Geometry2D.intersect_polygons(cell, within))
+			for quad in holes.get(Vector2i(i, j), []):
+				var left := []
+				for p in pieces:
+					left.append_array(Geometry2D.clip_polygons(p, quad))
+				pieces = left
+			for p in pieces:
+				_polygon(st, p, y)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
@@ -188,7 +238,7 @@ static func _props(root: Node3D, data: Dictionary) -> void:
 		if c.get("corner", false) or c.get("island", false) or c.has("kind"):
 			continue
 		var pts := Geom.to_pts(c.pts)
-		for hit in _along(pts, 11.0, 4.0):
+		for hit in _along(pts, 11.0, 4.0) if not c.get("bridge", false) else []:   # 橋上不種樹
 			var p: Vector2 = hit[0] + hit[2] * 1.4
 			var h := absf(sin(p.x * 12.9898 + p.y * 78.233))   # 位置決定的亂數，每次載入一樣
 			_put(trees, p, Transform3D(Basis(Vector3.UP, h * TAU).scaled(Vector3.ONE * (0.8 + h * 0.4)), Vector3(p.x, 0, p.y)))
