@@ -33,6 +33,7 @@ func _initialize() -> void:
 	test_city_map(BIG_MAP)
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
+	test_slow_lanes(BIG_MAP)
 	test_stop_reason(BIG_MAP)
 	test_highway(BIG_MAP)
 	print("tests done, failures = %d" % _fail)
@@ -617,8 +618,19 @@ func test_city_map(path: String) -> void:
 	var missing := approach.keys().filter(func(k): return approach[k].ban and approach[k].left and not approach[k].wait)
 	check(missing.is_empty(), "%s 應劃待轉區的進入方向沒有劃：%s" % [path, missing])
 	check(m.data.signs.any(func(g): return g.kind == "two_stage"), "%s 應有遵20 標誌" % path)
-	var sp: Array = m.data.spawn.pos
-	check(not m.lane_at(Vector2(sp[0], sp[1])).is_empty(), "%s 出生點應在車道上" % path)
+	# 出生點：每次隨機、在一般車道上；可以指定座標或路名
+	var seen := {}
+	for k in 40:
+		var sp := m.pick_spawn()
+		var on := m.lane_at(Geom.v2(sp.pos), sp.pos.y)
+		check(not on.is_empty() and not on.hw.begins_with("motorway") and not on.no_scooter
+			and Geom.forward_of(sp.yaw).dot(Geom.dir_at(on.center, Geom.v2(sp.pos))) > 0.9, "%s 出生點應順著一般車道：%s" % [path, sp])
+		seen[sp.pos] = true
+	check(seen.size() > 25, "%s 出生點應每次不同（40 次只有 %d 處）" % [path, seen.size()])
+	check(Geom.v2(m.pick_spawn("-28, -13").pos).distance_to(Vector2(-28, -13)) < 4.0, "應可用座標指定出生點")
+	for road in ["高速公路"]:
+		var sp := m.pick_spawn(road)
+		check(sp.pos.y > 9.0, "應可用路名指定出生點（%s 高度 %.1f）" % [road, sp.pos.y])
 	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越
 	var l: Dictionary = m.lines[m.lines.size() / 2]
 	var mid: Vector2 = (l.pts[0] + l.pts[1]) / 2
@@ -718,6 +730,67 @@ func test_left_bays(path: String) -> void:
 	sig.free()
 
 
+## 快慢車道分隔：快車道不右轉、慢車道不左轉；從開口匯出匯入不違規；NPC 只從開口穿過，不壓到分隔島
+func test_slow_lanes(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var outs: Array = []   # 可以匯出的快車道
+	var wrong := 0
+	for i in t._lane.size():
+		var l: Dictionary = t._lane[i]
+		if l.part == "":
+			continue
+		var bad := 1 if l.part == "fast" else -1
+		check(not t._next[i].any(func(o): return o.turn == bad), "%s 不應能往%s轉" % [m.lanes[i].id, "右" if bad == 1 else "左"])
+		if l.part == "fast" and not l.gaps.is_empty():
+			outs.append(i)
+		for k in m.lanes.size():
+			if m.lanes[k].j0 == m.lanes[i].j1 and m.lanes[i].j1 != "":
+				wrong += _turn_ids(rules, m, i, k, bad).count("fast_slow_turn")
+	check(outs.size() > 50, "快慢車道分隔島應有開口（%d 處）" % outs.size())
+	check(wrong > 50, "快車道右轉、慢車道左轉應違規（%d 筆）" % wrong)
+	var seps: Array = m.data.curbs.filter(func(c): return c.get("sep", false)).map(func(c): return Geom.to_pts(c.pts))
+	var merged := 0
+	for i in outs.slice(0, 30):
+		for di in [1, -1]:
+			var from: int = i if di == 1 else t._lane[i].right
+			var l: Dictionary = t._lane[from]
+			t.npcs.clear()
+			t._spawn(from, maxf(0.5, l.gaps[0].x - 8.0), false)
+			var n: Dictionary = t.npcs[0]
+			n.merge = di
+			var ids: Array = []
+			var e := RuleEngine.new(rules, m, func(_g): return "G")
+			var prev := {}
+			var far := {"pos": n.pos - n.dir * 100.0, "dir": n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
+			for f in 420:
+				t.step(1.0 / 60, far, PackedVector2Array())
+				t.npcs = [n]
+				if n.link or n.lane != from and n.mix < 0.0:
+					break
+				var body := PackedVector2Array()
+				for c in [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]:
+					body.append(n.pos + n.dir * n.half.y * c.y + Vector2(-n.dir.y, n.dir.x) * n.half.x * c.x)
+				for s in seps:
+					if s[0].distance_to(n.pos) < 200.0:
+						check(Geometry2D.intersect_polygons(body, s).is_empty(), "NPC 從 %s 換過去時壓到分隔島 %s" % [m.lanes[from].id, n.pos])
+				var cur := _snap(n.pos, atan2(-n.dir.x, -n.dir.y), f / 60.0, {"turn": di, "turn_age": 5.0})
+				if not prev.is_empty():
+					ids.append_array(e.step(prev, cur).map(func(v): return v.id))
+				prev = cur
+			if n.lane != from and not n.link:
+				merged += 1
+				check(ids.is_empty(), "%s 從開口打燈換車道不應違規，得到 %s" % [m.lanes[from].id, ids])
+				check(di == -1 or n.next_turn == 1 or not t._next[n.lane].any(func(o): return o.turn == 1), "匯出到慢車道是為了右轉")
+	check(merged > 50, "NPC 應能從開口匯出、匯入（60 次成功 %d）" % merged)
+	t.free()
+	sig.free()
+
+
 # ---------- NPC ----------
 
 ## 玩家停在車道中：後車閃燈按喇叭後換道繞過；玩家急煞：跟太近的後車追撞，保持距離的不會
@@ -730,7 +803,7 @@ func test_rear_traffic(path: String) -> void:
 	var lane := -1
 	for i in t._lane.size():   # 找一條又長又直、有左側同向車道的最外側車道
 		var l: Dictionary = t._lane[i]
-		if l.n >= 2 and l.i == l.n - 1 and l.len > 150.0 and l.start.distance_to(l.end) > l.len - 1.0:
+		if l.n >= 2 and l.part == "" and l.i == l.n - 1 and l.len > 150.0 and l.start.distance_to(l.end) > l.len - 1.0:
 			lane = i
 			break
 	check(lane >= 0, "應找得到測試用的直線多車道")
@@ -893,8 +966,8 @@ func test_traffic(path: String) -> void:
 				bad_left += 1
 	check(bad_left == 0, "只有最左車道能左轉（違反 %d 筆）" % bad_left)
 	check(stuck == 0, "%s 每條車道都應接得到下一條或能迴轉（%d 條接不到）" % [path, stuck])
-	var s: Dictionary = m.data.spawn
-	var me := {"pos": Vector2(s.pos[0], s.pos[1]), "dir": Geom.forward_of(s.yaw), "half": Vector2(0.9, 2.25)}
+	var s := m.pick_spawn("-28,-13")
+	var me := {"pos": Geom.v2(s.pos), "dir": Geom.forward_of(s.yaw), "half": Vector2(0.9, 2.25)}
 	t.fill(me.pos)
 	check(t.npcs.size() >= 40, "開局應在玩家周圍放滿 NPC（得到 %d）" % t.npcs.size())
 	var red_runs := 0
