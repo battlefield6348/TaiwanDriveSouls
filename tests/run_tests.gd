@@ -33,6 +33,7 @@ func _initialize() -> void:
 	test_city_map(BIG_MAP)
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
+	test_crash_kind()
 	test_slow_lanes(BIG_MAP)
 	test_stop_reason(BIG_MAP)
 	test_highway(BIG_MAP)
@@ -846,6 +847,20 @@ func test_rear_traffic(path: String) -> void:
 		check(hit == tailgate, "急煞時%s的後車%s追撞" % ["跟太近" if tailgate else "保持距離", "應" if tailgate else "不應"])
 	t.free()
 	sig.free()
+
+
+## 只有同方向、從車尾撞上才是追撞；對撞、側撞、擦撞、玩家倒車、玩家撞前車都不是
+func test_crash_kind() -> void:
+	var half := Vector2(0.9, 2.25)
+	var up := Vector2(0, -1)
+	for c in [["後車撞上來", Vector2(0.3, 4.4), up, 10.0, 5.0, true], ["停住被追撞", Vector2(-0.5, 4.4), up, 8.0, 0.0, true],
+			["對撞", Vector2(0, -4.4), -up, 10.0, 10.0, false], ["從左側撞來", Vector2(-3.1, 0), Vector2(1, 0), 10.0, 5.0, false],
+			["從右側撞車尾", Vector2(3.1, 1.5), Vector2(-1, 0), 10.0, 5.0, false], ["並行擦撞", Vector2(1.7, 1.0), up, 10.0, 9.0, false],
+			["玩家撞前車", Vector2(0, -4.4), up, 3.0, 10.0, false], ["玩家倒車", Vector2(0, 4.4), up, 2.0, -2.0, false]]:
+		var n := {"pos": c[1], "dir": c[2], "half": half, "speed": c[3]}
+		var me := {"pos": Vector2.ZERO, "dir": up, "half": half, "speed": c[4]}
+		check(Geom.obb_overlap(n.pos, n.dir, half, me.pos, up, half), "%s：測試位置應有接觸" % c[0])
+		check(Traffic.is_rear_end(n, me) == c[5], "%s 應%s追撞" % [c[0], "判為" if c[5] else "不算"])
 
 
 ## 國道與山路：沿車道走高度連續；國道上的 NPC 維持在橋面、跑得到高速，機車不上國道

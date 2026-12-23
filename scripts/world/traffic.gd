@@ -427,7 +427,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		_react_to_player(n, dt)
 		_place(n)
 		_roll_wheels(n, angle_difference(yaw0, atan2(-n.dir.x, -n.dir.y)), n.speed * dt, dt)
-		if _rear_end.is_empty() and n.speed > 1.0 and absf(n.y - py) < LaneMap.LEVEL and (player.pos - n.pos).dot(n.dir) > 0.0 \
+		if _rear_end.is_empty() and n.speed > 1.0 and absf(n.y - py) < LaneMap.LEVEL and is_rear_end(n, player) \
 				and Geom.obb_overlap(n.pos, n.dir, n.half, player.pos, player.dir, player.half):
 			_rear_end = n
 	_dirty = true
@@ -671,6 +671,17 @@ func _lane_clear(k: int, s: float) -> bool:
 	var c: Curve2D = _lane[k].curve
 	var ps := c.get_closest_offset(_player.pos)
 	return not (c.sample_baked(ps).distance_to(_player.pos) < 2.5 and ps > s - 12.0 and ps < s + 15.0)
+
+
+## 兩車已接觸時，是不是 n 從後面撞上玩家：同方向、n 在玩家後方而且比較快，撞的是車尾（不是側面擦撞）。
+## 對撞、路口側撞、玩家倒車或變換車道擦撞都不算
+static func is_rear_end(n: Dictionary, player: Dictionary) -> bool:
+	var rel: Vector2 = n.pos - player.pos
+	var back := -rel.dot(player.dir)
+	var side := absf(rel.dot(Vector2(-player.dir.y, player.dir.x)))
+	var v: float = player.get("speed", 0.0)
+	return back > 0.0 and n.dir.dot(player.dir) > 0.7 and v > -0.3 and n.speed > v \
+		and n.half.y + player.half.y - back < n.half.x + player.half.x - side   # 前後重疊得比左右少＝從車尾撞進來
 
 
 ## 這一幀是否有 NPC 追撞玩家（取走後清空）

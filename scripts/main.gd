@@ -7,6 +7,7 @@ extends Node3D
 const MAPS := ["res://maps/taiwan.json", "res://maps/test_intersection.json"]
 const TEST_MAP := 1   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
+const CRASHES := ["crash", "rear_end", "struck"]
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
 
 static var spawn_at := ""   # 指定出生點（"x,z" 或路名），空字串＝隨機；也可用網址 ?spawn= 或命令列 -- --spawn= 指定
@@ -335,10 +336,11 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	var behind := traffic.blocked_behind()
 	if not behind.is_empty() and not _stop_reason(me):
 		_report_stop(cur, behind)
-	# 停住被 NPC 碰到不算玩家肇事
-	if absf(cur.speed) <= 0.5:
-		return
 	var car := traffic.hit(me.pos, me.dir, me.half, me.y)
+	if absf(cur.speed) <= 0.5:   # 停住時被 NPC 開過來撞上，不算玩家肇事
+		if not car.is_empty() and car.speed > 1.0:
+			_crash(cur, car, {}, "struck")
+		return
 	var ped := crowd.hit(me.pos, me.dir, me.half) if car.is_empty() and me.y < LaneMap.LEVEL else {}
 	if not car.is_empty() or not ped.is_empty():
 		_crash(cur, car, ped)
@@ -346,7 +348,7 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 
 ## 車禍：不立刻結束，讓撞擊過程演完（被撞的機車倒地、行人倒下），CRASH_HOLD 秒後結算。
 ## 重播用自己的行車紀錄器，再加上對方（撞人時改用路過車輛）的行車紀錄器。
-func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
+func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") -> void:
 	_crash_t = cur.t
 	var push := Geom.forward_of(cur.yaw) * absf(cur.speed)
 	vehicle.jolt(0.3 + absf(cur.speed) / 15.0)
@@ -361,7 +363,7 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary) -> void:
 		var w := traffic.witness_for(Geom.v2(cur.pos), -1, [vehicle.get_rid()], cur.pos.y)
 		if not w.is_empty():
 			views.append(w)
-	violations.append({"id": "crash", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
+	violations.append({"id": id, "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
 		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
 
 
@@ -423,7 +425,7 @@ func finish() -> void:
 	quality.set_process(false)
 	for v in violations:
 		if not v.has("clip"):
-			v.clip = recorder.clip_around(v.t, CRASH_HOLD if v.id in ["crash", "rear_end"] else StateRecorder.POST)
+			v.clip = recorder.clip_around(v.t, CRASH_HOLD if v.id in CRASHES else StateRecorder.POST)
 	vehicle.input_enabled = false
 	vehicle.set_physics_process(false)
 	vehicle.set_mirrors_active(false)
