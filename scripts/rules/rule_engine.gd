@@ -383,6 +383,9 @@ func _judge_turn(to: Dictionary, s: Dictionary, out: Array) -> void:
 	var turn := 0 if absf(ang) < TURN_MIN else int(signf(ang))
 	if turn != 0 and _from_turn != turn:
 		_emit("turn_no_signal", s, out)
+	if (_from.part == "fast" and turn == 1) or (_from.part == "slow" and turn == -1 and s.kind == "car"):
+		_emit("fast_slow_turn", s, out)
+		return
 	# 單車道沒有畫指向線，不判；機車直接左轉已由兩段式左轉的判定記過
 	if _from.n < 2 or "LSR"[turn + 1] in _from.turns or (turn == -1 and _last.has("scooter_direct_left") and s.t - _last.scooter_direct_left.t < 20.0):
 		return
