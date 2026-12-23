@@ -17,6 +17,9 @@ const SPEED_TOL := 10.0       # 超過速限未逾 10 公里不記（處理細�
 const SPEED_SEC := 2.0        # 超速持續幾秒才記（剛開進速限較低的路段要有時間減速，遊戲判定）
 const SPEED_RULES := {false: ["speeding", "speeding_20", "speeding_40", "speeding_60"],   # 一般道路、國道，各級距每 20 公里
 	true: ["speeding_highway", "speeding_highway_20", "speeding_40", "speeding_60"]}
+const TURN_MIN := deg_to_rad(45)       # 轉向超過這個角度才算轉彎，小於 STRAIGHT_MAX 才算直行；中間的斜路口不判
+const STRAIGHT_MAX := deg_to_rad(25)
+const TURN_MAX := deg_to_rad(150)      # 再大就是迴車，另有規定
 const BOX_SEC := 1.0          # 在網狀線內停住超過幾秒算違規
 const CURB_SEC := 3.0         # 紅線旁停住超過幾秒算臨時停車（遊戲判定）
 const CURB_NEAR := 1.0        # 車身中心離紅線多近算「靠邊停」（在車道中間排隊約 1.4m）
@@ -40,6 +43,8 @@ var _wait_done := false
 var _wrong_for := 0.0
 var _on_highway := false
 var _ban_for := 0.0
+var _from := {}               # 最近開過的車道，以及離開時已亮夠久的方向燈
+var _from_turn := 0
 var _speed_tier := -1         # 目前的超速級距，-1＝沒超速
 var _speed_for := 0.0         # 在這個級距（或更高）持續幾秒
 var _speeding := {}           # 最近一次超速違規：{v, tier, t, inter, on: 還沒降下來}
@@ -74,11 +79,14 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
+	if cur.kind == "scooter" and _in_any(map.waits, p2):   # 兩段式左轉：進待轉區後不再算從原車道轉彎
+		_from = {}
 	var lane := map.lane_at(p2, cur.pos.y)
 	if not lane.is_empty():   # 路口內、路肩上：維持前一刻的狀態
 		_check_direction(lane, p2, fwd, cur, dt, out)
 		_check_scooter_ban(lane, cur, dt, out)
 		_check_speed(lane, cur, dt, out)
+		_check_turn(lane, p2, fwd, cur, out)
 	_check_watch(p2, cur, out)
 	_check_fog(cur, out)
 	_check_belt(cur, out)
@@ -351,3 +359,27 @@ func _check_speed(lane: Dictionary, s: Dictionary, dt: float, out: Array) -> voi
 		v.replaces = _speeding.v
 	_speeding = {"v": v, "tier": tier, "t": s.t, "inter": intersections, "on": true}
 	out.append(v)
+
+
+## 從路口的一條車道開到另一條路：比對實際轉向與離開時的方向燈、車道允許的方向
+func _check_turn(lane: Dictionary, p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
+	if fwd.dot(Geom.dir_at(lane.center, p)) < 0.7:   # 還在轉、或從對向車道上經過
+		return
+	if not _from.is_empty() and lane.id != _from.id and lane.get("j0", "") == _from.j1:
+		_judge_turn(lane, s, out)
+	_from = lane if lane.get("turns", "") != "" else {}   # 沒有 turns＝死巷或道路直接接續，不是路口
+	_from_turn = s.turn if not s.hazard and s.turn_age >= SIGNAL_MIN_AGE else 0
+
+
+func _judge_turn(to: Dictionary, s: Dictionary, out: Array) -> void:
+	var c: PackedVector2Array = _from.center
+	var ang := c[-2].direction_to(c[-1]).angle_to(to.center[0].direction_to(to.center[1]))   # 正值＝右轉
+	if absf(ang) > TURN_MAX or (absf(ang) > STRAIGHT_MAX and absf(ang) < TURN_MIN):
+		return
+	var turn := 0 if absf(ang) < TURN_MIN else int(signf(ang))
+	if turn != 0 and _from_turn != turn:
+		_emit("turn_no_signal", s, out)
+	# 單車道沒有畫指向線，不判；機車直接左轉已由兩段式左轉的判定記過
+	if _from.n < 2 or "LSR"[turn + 1] in _from.turns or (turn == -1 and _last.has("scooter_direct_left") and s.t - _last.scooter_direct_left.t < 20.0):
+		return
+	_emit("lane_direction", s, out)

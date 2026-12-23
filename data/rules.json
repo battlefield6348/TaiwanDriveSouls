@@ -354,6 +354,28 @@
    "camera": true,
    "report_chance": 0,
    "explain": "高速公路依速限標誌行駛，匝道的速限比主線低很多，下匝道要提早減速。"
+  },
+  "turn_no_signal": {
+   "name": "路口轉彎未依規定顯示方向燈",
+   "law": "處罰條例 §42；安全規則 §91 第1項第1、2款、§109 第2項",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 1200, "scooter": 1200},
+   "points": 1,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.3,
+   "explain": "左、右轉彎前要先打該方向的方向燈。（遊戲判定：車身離開原車道、進入路口時，方向燈需已亮至少 1 秒）"
+  },
+  "lane_direction": {
+   "name": "未依車道指向線行駛",
+   "law": "處罰條例 §48 第2款、第7款；安全規則 §98 第2項；設置規則 §188",
+   "vehicles": ["car", "scooter"],
+   "fine": {"car": 600, "scooter": 600},
+   "points": 1,
+   "reportable": true,
+   "camera": false,
+   "report_chance": 0.3,
+   "explain": "路口前的箭頭（指向線）規定這條車道能走的方向：左轉專用車道不能直行，直行車道不能左右轉。走錯車道時，應照箭頭走，之後再繞回來。"
   }
  }
 }

@@ -22,6 +22,7 @@ func _initialize() -> void:
 	test_levels()
 	test_direction_rules()
 	test_lane_rules()
+	test_turn_rules(BIG_MAP)
 	test_cockpit()
 	test_curbs(BIG_MAP)
 	test_left_bays(BIG_MAP)
@@ -407,6 +408,47 @@ func test_lane_rules() -> void:
 		prev = cur
 	check(got.map(func(v): return v.id) == ["speeding", "speeding_20"], "同一次超速應升級一次，得到 %s" % [got.map(func(v): return v.id)])
 	check(got.size() == 2 and is_same(got[1].replaces, got[0]), "升級的一筆應取代前一筆")
+
+
+
+## 大地圖每個路口：照 NPC 的合法走法（打對方向燈）不得違規；不打燈轉彎、走車道不允許的方向要違規
+func test_turn_rules(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var t := Traffic.new()
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	t.setup(m, sig)
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	var hits := {"turn_no_signal": 0, "lane_direction": 0}
+	var turns := 0
+	for i in m.lanes.size():
+		if m.lanes[i].turns == "":
+			continue
+		for o in t._next[i]:
+			if o.turn == 2:
+				continue
+			turns += absi(o.turn)
+			var ids := _turn_ids(rules, m, i, o.lane, o.turn)
+			check(ids.is_empty(), "%s → %s（%d）合法走法卻被判 %s" % [m.lanes[i].id, m.lanes[o.lane].id, o.turn, ids])
+			for id in _turn_ids(rules, m, i, o.lane, 0):
+				hits[id] += 1
+		for k in m.lanes.size():   # 其他出口：車道不允許的方向
+			if m.lanes[k].j0 == m.lanes[i].j1 and m.lanes[i].n >= 2 and not t._next[i].any(func(o): return o.lane == k):
+				hits.lane_direction += _turn_ids(rules, m, i, k, 0).count("lane_direction")
+	check(hits.turn_no_signal > turns * 0.8 and turns > 500, "轉彎沒打燈應違規（%d／%d 個轉彎）" % [hits.turn_no_signal, turns])
+	check(hits.lane_direction > 100, "走車道不允許的方向應違規（%d 筆）" % hits.lane_direction)
+	t.free()
+	sig.free()
+
+
+func _turn_ids(rules: Dictionary, m: LaneMap, from: int, to: int, turn: int) -> Array:
+	var e := RuleEngine.new(rules, m, func(_g): return "G")
+	var out: Array = []
+	for l in [m.lanes[from], m.lanes[to]]:
+		var p: Vector2 = l.center[-1] if l == m.lanes[from] else l.center[0]
+		var d := Geom.dir_at(l.center, p)
+		e._check_turn(l, p, d, _snap(p, 0.0, 0.0, {"turn": turn, "turn_age": 3.0}), out)
+	return out.map(func(v): return v.id)
 
 
 ## 高架橋：同一位置橋上、橋下各查各的車道、標線與高度；橋上的車不會被判橋下的紅燈
