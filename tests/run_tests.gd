@@ -33,6 +33,7 @@ func _initialize() -> void:
 	test_city_map(BIG_MAP)
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
+	test_npc_signals(BIG_MAP)
 	test_crash_kind()
 	test_slow_lanes(BIG_MAP)
 	test_stop_reason(BIG_MAP)
@@ -845,6 +846,40 @@ func test_rear_traffic(path: String) -> void:
 			var rear := t.take_rear_end()   # 每幀都要取走，不能放在 or 後面被短路
 			hit = hit or not rear.is_empty()
 		check(hit == tailgate, "急煞時%s的後車%s追撞" % ["跟太近" if tailgate else "保持距離", "應" if tailgate else "不應"])
+	t.free()
+	sig.free()
+
+
+## 路口轉彎前：會打燈的 NPC 打對方向，不打燈的整路不亮
+func test_npc_signals(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	var t := Traffic.new()
+	t.setup(m, sig)
+	for turn in [-1, 1]:
+		var lane := -1
+		for i in t._lane.size():
+			if t._lane[i].len > 60.0 and t._lane[i].ctrl == "" and t._lane[i].n == 1 and t._next[i].any(func(o): return o.turn == turn):
+				lane = i
+				break
+		check(lane >= 0, "應找得到能轉彎的車道")
+		for signals in [true, false]:
+			t.npcs.clear()
+			t._spawn(lane, t._lane[lane].len - 40.0, false)
+			var n: Dictionary = t.npcs[0]
+			var o: Dictionary = t._next[lane].filter(func(x): return x.turn == turn)[0]
+			n.next = o.lane
+			n.next_turn = turn
+			n.signals = signals
+			var lit := false
+			var far := {"pos": n.pos - n.dir * 60.0, "dir": n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
+			for f in 600:
+				t.step(1.0 / 60, far, PackedVector2Array())
+				t.npcs = [n]
+				if n.link:
+					break
+				lit = lit or n.blink_dir == turn and fmod(n.blink, 0.8) > 0.4
+			check(lit == signals, "轉 %d 前%s的 NPC 方向燈亮＝%s" % [turn, "會打燈" if signals else "不打燈", lit])
 	t.free()
 	sig.free()
 

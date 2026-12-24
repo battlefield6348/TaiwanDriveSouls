@@ -45,6 +45,8 @@ const MERGE_LEN := 22.0    # 穿過快慢車道分隔島的開口時，用多長
 const MERGE_V := 9.0       # 橫移時的車速上限 m/s
 const TO_SLOW_P := 0.3     # 快車道外側的車在開口匯出到慢車道（準備右轉）的機率
 const TO_FAST_P := 0.6     # 慢車道的汽車匯回快車道的機率
+const SIGNAL_P := {false: 0.8, true: 0.5}   # 會打方向燈的比例（汽車、機車）
+const SIGNAL_DIST := 30.0  # 路口前多遠開始打方向燈
 const AMBER := Color(1, 0.6, 0.1)
 
 var npcs: Array = []
@@ -292,7 +294,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 		"y": LaneMap.y_on(l.pts, l.ys, l.curve.sample_baked(s)), "pitch": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0,
 		"side0": 0.9 if scooter else 0.0, "tailgate": not scooter and randf() < TAILGATE, "by_player": false,
-		"annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
+		"signals": randf() < SIGNAL_P[scooter], "annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
 		"merge": 0, "mix": -1.0, "mix_from": 0.0, "lean": 0.0}   # merge：想穿過分隔島開口的方向；mix：已橫移的距離，-1＝沒有在橫移
 	_next_id += 1
 	_choose(n)
@@ -414,6 +416,8 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		var yaw0 := atan2(-n.dir.x, -n.dir.y)
 		if n.merge != 0 and not n.link:
 			_try_merge(n)
+		if n.next_turn in [-1, 1] and not n.link and n.len - n.s < SIGNAL_DIST or n.link and n.turn in [-1, 1]:
+			_signal(n, n.turn if n.link else n.next_turn, 0.8)
 		n.lean = 0.0
 		if n.mix >= 0.0:   # 依行駛距離橫移，停下來就不動
 			var ds: float = n.speed * dt
@@ -594,12 +598,18 @@ func _react_to_player(n: Dictionary, dt: float) -> void:
 		_change_lane(n)
 
 
+## 打方向燈 secs 秒（0.8 秒閃一次）；正在打同一邊就不重來，不打燈的駕駛什麼都不做
+func _signal(n: Dictionary, di: int, secs: float) -> void:
+	if n.signals and (n.blink <= 0.0 or n.blink_dir != di):
+		n.blink = secs
+		n.blink_dir = di
+
+
 ## 要左轉的車開到漸變段起點就接進左轉車道（起點在內側車道中心線上，位置連續），之前 15m 開始打方向燈
 func _enter_bay(n: Dictionary, moved: float) -> void:
 	var l: Dictionary = _lane[n.lane]
 	if n.s > l.from - 15.0 and n.s <= l.from + moved:
-		n.blink = 2.5
-		n.blink_dir = -1
+		_signal(n, -1, 2.5)
 	if n.s < l.from or n.s - moved >= l.from:
 		return
 	n.lane = l.bay
@@ -614,8 +624,7 @@ func _try_merge(n: Dictionary) -> void:
 	var l: Dictionary = _lane[n.lane]
 	for g in l.gaps:
 		if n.s > g.x - 25.0 and n.s < g.y - MERGE_LEN:   # 開口前 25m 開始打燈
-			n.blink = 1.0
-			n.blink_dir = n.merge
+			_signal(n, n.merge, 0.8)
 		if _in_gap(l, n.s) and n.s < g.y:
 			_shift(n, _by_slot["%s:%d" % [l.key, l.i + n.merge]], n.merge)
 			return
@@ -645,8 +654,7 @@ func _shift(n: Dictionary, k: int, di: int) -> bool:
 	n.len = _lane[k].len
 	n.s = s2
 	n.annoy = 0.0
-	n.blink = 3.0
-	n.blink_dir = di
+	_signal(n, di, 3.0)
 	n.vmax = _lane[k].limit / 3.6 * n.pace
 	_choose(n, across and di == 1)
 	n.merge = 0
