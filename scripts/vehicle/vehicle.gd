@@ -26,7 +26,8 @@ const MIRROR_SUN_LAYER := 8
 const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
 const SHAKE := 0.05   # 撞擊時畫面晃動的最大角度（弧度）
-const GRIP := 7.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去（推頭）
+const GRIP := 10.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去；比真車（約 8）高，過彎較靈活
+const STEER_RATE := 9.0   # 方向盤反應快慢：約 0.25 秒打到九成
 
 var kind := "car"
 var spec: Dictionary
@@ -190,7 +191,7 @@ func _physics_process(dt: float) -> void:
 	var gas := _key(KEY_W)
 	var brake := _key(KEY_S)
 	var steer_key := (1.0 if _key(KEY_A) else 0.0) - (1.0 if _key(KEY_D) else 0.0)
-	steer = steer_step(steer, steer_key, speed, dt)
+	steer = steer_step(steer, steer_key, speed, dt, spec)
 	controls.horn = _key(KEY_H)
 	var can_drive := controls.engine_on and not controls.parked and not controls.door_open
 	# 倒車：停住後「放開 S 再按住」才倒，避免紅燈踩著煞車就往後退
@@ -217,7 +218,7 @@ func _physics_process(dt: float) -> void:
 	var hit := velocity_into_wall()
 	_follow_ground(dt)
 	if get_slide_collision_count() > 0:
-		speed *= 0.3
+		speed *= sqrt(maxf(0.0, 1.0 - pow(hit / maxf(absf(speed), 0.01), 2)))   # 只損失撞進牆的分量，擦過去可以順著牆滑
 	if hit > 0.5:
 		jolt(hit / 10.0)
 	_shake *= exp(-6.0 * dt)
@@ -266,17 +267,14 @@ func _follow_ground(dt: float) -> void:
 	rotation.x = lerpf(rotation.x, atan2(rise, spec.wheelbase), minf(1.0, dt * 10.0))
 
 
-## 方向盤往按鍵方向漸進轉動：停車約 1 秒打到底，越快轉得越慢、能打的角度也越小；
-## 放開時依車速自動回正，停住不回正（跟真車一樣）
-static func steer_step(cur: float, key: float, spd: float, dt: float) -> float:
+## 方向盤平滑趨近目標：按下去先快後慢，不會突然跳動。車速越快能打的角度越小，剛好用滿輪胎抓地力，
+## 多打沒有用、放開還得先轉回來。放開時回正，停住不回正（跟真車一樣）
+static func steer_step(cur: float, key: float, spd: float, dt: float, sp: Dictionary) -> float:
 	var v := absf(spd)
-	if key == 0.0:
-		return move_toward(cur, 0.0, v / 6.0 * dt)
-	var limit := 1.0 / (1.0 + pow(v / 12.0, 2))
+	var limit := minf(1.0, atan(GRIP * sp.wheelbase / maxf(v * v, 0.01)) / sp.lock)
+	var rate := STEER_RATE if key != 0.0 else STEER_RATE * minf(1.0, v / 3.0)
 	var target := key * limit
-	if signf(cur) == signf(key) and absf(cur) > limit:
-		return move_toward(cur, target, 0.8 * dt)   # 加速中超出上限時慢慢鬆回
-	return move_toward(cur, target, dt / (1.0 + v / 8.0))
+	return move_toward(lerpf(cur, target, 1.0 - exp(-rate * dt)), target, 0.02 * rate * dt)
 
 
 ## 油門只有踩與不踩，所以越快加速越慢：起步全力，接近極速時幾乎加不上去（汽車 0～100 約 7 秒、到 160 約 18 秒）

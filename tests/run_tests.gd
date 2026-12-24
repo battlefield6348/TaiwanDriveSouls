@@ -125,17 +125,24 @@ func test_controls() -> void:
 func test_steering() -> void:
 	var car: Dictionary = Vehicle.SPECS.car
 	var s := 0.0
-	s = Vehicle.steer_step(s, 1.0, 0.0, 0.25)
-	check(s > 0.2 and s < 0.3, "停車時按 0.25 秒方向盤只轉約 1/4（得到 %.2f）" % s)
-	for i in 10:
-		s = Vehicle.steer_step(s, 1.0, 0.0, 0.1)
-	check(is_equal_approx(s, 1.0), "停車時約 1 秒可打到底")
-	check(Vehicle.steer_step(s, 0.0, 0.0, 1.0) == 1.0, "停住放開不應回正")
-	check(Vehicle.steer_step(s, 0.0, 12.0, 0.5) == 0.0, "行駛中放開應回正")
-	var fast := 0.0
-	for i in 50:
-		fast = Vehicle.steer_step(fast, 1.0, 16.7, 0.1)
-	check(fast < 0.4, "時速 60 能打的角度應受限（得到 %.2f）" % fast)
+	for i in 15:
+		s = Vehicle.steer_step(s, 1.0, 0.0, 1.0 / 60, car)
+	check(s > 0.85 and s < 1.0, "按 0.25 秒應打到約九成（得到 %.2f）" % s)
+	for i in 60:
+		s = Vehicle.steer_step(s, 1.0, 0.0, 1.0 / 60, car)
+	check(is_equal_approx(s, 1.0), "按住應打到底")
+	check(Vehicle.steer_step(s, 0.0, 0.0, 1.0, car) == 1.0, "停住放開不應回正")
+	for kind in ["car", "scooter"]:
+		var sp: Dictionary = Vehicle.SPECS[kind]
+		for v in [12.0, 16.7, 30.0]:
+			var fast := 0.0
+			for i in 60:
+				fast = Vehicle.steer_step(fast, 1.0, v, 1.0 / 60, sp)
+			var lat: float = Vehicle.yaw_rate(fast, v, sp) * v
+			check(absf(lat - Vehicle.GRIP) < 0.1 and Vehicle.yaw_rate(fast * 0.9, v, sp) * v < Vehicle.GRIP, "%s 時速 %d 打到底應剛好用滿抓地力（得到 %.1f）" % [kind, v * 3.6, lat])
+			for i in 30:
+				fast = Vehicle.steer_step(fast, 0.0, v, 1.0 / 60, sp)
+			check(fast == 0.0, "放開半秒內應完全回正，方向燈才會自動關（剩 %f）" % fast)
 	var r := 3.0 / Vehicle.yaw_rate(1.0, 3.0, car)
 	check(r > 3.5 and r < 4.5, "汽車打到底低速迴轉半徑約 4m（得到 %.1f）" % r)
 	var lat := Vehicle.yaw_rate(1.0, 16.7, car) * 16.7
