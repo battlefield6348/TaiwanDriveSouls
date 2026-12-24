@@ -82,6 +82,7 @@ var _next: Array = []      # 每條車道可接的車道：[{lane, turn}]，turn
 var _ids := {}             # 車道 id -> 索引
 var _links := {}           # "a>b" -> 路口內的連接曲線
 var _nearby: Array = []    # 玩家附近的車道索引
+var _nearby_scooter: Array = []   # 其中機車可以走的
 var _refresh := 0.0
 var _range := RANGE
 var _limit := CITY         # 目前的車數上限
@@ -384,11 +385,14 @@ func _refresh_nearby(p: Vector2, y: float) -> void:
 		_range = HIGHWAY_RANGE if highway else RANGE
 		_limit = HIGHWAY if highway else CITY
 	_nearby.clear()
+	_nearby_scooter.clear()
 	var streets := 0.0
 	var town := 0.0
 	for l in _map.near("lanes", p - Vector2.ONE * _range, p + Vector2.ONE * _range):
 		var k: int = _ids[l.id]
 		_nearby.append(k)
+		if _lane[k].i >= 0 and not _lane[k].no_scooter:   # 機車不進禁行機車車道（含國道、匝道）與左轉車道
+			_nearby_scooter.append(k)
 		if not _lane[k].motorway:
 			streets += _lane[k].len
 			town += 0.0 if _lane[k].rural else _lane[k].len
@@ -417,8 +421,11 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 		var scooter := not bus and (cars >= max_cars or (scooters < max_scooters and randf() < 0.45))
 		if not bus and cars >= max_cars and scooters >= max_scooters:
 			continue
-		if scooter and (l.i < 0 or l.no_scooter):   # 機車不進禁行機車車道（含國道、匝道）與左轉車道
-			continue
+		if scooter:
+			if _nearby_scooter.is_empty():
+				continue
+			li = _nearby_scooter.pick_random()
+			l = _lane[li]
 		if l.rural and randf() > (float(RURAL.y) / CITY.y if scooter else float(RURAL.x) / CITY.x):   # 市區邊緣的車多半在市區那一側
 			continue
 		var s: float = randf() * l.len

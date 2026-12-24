@@ -85,9 +85,9 @@ def lane_counts(t: dict, hw: str):
     return side, side, marked
 
 
-def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozenset()) -> tuple:
+def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
     """nodes：節點 id -> (x, z)；ways：[{nodes: [id...], tags: {highway, name, lanes, oneway, kind, lw, slow}}]。
-    no_ban：放不下待轉區的進入方向 {路段＋方向}，內側車道不禁行機車。回傳 (地圖, 路段, 路面範圍, 放不下待轉區的進入方向)。"""
+    回傳 (地圖, 路段, 路面範圍)。"""
     roads = [w for w in ways if w.get("tags", {}).get("highway") in DRIVABLE]
 
     # 切成「路口到路口」的邊
@@ -140,18 +140,20 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
     junction = {n for n, d in degree.items()
                 if d >= 3 or (d == 2 and away[n][0][0] * away[n][1][0] + away[n][0][1] * away[n][1][1] > -0.82)}
 
-    # 號誌路口：兩條以上不同的主、次要道路交會
+    # 號誌路口：兩條以上不同的主、次要道路交會，或在多線幹道上
     sig_roads = defaultdict(set)
     for i, e in enumerate(edges):
         if e["hw"].replace("_link", "") in SIGNAL_HW:
             for n in (e["a"], e["b"]):
                 sig_roads[n].add(e["name"] or i)
-    signal_of = {n: None for n in junction if len(sig_roads[n]) >= 2 and degree[n] >= 3}
+    # 單向兩車道以上的幹道，沿線每個路口都有號誌
+    wide = {n for e in edges if e["hw"] in MAJOR - {"motorway"} and max(e["f"], e["b_lanes"]) >= 2 for n in (e["a"], e["b"])}
+    signal_of = {n: None for n in junction if (len(sig_roads[n]) >= 2 or n in wide) and degree[n] >= 3}
     unsig = plan_unsignalized(edges, junction, signal_of, degree, rng)
     radius = {n: (half_w[n] + 1.0 if n in junction else 0.0) for n in degree}
     # 機車兩段式左轉（安全規則 §99-1-2：同向三車道以上）：號誌路口有這種進入方向時擴大路口範圍，
     # 待轉區放在進入車道右前方、橫向道路的車道上，不擋到直行車
-    two_stage = {n for e in edges if e["hw"] != "motorway" for n, k in ((e["b"], e["f"]), (e["a"], e["b_lanes"])) if k >= 3 and n in signal_of}
+    two_stage = {n for e in edges if e["hw"] != "motorway" for n, k in ((e["b"], e["f"]), (e["a"], e["b_lanes"])) if fast_lanes(e, k) and n in signal_of}
     for n in two_stage:
         radius[n] += WAIT_ROOM
     back = crosswalk_setback(edges, radius, signal_of)
@@ -208,18 +210,10 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
                 continue
             path = pts if direction == 1 else list(reversed(pts))
             sig_end = end in signal_of
-            # 單向 3 車道以上的幹道：最外側以外的車道禁行機車（設置規則 §178），這些車道不劃停等區（§174-2）
-            # 國道與匝道整條禁行機車
-            k0 = n_lanes if motorway else n_lanes - 1 if n_lanes >= 3 and e["hw"].replace("_link", "") in MAJOR else 0
+            # 主幹道的快車道全部禁行機車（設置規則 §178），這些車道不劃停等區（§174-2）；國道與匝道整條禁行機車
+            k0 = n_lanes if motorway else fast_lanes(e, n_lanes)
             slow = e["slow"]
-            if slow:   # 機車可走慢車道與最外側快車道（安全規則 §99）
-                k0 = n_lanes - 2
             across = n_lanes * lw + (SEP if slow else 0.0)   # 這個方向的總寬
-            # 內側禁行機車就必須兩段式左轉（安全規則 §99）；左側有路、右側沒有路的丁字路口放不下待轉區，
-            # 不劃禁行機車，讓機車從左轉車道直接左轉
-            if f"e{idx}{'f' if direction == 1 else 'b'}" in no_ban or \
-                    k0 and not motorway and sig_end and no_wait_room(touching[end], e, end, d_stop(path, idx, end)):
-                k0 = 0
             box = sig_end and n_lanes >= 2 and e["hw"] in MAJOR and not motorway and speed_limit(e) <= 60   # §174-2
             stop_s = clear(idx, end)
             car_s = stop_s + BOX if box else stop_s
@@ -429,11 +423,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
         off = rng.randrange(int(sum(c["t"] for c in cycle)))
         out["signals"].append({"id": jid, "cycle": cycle, "offset": off, "heads": heads})
         main_axis[n] = axes
-    out["waits"], missing = [], set()
+    out["waits"] = []
     for n in sorted(two_stage & set(approaches), key=str):
         wait_boxes(out, paved, n, nodes[n], approaches[n], radius[n], back)
-        missing |= {a["lanes"][0]["id"].split("_")[0] for a in approaches[n] if a["lanes"][0]["no_scooter"] and not a["lanes"][0]["hw"].startswith("motorway") and "wait" not in a["lanes"][0]
-                    and (a["bay"] or "L" in a["lanes"][0].get("turns", ""))}
     # 穿越某條路的行人，跟「與這條路垂直」的車流同時通行
     out["crosswalks"] = []
     for c in crosswalks:
@@ -451,7 +443,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
     xs = [p[0] for p in nodes.values()]
     zs = [p[1] for p in nodes.values()]
     out["ground"] = [min(xs) - 50, min(zs) - 50, max(xs) + 50, max(zs) + 50]
-    return out, edges, paved, missing
+    return out, edges, paved
 
 
 def exits(touch, e_in, node, d_in):
@@ -509,12 +501,9 @@ def off_road(line, touch, own):
     return cut(line, s, poly_len(line)) if s else line
 
 
-def no_wait_room(touch, e_in, node, d_in):
-    """可以左轉，但右方沒有車流駛入路口（待轉區要放在那條橫向車道上）。"""
-    if "L" not in exits(touch, e_in, node, d_in):
-        return False
-    return not any(dot2(away, right_of(d_in)) > 0.7 and ((e2["b"] == node and e2["f"] > 0) or (e2["a"] == node and e2["b_lanes"] > 0))
-                   for away, e2 in touch if e2 is not e_in)
+def fast_lanes(e, n_lanes) -> int:
+    """主幹道（primary、trunk）單向兩車道以上、其他幹道三車道以上時，最外側以外都是快車道。"""
+    return n_lanes - 1 if n_lanes >= (2 if e["hw"] in ("primary", "trunk") else 3) and e["hw"].replace("_link", "") in MAJOR else 0
 
 
 def wait_boxes(out, paved, n, center, apps, radius, back):
@@ -523,7 +512,7 @@ def wait_boxes(out, paved, n, center, apps, radius, back):
     框的前緣離 A 的車道延長線 0.3m（不超出橫交道路路面邊緣），後緣離 B 的行人穿越道 0.5m 以上；空間不足時框縮短。
     A 的停止線標 two_stage、車道標 wait（待轉區索引），路邊立遵20（§65）。"""
     for a in apps:
-        if len(a["lanes"]) < 3 or all(l["no_scooter"] for l in a["lanes"]):
+        if len({l["no_scooter"] for l in a["lanes"]}) < 2:   # 只有內側禁行機車的方向要兩段式左轉
             continue
         dA = a["dir"]
         left = (dA[1], -dA[0])
@@ -1139,6 +1128,7 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
     disc_grid = defaultdict(list)
     for pos, r in discs:
         disc_grid[(pos[0] // cell, pos[1] // cell)].append((pos, r))
+    posts = [g["pos"][:2] for g in m["signs"]] + [h["pole"] for x in m["signals"] for h in x["heads"]]   # 房子不能蓋住標誌與號誌
     placed = defaultdict(list)   # 空間格 -> [(中心, 方向, 半寬, 半深)]
 
     def key(p):
@@ -1180,9 +1170,10 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
             rt = right_of(d)   # 人行道在路緣右側
             c = add(p, mul(rt, (8.0 if farm else 1.5 if "alley" in curb else 4.5) + dep / 2))
             hw, hd = w / 2, dep / 2
+            inside = lambda q: abs(dot2(sub(q, c), d)) < hw + 0.3 and abs(dot2(sub(q, c), rt)) < hd + 0.3
             corners = [add(add(c, mul(d, sx * hw)), mul(rt, sz * hd)) for sx in (-1, 1) for sz in (-1, 1)]
             probe = [add(add(c, mul(d, hw * x / 4)), mul(rt, hd * z / 4)) for x in range(-4, 5) for z in range(-4, 5)]
-            if city_side(c) and all(clear(q) for q in probe) and not overlaps(c, d, hw + 0.5, hd + 0.5):
+            if city_side(c) and all(clear(q) for q in probe) and not any(inside(q) for q in posts) and not overlaps(c, d, hw + 0.5, hd + 0.5):
                 h = rng.uniform(30, 60) if rng.random() < 0.15 else rng.choice((3, 4, 4, 5, 5)) * 3.2 + rng.uniform(0, 1)
                 if farm:
                     h = rng.choice((3.4, 6.6))
@@ -1223,14 +1214,7 @@ def main():
     feet = gen_highway.stubs(ring, node, way)
     mountain = gen_country.Mountain(net)
     mountain.ways(node, way)
-    # 有的路口放不下待轉區（斜交、右方沒有來車）：那個方向就不禁行機車，重新劃一次標線
-    missing, state = set(), rng.getstate()
-    while True:
-        rng.setstate(state)
-        m, edges, paved, more = build(nodes, ways, "台灣大地圖（隨機生成）", rng, missing)
-        if not more - missing:
-            break
-        missing |= more
+    m, edges, paved = build(nodes, ways, "台灣大地圖（隨機生成）", rng)
     gen_country.lift(m, edges, mountain)
     gen_highway.build(m, paved, ring, feet)
     gen_river.build(m, edges, net, paved)
