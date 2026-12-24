@@ -15,6 +15,7 @@ func check(cond: bool, msg: String) -> void:
 
 func _initialize() -> void:
 	test_geom()
+	test_driver_identity()
 	test_controls()
 	test_steering()
 	test_rules()
@@ -57,6 +58,21 @@ func _initialize() -> void:
 	test_speed_feel()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
+
+
+func test_driver_identity() -> void:
+	var traffic := Traffic.new()
+	var driver := {"scooter": false, "bus": false}
+	traffic._habits(driver, false)
+	var original: Dictionary = driver.duplicate(true)
+	traffic._habits(driver, true)
+	traffic._habits(driver, false)
+	for key in ["dna", "pace", "signals", "rush", "rolls", "runs_red", "headway", "accel"]:
+		check(driver[key] == original[key], "進出市區應保留駕駛個性：" + key)
+	check(Traffic.following_speed(4.0, 10.0, 15.0, 1.5, false, false) < 10.0, "車距不足應慢於前車")
+	check(Traffic.following_speed(0.0, 0.0, 10.0, 1.5, false, false) == 0.0, "前車停住且沒有空間時應停車")
+	check(Traffic.following_speed(50.0, 10.0, 10.0, 1.5, false, false) > 10.0, "有足夠車距時可接近前車")
+	traffic.free()
 
 
 func test_geom() -> void:
@@ -555,8 +571,12 @@ func test_speed_feel() -> void:
 	v.setup("car")
 	v.speed = 50.0 / 3.6
 	check(v._rush() < 0.1, "時速 50 不應有明顯的速度特效")
+	for kmh in [0.0, 50.0, 100.0, 150.0]:
+		v.speed = kmh / 3.6
+		check(is_zero_approx(v._speed_rumble()), "汽車 150 以下不應因速度自動震動")
 	v.speed = 180.0 / 3.6
 	check(is_equal_approx(v._rush(), 1.0), "時速 180 特效應全開")
+	check(is_equal_approx(v._speed_rumble(), Vehicle.RUMBLE * 0.2), "汽車極速震動應降低至原本兩成")
 	v._wind.free()
 	v._head.free()
 	v.free()

@@ -288,17 +288,25 @@ static func _alley_habit(l: Dictionary) -> float:
 	return randf_range(maxf(l.lim.x, -1.5), 0.0)
 
 
-## 守不守規矩看地方：郊區開得快、少打燈、常搶黃燈，有人不停車再開、看沒車就闖紅燈；進出市區時重抽一次
+## 個性只抽一次；道路環境改變行為門檻，不重新換一個駕駛。比例是遊戲調校，非人口統計。
 func _habits(n: Dictionary, rural: bool) -> void:
+	if not n.has("dna"):
+		n.dna = {"pace": randf(), "signal": randf(), "rush": randf(), "roll": randf(), "red": randf(), "launch": randf()}
+	var dna: Dictionary = n.dna
 	var a := int(rural)
 	n.rural = rural
-	n.pace = randf_range(PACE[a].x, PACE[a].y) * (0.9 if n.scooter else 1.0)
-	n.signals = randf() < SIGNAL_P[a][n.scooter]
-	n.rush = randf() < RUSH_P[a][n.scooter]
-	n.rolls = randf() < ROLL_P[a]
-	n.runs_red = randf() < RED_P[a]
+	n.pace = lerpf(PACE[a].x, PACE[a].y, dna.pace) * (0.9 if n.scooter else 1.0)
+	n.signals = dna.signal < SIGNAL_P[a][n.scooter]
+	n.rush = dna.rush < RUSH_P[a][n.scooter]
+	n.rolls = dna.roll < ROLL_P[a]
+	n.runs_red = dna.red < RED_P[a]
+	n.accel = lerpf(0.75, 1.2, dna.launch)
+	n.headway = lerpf(1.8, 1.0, dna.pace) if not n.scooter else lerpf(1.1, 0.65, dna.pace)
+	n.launch_delay = lerpf(0.25, 0.95, 1.0 - dna.launch)
 	if n.bus:   # 職業駕駛比較守規矩
-		n.pace = randf_range(0.8, 0.95)
+		n.pace = lerpf(0.8, 0.95, dna.pace)
+		n.accel = 0.65
+		n.headway = 2.0
 		n.signals = true
 		n.rush = false
 		n.rolls = false
@@ -473,7 +481,7 @@ func _spawn(lane: int, s: float, scooter: bool, bus := false) -> void:
 		"wander": randf_range(3.0, 12.0) if weave else (randf_range(8.0, 40.0) if not scooter and not bus and randf() < FICKLE_P else INF),   # 幾秒後沒事換車道
 		"tailgate": not scooter and randf() < TAILGATE, "by_player": false,
 		"annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
-		"cross": 0, "lean": 0.0}   # cross：過路口時換到慢車道（1）或快車道（-1）
+		"cross": 0, "lean": 0.0, "launch_wait": 0.0}   # cross：過路口時換到慢車道（1）或快車道（-1）
 	_next_id += 1
 	_habits(n, l.rural)
 	n.vmax = l.limit / 3.6 * n.pace   # 速限 km/h → m/s
@@ -616,9 +624,14 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		else:
 			n.wait = 0.0
 		if n.speed < n.want:
-			n.speed = minf(n.want, n.speed + ACCEL * (BIKE_ACCEL if n.scooter else 1.0) * dt)
+			# 停等後各自反應，形成機車先起步、汽車逐台跟上的波動。
+			n.launch_wait = maxf(0.0, n.launch_wait - dt)
+			if n.launch_wait <= 0.0:
+				n.speed = minf(n.want, n.speed + ACCEL * n.accel * (BIKE_ACCEL if n.scooter else 1.0) * dt)
 		else:
 			n.speed = maxf(n.want, n.speed - HARD_BRAKE * dt)
+			if n.speed < 0.1 and n.want < 0.1:
+				n.launch_wait = n.launch_delay * (0.55 if n.scooter else 1.0)
 		if _blocked(n, dt):
 			if n.crashed:
 				continue
@@ -771,15 +784,24 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 				n.jam = false
 			continue
 		var v := _stop_speed(along - n.half.y - o[1].y - (0.8 if n.scooter else 2.0))
-		if other != null and _lane[n.lane].motorway:   # 國道上前車也在高速行駛：跟著前車的速度，不當成停住的障礙
+		if other != null and other.dir.dot(n.dir) > 0.8 and not n.link and not other.link:
 			var moving: float = maxf(0.0, other.speed * other.dir.dot(n.dir))
-			v = sqrt(moving * moving + 2.0 * BRAKE * maxf(along - n.half.y - o[1].y - 2.0 - n.speed * 0.6, 0.0))
+			v = following_speed(along - n.half.y - o[1].y, moving, n.speed, n.headway, n.tailgate, n.scooter)
 		if v < want:
 			want = v
 			n.by_player = false
 			n.by_bus = other != null and _at_stop(other)
 			n.jam = other != null and (n.link or other.link or facing)   # 路口內互卡才算，紅燈前排隊不算
 	return want
+
+
+## 同向跟車：保留個人的時間車距；不足時確實減到比前車慢，避免高速車流擠成一團。
+static func following_speed(gap: float, lead: float, speed: float, headway: float, tailgate: bool, scooter: bool) -> float:
+	var reserve := (0.8 if scooter else 2.0) + speed * (0.35 if tailgate else headway)
+	var spare := gap - reserve
+	if spare < 0.0:
+		return maxf(0.0, lead + spare / maxf(headway, 0.5))
+	return sqrt(lead * lead + 2.0 * BRAKE * spare)
 
 
 ## 附近可能碰到的車與行人，每次重新看路時更新，每一步只檢查這些

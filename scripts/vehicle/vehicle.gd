@@ -238,7 +238,7 @@ func _physics_process(dt: float) -> void:
 		rotation.z = _roll * tip
 		global_position.y += 0.35 * sin(_roll)
 	_shake *= exp(-6.0 * dt)
-	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * (SHAKE * _shake + RUMBLE * _rush())
+	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * (SHAKE * _shake + _speed_rumble())
 	cam.fov = _fov + RUSH_FOV[kind] * _rush()
 	_wind.volume_db = linear_to_db(maxf(0.0001, 0.6 * _rush()))
 	_wind.pitch_scale = 0.7 + 0.6 * _rush()
@@ -259,6 +259,14 @@ func _physics_process(dt: float) -> void:
 ## 速度感 0～1：跟車速平方成正比，市區車速幾乎沒有，高速才明顯
 func _rush() -> float:
 	return pow(clampf(speed / spec.max, 0.0, 1.0), 2.0)
+
+
+## 汽車平路 150 km/h 以下不額外搖鏡頭；接近極速才有很輕的振動。
+## 與視野速度感分開，碰撞、路緣顛簸仍由 _shake 處理。
+func _speed_rumble() -> float:
+	if kind != "car":
+		return RUMBLE * _rush()
+	return RUMBLE * 0.2 * smoothstep(150.0 / 3.6, 180.0 / 3.6, absf(speed))
 
 
 ## 風切聲：低通雜訊，程式產生，不用音檔；尾端疊回開頭，循環時沒有接縫

@@ -85,10 +85,32 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	await _curbs(root, m.data.curbs, progress, m.data.has("paving"))
 	await progress.call("配置行道樹與路燈", 5)
 	_props(root, m.data)
+	_street_details(root, m.data)
 	await progress.call("安裝道路標誌", 6)
 	preload("res://scripts/world/road_signs.gd").new().build(root, m)
 	_buildings(root, m.data.buildings)
 	Landscape.build(root, m.data)
+
+
+## 路側排水溝蓋：只在平地一般路緣配置，留出路口、橋面和巷弄。
+## 使用分塊頂點色網格，不為每一道格柵建立節點或材質。
+static func _street_details(root: Node3D, data: Dictionary) -> void:
+	var tiles := TiledMesh.new()
+	for curb in data.curbs:
+		if curb.has("kind") or curb.has("alley") or curb.get("corner", false) or curb.get("island", false) or curb.get("bridge", false):
+			continue
+		for hit in _along(Geom.to_pts(curb.pts), 24.0, 8.0):
+			var p: Vector2 = hit[0] - hit[2] * 0.24
+			var forward: Vector2 = hit[1]
+			var side: Vector2 = hit[2]
+			var st := tiles.at(p)
+			st.set_color(Color("353d40"))
+			MeshUtil.add_ground_quad(st, p - forward * 0.42 - side * 0.18, p + forward * 0.42 - side * 0.18, p + forward * 0.42 + side * 0.18, p - forward * 0.42 + side * 0.18, 0.018)
+			st.set_color(Color("757b79"))
+			for i in 9:
+				var c := p + forward * (-0.36 + i * 0.09)
+				MeshUtil.add_ground_quad(st, c - forward * 0.018 - side * 0.17, c + forward * 0.018 - side * 0.17, c + forward * 0.018 + side * 0.17, c - forward * 0.018 + side * 0.17, 0.021)
+	tiles.commit(root, MeshUtil.vertex_color_mat())
 
 
 static func _plane(root: Node3D, area: Array, y: float, mat: Material) -> void:
@@ -510,6 +532,7 @@ static func _buildings(root: Node3D, list: Array) -> void:
 	if list.is_empty():
 		return
 	var tiles := TiledMesh.new()   # 分塊才能剔除看不到與太遠的房子
+	var details := TiledMesh.new()
 	var faces := PackedVector3Array()
 	for b in list:
 		var pts := Geom.to_pts(b.pts)
@@ -529,11 +552,13 @@ static func _buildings(root: Node3D, list: Array) -> void:
 			var v := [Vector3(p.x, 0, p.y), Vector3(q.x, 0, q.y), Vector3(q.x, h, q.y), Vector3(p.x, h, p.y)]
 			MeshUtil.add_quad(st, v[0], v[1], v[2], v[3], n)
 			faces.append_array([v[0], v[1], v[2], v[0], v[2], v[3]])
+			_facade(details.at(center), v[0], v[1], n, h)
 		_polygon(st, pts, h)
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # 建物輪廓繞向不一
 	tiles.commit(root, mat, true)
+	details.commit(root, MeshUtil.vertex_color_mat())
 	var body := StaticBody3D.new()
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
@@ -542,3 +567,33 @@ static func _buildings(root: Node3D, list: Array) -> void:
 	cs.shape = shape
 	body.add_child(cs)
 	root.add_child(body)
+
+
+## 街屋窗框、鐵捲門與雨遮；純幾何合批，限制每面牆的細節數量。
+static func _facade(st: SurfaceTool, a: Vector3, b: Vector3, normal: Vector3, height: float) -> void:
+	var width := a.distance_to(b)
+	if width < 3.0:
+		return
+	var tangent := a.direction_to(b)
+	var columns := clampi(int(width / 3.6), 1, 12)
+	var bay := width / columns
+	var basis := Basis(tangent, Vector3.UP, normal)
+	for column in columns:
+		var base := a + tangent * (bay * (column + 0.5)) + normal * 0.04
+		var xf := Transform3D(basis, base)
+		st.set_color(Color("78827e"))
+		MeshUtil.add_box(st, Vector3(minf(bay - 0.4, 3.2), 2.5, 0.05), xf.translated_local(Vector3(0, 1.25, 0)))
+		st.set_color(Color("4c5654"))
+		for slat in 8:
+			MeshUtil.add_box(st, Vector3(minf(bay - 0.4, 3.2), 0.025, 0.06), xf.translated_local(Vector3(0, 0.3 + slat * 0.28, 0.02)))
+		if height > 3.5:
+			st.set_color(Color("627e78") if column % 2 == 0 else Color("96705a"))
+			MeshUtil.add_box(st, Vector3(bay - 0.1, 0.12, 0.65), xf.translated_local(Vector3(0, 2.85, 0.3)))
+		for floor_index in mini(5, maxi(0, int((height - 3.5) / 3.0))):
+			var window := xf.translated_local(Vector3(0, 4.4 + floor_index * 3.0, 0))
+			st.set_color(Color("b6bcb5"))
+			MeshUtil.add_box(st, Vector3(1.9, 1.65, 0.08), window)
+			st.set_color(Color("354b56"))
+			MeshUtil.add_box(st, Vector3(1.7, 1.45, 0.09), window.translated_local(Vector3(0, 0, 0.02)))
+			st.set_color(Color("adb5ae"))
+			MeshUtil.add_box(st, Vector3(0.045, 1.45, 0.1), window.translated_local(Vector3(0, 0, 0.03)))
