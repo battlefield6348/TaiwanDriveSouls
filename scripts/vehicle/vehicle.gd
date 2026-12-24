@@ -26,6 +26,8 @@ const MIRROR_SUN_LAYER := 8
 const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
 const SHAKE := 0.05   # 撞擊時畫面晃動的最大角度（弧度）
+const RUSH_FOV := {"car": 16.0, "scooter": 12.0}   # 極速時視野多張開幾度，周圍景物往後退得更快
+const RUMBLE := 0.003   # 極速時路面細微震動的角度（弧度）
 const GRIP := 10.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去；比真車（約 8）高，過彎較靈活
 const STEER_RATE := 9.0   # 方向盤反應快慢：約 0.25 秒打到九成
 
@@ -39,6 +41,8 @@ var cockpit: Cockpit   # 機車沒有
 var cam: Camera3D
 var _head := Node3D.new()   # 鏡頭的支點，撞擊震動加在這裡，不影響滑鼠轉的視角
 var _shake := 0.0           # 目前震動強度 0～1
+var _fov := 0.0             # 靜止時的視野角
+var _wind := AudioStreamPlayer.new()
 var clock := 0.0
 var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
 var _brake_light := false
@@ -76,11 +80,16 @@ func _ready() -> void:
 	cam.position = view.eye
 	cam.rotation.x = view.pitch
 	cam.near = 0.05
-	cam.fov = view.fov
+	_fov = view.fov
+	cam.fov = _fov
 	cam.cull_mask &= ~MIRROR_SUN_LAYER
 	add_child(_head)
 	_head.add_child(cam)
 	cam.current = true
+	_wind.stream = _wind_sound()
+	_wind.volume_db = -80.0
+	add_child(_wind)
+	_wind.play()
 	for m in view.mirrors:
 		_add_mirror(m)
 
@@ -229,7 +238,10 @@ func _physics_process(dt: float) -> void:
 		rotation.z = _roll * tip
 		global_position.y += 0.35 * sin(_roll)
 	_shake *= exp(-6.0 * dt)
-	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * SHAKE * _shake
+	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * (SHAKE * _shake + RUMBLE * _rush())
+	cam.fov = _fov + RUSH_FOV[kind] * _rush()
+	_wind.volume_db = linear_to_db(maxf(0.0001, 0.6 * _rush()))
+	_wind.pitch_scale = 0.7 + 0.6 * _rush()
 	if not rider.is_empty():   # 眼睛在頭的前方一點，隨著撲倒降到地面
 		var ahead: Vector2 = rider.pos + rider.dir * (0.2 + 1.65 * sin(rider.fall))
 		cam.global_position = Vector3(ahead.x, rider.y + 0.3 + 1.25 * cos(rider.fall), ahead.y)
@@ -242,6 +254,37 @@ func _physics_process(dt: float) -> void:
 	for m in _mirrors:
 		m.cam.global_transform = m.marker.global_transform
 	moved.emit(prev, cur)
+
+
+## 速度感 0～1：跟車速平方成正比，市區車速幾乎沒有，高速才明顯
+func _rush() -> float:
+	return pow(clampf(speed / spec.max, 0.0, 1.0), 2.0)
+
+
+## 風切聲：低通雜訊，程式產生，不用音檔；尾端疊回開頭，循環時沒有接縫
+static func _wind_sound() -> AudioStreamWAV:
+	var rate := 22050
+	var n := rate * 2
+	var fade := rate / 4
+	var raw := PackedFloat32Array()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1
+	var low := 0.0
+	for i in n + fade:
+		low = lerpf(low, rng.randf_range(-1.0, 1.0), 0.12)
+		raw.append(low)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		var v := lerpf(raw[n + i], raw[i], float(i) / fade) if i < fade else raw[i]
+		data.encode_s16(i * 2, int(clampf(v * 1.5, -1.0, 1.0) * 32767))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
 
 
 ## 震動一下；strength 0～1，連續撞擊取較強的，不累加

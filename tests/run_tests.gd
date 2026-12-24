@@ -53,6 +53,7 @@ func _initialize() -> void:
 	test_river()
 	test_npc_collision(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
+	test_speed_feel()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -504,6 +505,19 @@ func test_npc_dashcam(path: String) -> void:
 	check(not Traffic._turning(back), "直行過路口的車可以當檢舉者")
 	t.free()
 	sig.free()
+
+
+## 速度感：市區幾乎不變，180 明顯
+func test_speed_feel() -> void:
+	var v := Vehicle.new()
+	v.setup("car")
+	v.speed = 50.0 / 3.6
+	check(v._rush() < 0.1, "時速 50 不應有明顯的速度特效")
+	v.speed = 180.0 / 3.6
+	check(is_equal_approx(v._rush(), 1.0), "時速 180 特效應全開")
+	v._wind.free()
+	v._head.free()
+	v.free()
 
 
 ## NPC 互撞：慢慢碰到停住、不穿過去；快的是車禍，機車倒地、騎士摔離機車，過一陣子清走
