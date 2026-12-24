@@ -1103,7 +1103,7 @@ func test_poles(path: String) -> void:
 	var m := LaneMap.load_json(path)
 	var sig := SignalSystem.new()
 	root.add_child(sig)
-	sig.setup(m.data.signals, m.data.get("crosswalks", []), m.data.get("flashers", []))
+	sig.setup(m.data.signals, m.data.get("crosswalks", []), m.data.get("flashers", []), m.data.lanes)
 	check(sig.poles.size() > 1000, "車用、行人與閃光號誌都要有桿子（%d 支）" % sig.poles.size())
 	for thin in [false, true]:
 		var i := sig.poles.find_custom(func(p): return p.thin == thin and not p.nodes.is_empty())
