@@ -47,10 +47,9 @@ const ANNOY := 2.0         # 被玩家擋住停下幾秒開始閃燈按喇叭
 const PASS := 3.5          # 被擋幾秒開始找空檔換道
 const HONK_GAP := 4.0
 const SHIFT_SPEED := 1.2   # 換道時橫移速度 m/s
-const MERGE_LEN := 22.0    # 穿過快慢車道分隔島的開口時，用多長的距離橫移過去
-const MERGE_V := 9.0       # 橫移時的車速上限 m/s
-const TO_SLOW_P := 0.3     # 快車道外側的車在開口匯出到慢車道（準備右轉）的機率
-const TO_FAST_P := 0.6     # 慢車道的汽車匯回快車道的機率
+const CROSS_V := 9.0       # 在路口內換到快（慢）車道時的車速上限 m/s
+const TO_SLOW_P := 0.3     # 快車道外側的車過路口時匯出到慢車道（準備在下個路口右轉）的機率
+const TO_FAST_P := 0.6     # 慢車道的汽車過路口時匯入快車道的機率
 const SIGNAL_P := {false: 0.8, true: 0.5}   # 會打方向燈的比例（汽車、機車）
 const SIGNAL_DIST := 30.0  # 路口前多遠開始打方向燈
 const WEAVE_P := 0.8       # 愛鑽車縫的機車比例
@@ -117,7 +116,6 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i, "motorway": String(d.hw).begins_with("motorway"),
 			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
 			"part": String(d.get("part", "")), "hw": String(d.hw),
-			"gaps": d.get("gaps", []).map(func(g): return Vector2(c.get_closest_offset(Vector2(g[0][0], g[0][1])), c.get_closest_offset(Vector2(g[1][0], g[1][1])))),
 			"bay": -1, "from": 0.0,   # 偏心式左轉車道的索引，以及在本車道哪裡分出去
 			"pts": pts, "ys": ys, "y0": ys[0] if not ys.is_empty() else 0.0, "y1": ys[-1] if not ys.is_empty() else 0.0,
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
@@ -360,7 +358,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 		"wander": randf_range(3.0, 12.0) if weave else (randf_range(8.0, 40.0) if not scooter and randf() < FICKLE_P else INF),   # 幾秒後沒事換車道
 		"tailgate": not scooter and randf() < TAILGATE, "by_player": false,
 		"rush": randf() < RUSH_P[scooter], "signals": randf() < SIGNAL_P[scooter], "annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
-		"merge": 0, "mix": -1.0, "mix_from": 0.0, "lean": 0.0}   # merge：想穿過分隔島開口的方向；mix：已橫移的距離，-1＝沒有在橫移
+		"cross": 0, "lean": 0.0}   # cross：過路口時換到慢車道（1）或快車道（-1）
 	_next_id += 1
 	_choose(n)
 	_place(n)
@@ -370,15 +368,10 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 func _choose(n: Dictionary, right := false) -> void:
 	var opts: Array = _next[n.lane]
 	var here: Dictionary = _lane[n.lane]
-	n.merge = 0
+	n.cross = 0
 	if right:   # 剛匯出到慢車道：就是要右轉
 		var rights := opts.filter(func(o): return o.turn == 1)
 		opts = rights if not rights.is_empty() else opts
-	elif not n.scooter and not here.gaps.is_empty() and here.i >= 0:
-		if here.part == "slow" and randf() < TO_FAST_P:
-			n.merge = -1
-		elif here.part == "fast" and "R" in _lane[here.right].turns and randf() < TO_SLOW_P:
-			n.merge = 1
 	n.two = 0
 	n.bay = not n.scooter and _lane[n.lane].bay >= 0 and randf() < BAY_P
 	var w: int = _lane[n.lane].wait
@@ -404,6 +397,16 @@ func _choose(n: Dictionary, right := false) -> void:
 	if n.scooter and _lane[o.lane].no_scooter:   # 機車改接最外側車道
 		n.next = _lane[o.lane].right
 	n.next_turn = o.turn
+	# 快慢車道之間有連續的分隔島，只能趁直行過路口時換
+	var to: Dictionary = _lane[n.next]
+	if n.scooter or o.turn != 0 or here.part == "" or to.part != here.part:
+		return
+	if here.part == "slow" and randf() < TO_FAST_P:
+		n.cross = -1
+	elif here.part == "fast" and to.i == to.n - 2 and here.i == here.n - 2 and "R" in _lane[to.right].turns and randf() < TO_SLOW_P:
+		n.cross = 1
+	if n.cross != 0:
+		n.next = _by_slot["%s:%d" % [to.key, to.i + n.cross]]
 
 
 func _place(n: Dictionary) -> void:
@@ -461,7 +464,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		n.scan -= dt
 		if n.scan <= 0.0:
 			n.scan = SCAN
-			if n.scooter and n.mix < 0.0:
+			if n.scooter:
 				_pick_side(n, i, obs)
 			n.want = _target_speed(n, i, obs)
 		n.ghost = maxf(0.0, n.ghost - dt)
@@ -483,26 +486,16 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			npcs.remove_at(i)
 			continue
 		var yaw0 := atan2(-n.dir.x, -n.dir.y)
-		if n.merge != 0 and not n.link:
-			_try_merge(n)
-		if n.next_turn in [-1, 1] and not n.link and n.len - n.s < SIGNAL_DIST or n.link and n.turn in [-1, 1]:
-			_signal(n, n.turn if n.link else n.next_turn, 0.8)
+		var to_side: int = n.cross if n.cross != 0 else (n.turn if n.link else n.next_turn)
+		if to_side in [-1, 1] and (n.link or n.len - n.s < SIGNAL_DIST):
+			_signal(n, to_side, 0.8)
 		_wander(n, dt)
-		if n.mix >= 0.0:   # 依行駛距離橫移，停下來就不動
-			var ds: float = n.speed * dt
-			var side1: float = lerpf(n.mix_from, n.side0, smoothstep(0.0, MERGE_LEN, n.mix + ds))
-			n.lean = 0.0
-			if ds > 0.001:
-				n.lean = atan2(side1 - lerpf(n.mix_from, n.side0, smoothstep(0.0, MERGE_LEN, n.mix)), ds)
-			n.side = side1
-			n.mix = n.mix + ds if n.mix + ds < MERGE_LEN else -1.0
-		else:
-			# 機車橫移要靠前進帶動，停著時只能慢慢挪
-			var rate := clampf(n.speed * 0.35, 0.3, 1.5) if n.scooter else SHIFT_SPEED
-			var to := move_toward(n.side, n.side0, rate * dt)
-			var tilt: float = clampf(atan2(to - n.side, n.speed * dt), -0.08, 0.08) if n.speed > 2.0 else 0.0
-			n.lean = move_toward(n.lean, tilt, 1.5 * dt)
-			n.side = to
+		# 機車橫移要靠前進帶動，停著時只能慢慢挪
+		var rate := clampf(n.speed * 0.35, 0.3, 1.5) if n.scooter else SHIFT_SPEED
+		var to := move_toward(n.side, n.side0, rate * dt)
+		var tilt: float = clampf(atan2(to - n.side, n.speed * dt), -0.08, 0.08) if n.speed > 2.0 else 0.0
+		n.lean = move_toward(n.lean, tilt, 1.5 * dt)
+		n.side = to
 		_react_to_player(n, dt)
 		_place(n)
 		_roll_wheels(n, angle_difference(yaw0, atan2(-n.dir.x, -n.dir.y)), n.speed * dt, dt)
@@ -519,6 +512,8 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 	if n.link:
 		if n.turn != 0:
 			want = minf(want, TURN_SPEED)
+		elif n.cross != 0:
+			want = minf(want, CROSS_V)
 		if n.two == 2 and (n.len - n.s > 1.0 or _signals.state(_waits[_lane[n.lane].wait].group) != "G"):
 			want = minf(want, _stop_speed(n.len - n.s - 0.3))   # 開進待轉區停在框內；橫向綠燈才起步
 		elif n.two == 2:
@@ -537,9 +532,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			if st == "R" or (st == "Y" and not rush and left > n.speed * n.speed / (1.5 * HARD_BRAKE) + n.half.y):
 				want = minf(want, _stop_speed(left - n.half.y - 0.3))   # 車頭停在停止線後
 		want = minf(want, _yield_speed(n, me, obs, left))
-	if n.mix >= 0.0:
-		want = minf(want, MERGE_V)
-	var dir: Vector2 = n.dir if n.mix >= 0.0 else n.dir.rotated(-n.lean)   # 橫移時車頭斜著，看的還是沿路的前方
+	var dir: Vector2 = n.dir.rotated(-n.lean)   # 橫移時車頭斜著，看的還是沿路的前方
 	var reach := maxf(LOOK, n.speed * n.speed / (2.0 * BRAKE) + 10.0)
 	n.by_player = false
 	for j in obs.size():
@@ -555,7 +548,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 		var bike: bool = other != null and (n.scooter or other.scooter)
 		if bike and n.two == 2 and other.two == 2 and other.lane == n.lane:   # 待轉區內各有位置，不必排隊
 			continue
-		var beside: bool = bike and n.mix < 0.0 and other.mix < 0.0 and absf(n.side - other.side) > n.half.x + other.half.x + ELBOW * 0.5
+		var beside: bool = bike and absf(n.side - other.side) > n.half.x + other.half.x + ELBOW * 0.5
 		if bike and n.link and other.link and other.lane == n.lane and other.next == n.next and other.two == n.two and n.two < 2:
 			# 同一條路線：錯開的並排走，沒錯開的照剩下的路程排前後（彎道上只看正前方會漏掉）
 			var lead: float = (n.len - n.s) - (other.len - other.s)
@@ -610,7 +603,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 
 ## 對方在 n 的 (右方, 前方) 幾公尺；同車道照沿路位置算，彎道上才不會算偏
 static func _offset(n: Dictionary, other, rel: Vector2, dir: Vector2) -> Vector2:
-	if other != null and other.lane == n.lane and not n.link and not other.link and not other.crashed and n.mix < 0.0 and other.mix < 0.0:
+	if other != null and other.lane == n.lane and not n.link and not other.link and not other.crashed:
 		return Vector2(other.side - n.side, other.s - n.s)
 	return Vector2(rel.dot(Vector2(-dir.y, dir.x)), rel.dot(dir))
 
@@ -692,7 +685,7 @@ func _wander(n: Dictionary, dt: float) -> void:
 			n.drift = randf_range(2.0, 6.0)
 			n.habit = randf_range(l.lim.x, l.lim.y)
 	n.wander -= dt
-	if n.wander > 0.0 or n.link or n.bay or n.merge != 0 or n.mix >= 0.0 or l.motorway or n.speed < 3.0 or n.len - n.s < 40.0:
+	if n.wander > 0.0 or n.link or n.bay or l.motorway or n.speed < 3.0 or n.len - n.s < 40.0:
 		return
 	n.wander = randf_range(5.0, 15.0) if n.scooter else randf_range(15.0, 40.0)
 	var di: int = [-1, 1].pick_random()
@@ -701,7 +694,7 @@ func _wander(n: Dictionary, dt: float) -> void:
 		_shift(n, k, di)
 
 
-## 沿著 n 要走的路線，到前方 other 的距離；不在路線上回傳 -1。車頭還沒對正時（轉彎中、要進左轉車道、對方正在匯入），
+## 沿著 n 要走的路線，到前方 other 的距離；不在路線上回傳 -1。車頭還沒對正時（轉彎中、要進左轉車道），
 ## 只看正前方會漏掉這些車
 func _path_gap(n: Dictionary, other: Dictionary) -> float:
 	var l: Dictionary = _lane[n.lane]
@@ -709,8 +702,6 @@ func _path_gap(n: Dictionary, other: Dictionary) -> float:
 		return -1.0
 	if n.link:
 		return n.len - n.s + other.s if other.lane == n.next and n.two == 0 else -1.0
-	if other.lane == n.lane and other.mix >= 0.0:
-		return other.s - n.s
 	return l.from + other.s - n.s if n.bay and other.lane == l.bay else -1.0
 
 
@@ -799,26 +790,9 @@ func _enter_bay(n: Dictionary, moved: float) -> void:
 	_choose(n)
 
 
-## 快慢車道之間：進到分隔島開口就打燈換過去，剩下的開口不夠橫移就算了
-func _try_merge(n: Dictionary) -> void:
-	var l: Dictionary = _lane[n.lane]
-	for g in l.gaps:
-		if n.s > g.x - 25.0 and n.s < g.y - MERGE_LEN:   # 開口前 25m 開始打燈
-			_signal(n, n.merge, 0.8)
-		if _in_gap(l, n.s) and n.s < g.y:
-			_shift(n, _by_slot["%s:%d" % [l.key, l.i + n.merge]], n.merge)
-			return
-
-
-func _in_gap(l: Dictionary, s: float) -> bool:
-	return l.gaps.any(func(g): return s >= g.x and s <= g.y - MERGE_LEN)
-
-
 ## 換到車道 k（在右 di=1 或在左 -1）；沒有空檔回傳 false
 func _shift(n: Dictionary, k: int, di: int) -> bool:
-	var l: Dictionary = _lane[n.lane]
-	var across: bool = l.part != "" and "slow" in [l.part, _lane[k].part]
-	if across and not _in_gap(l, n.s):   # 中間是分隔島，只有開口處能過
+	if _lane[k].part != _lane[n.lane].part:   # 中間是分隔島
 		return false
 	var c: Curve2D = _lane[k].curve
 	var s2 := c.get_closest_offset(n.pos)
@@ -827,8 +801,6 @@ func _shift(n: Dictionary, k: int, di: int) -> bool:
 	var p := c.sample_baked(s2)
 	var d := (c.sample_baked(minf(s2 + 1.0, _lane[k].len)) - p).normalized()
 	n.side = (n.pos - p).dot(Vector2(-d.y, d.x))   # 從目前位置橫移過去
-	n.mix = 0.0 if across else -1.0
-	n.mix_from = n.side
 	_put_on(n, k)
 	n.s = s2
 	if n.scooter:   # 先不橫移，下一步重新看過旁邊的車再靠過去
@@ -837,8 +809,7 @@ func _shift(n: Dictionary, k: int, di: int) -> bool:
 	n.annoy = 0.0
 	_signal(n, di, 3.0)
 	n.vmax = _lane[k].limit / 3.6 * n.pace
-	_choose(n, across and di == 1)
-	n.merge = 0
+	_choose(n)
 	return true
 
 
@@ -986,7 +957,7 @@ func _advance(n: Dictionary) -> bool:
 			n.vmax = _lane[n.lane].limit / 3.6 * n.pace
 			n.go = false
 			n.halt = 0.0
-			_choose(n)
+			_choose(n, n.cross == 1)
 		else:
 			if n.next == -1:
 				return false

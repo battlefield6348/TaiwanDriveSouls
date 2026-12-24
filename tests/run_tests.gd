@@ -735,7 +735,7 @@ func test_left_bays(path: String) -> void:
 	sig.free()
 
 
-## 快慢車道分隔：快車道不右轉、慢車道不左轉；從開口匯出匯入不違規；NPC 只從開口穿過，不壓到分隔島
+## 快慢車道分隔：分隔島整段連續；快車道不右轉、慢車道不左轉；NPC 只在路口匯出匯入，不壓到分隔島，照著開也不違規
 func test_slow_lanes(path: String) -> void:
 	var m := LaneMap.load_json(path)
 	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
@@ -743,55 +743,55 @@ func test_slow_lanes(path: String) -> void:
 	sig.setup(m.data.signals)
 	var t := Traffic.new()
 	t.setup(m, sig)
-	var outs: Array = []   # 可以匯出的快車道
+	var seps: Array = m.data.curbs.filter(func(c): return c.get("sep", false)).map(func(c): return Geom.to_pts(c.pts))
 	var wrong := 0
+	var broken := 0
+	var cross := {}   # "起點車道>終點車道" -> 換的方向
 	for i in t._lane.size():
 		var l: Dictionary = t._lane[i]
 		if l.part == "":
 			continue
 		var bad := 1 if l.part == "fast" else -1
 		check(not t._next[i].any(func(o): return o.turn == bad), "%s 不應能往%s轉" % [m.lanes[i].id, "右" if bad == 1 else "左"])
-		if l.part == "fast" and not l.gaps.is_empty():
-			outs.append(i)
 		for k in m.lanes.size():
 			if m.lanes[k].j0 == m.lanes[i].j1 and m.lanes[i].j1 != "":
 				wrong += _turn_ids(rules, m, i, k, bad).count("fast_slow_turn")
-	check(outs.size() > 50, "快慢車道分隔島應有開口（%d 處）" % outs.size())
-	check(wrong > 50, "快車道右轉、慢車道左轉應違規（%d 筆）" % wrong)
-	var seps: Array = m.data.curbs.filter(func(c): return c.get("sep", false)).map(func(c): return Geom.to_pts(c.pts))
-	var merged := 0
-	for i in outs.slice(0, 30):
-		for di in [1, -1]:
-			var from: int = i if di == 1 else t._lane[i].right
-			var l: Dictionary = t._lane[from]
+		if l.part == "slow":   # 路段中間每一處的左邊都要有分隔島
+			for s in range(4, int(l.len) - 4, 4):
+				var p: Vector2 = l.curve.sample_baked(s)
+				var d: Vector2 = (l.curve.sample_baked(s + 1.0) - p).normalized()
+				var at: Vector2 = p + Vector2(d.y, -d.x) * (1.65 + 1.1)
+				broken += 0 if seps.any(func(q): return Geometry2D.is_point_in_polygon(at, q)) else 1
+		for j in 30:
 			t.npcs.clear()
-			t._spawn(from, maxf(0.5, l.gaps[0].x - 8.0), false)
-			var n: Dictionary = t.npcs[0]
-			n.merge = di
-			var ids: Array = []
-			var e := RuleEngine.new(rules, m, func(_g): return "G")
-			var prev := {}
-			var far := {"pos": n.pos - n.dir * 100.0, "dir": n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
-			for f in 420:
-				t.step(1.0 / 60, far, PackedVector2Array())
-				t.npcs = [n]
-				if n.link or n.lane != from and n.mix < 0.0:
-					break
-				var body := PackedVector2Array()
-				for c in [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]:
-					body.append(n.pos + n.dir * n.half.y * c.y + Vector2(-n.dir.y, n.dir.x) * n.half.x * c.x)
-				for s in seps:
-					if s[0].distance_to(n.pos) < 200.0:
-						check(Geometry2D.intersect_polygons(body, s).is_empty(), "NPC 從 %s 換過去時壓到分隔島 %s" % [m.lanes[from].id, n.pos])
-				var cur := _snap(n.pos, atan2(-n.dir.x, -n.dir.y), f / 60.0, {"turn": di, "turn_age": 5.0})
-				if not prev.is_empty():
-					ids.append_array(e.step(prev, cur).map(func(v): return v.id))
-				prev = cur
-			if n.lane != from and not n.link:
-				merged += 1
-				check(ids.is_empty(), "%s 從開口打燈換車道不應違規，得到 %s" % [m.lanes[from].id, ids])
-				check(di == -1 or n.next_turn == 1 or not t._next[n.lane].any(func(o): return o.turn == 1), "匯出到慢車道是為了右轉")
-	check(merged > 50, "NPC 應能從開口匯出、匯入（60 次成功 %d）" % merged)
+			t._spawn(i, l.len - 1.0, false)
+			if t.npcs[0].cross != 0:
+				cross["%d>%d" % [i, t.npcs[0].next]] = t.npcs[0].cross
+	check(broken == 0, "快慢車道分隔島中間不應斷開（%d 處）" % broken)
+	check(wrong > 50, "快車道右轉、慢車道左轉應違規（%d 筆）" % wrong)
+	check(cross.values().count(1) > 20 and cross.values().count(-1) > 20, "NPC 應能在路口匯出、匯入（%d 種）" % cross.size())
+	for key in cross:
+		var from := int(key.get_slice(">", 0))
+		var to := int(key.get_slice(">", 1))
+		check(t._lane[from].part != t._lane[to].part, "%s 應換到另一側" % key)
+		var c := t._link(from, to, false)
+		var ids := []
+		var e := RuleEngine.new(rules, m, func(_g): return "G")
+		var prev := {}
+		for s in range(0, int(c.get_baked_length()) - 1):
+			var p := c.sample_baked(s)
+			var d := (c.sample_baked(s + 1.0) - p).normalized()
+			var body := PackedVector2Array()
+			for q in [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]:
+				body.append(p + d * 2.25 * q.y + Vector2(-d.y, d.x) * 0.9 * q.x)
+			for q in seps:
+				if q[0].distance_to(p) < 250.0:
+					check(Geometry2D.intersect_polygons(body, q).is_empty(), "NPC 過路口 %s 換車道時壓到分隔島 %s" % [m.lanes[from].id, p])
+			var cur := _snap(p, atan2(-d.x, -d.y), s * 0.1, {"turn": cross[key], "turn_age": 5.0})
+			if not prev.is_empty():
+				ids.append_array(e.step(prev, cur).map(func(v): return v.id))
+			prev = cur
+		check(ids.is_empty(), "%s 在路口打燈換車道不應違規，得到 %s" % [m.lanes[from].id, ids])
 	t.free()
 	sig.free()
 

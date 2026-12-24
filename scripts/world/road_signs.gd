@@ -274,7 +274,7 @@ func _regulatory(pose: Transform3D, kind: String, text := "") -> void:
 		_face(face, Color.WHITE, 0.45, 24)
 		_face(face.translated_local(Vector3(0,0,0.012)), RED, 0.42, 24)
 		_box(face, Vector3(0, 0, 0.026), Vector3(0.6, 0.15, 0.01), Color.WHITE)
-	elif kind == "to_slow":   # 快慢車道分隔島開口前：藍底白字
+	elif kind == "to_slow":   # 快慢車道分隔島的島頭：藍底白字
 		_box(face, Vector3.ZERO, Vector3(1.5, 0.92, 0.02), Color.WHITE)
 		_box(face, Vector3(0, 0, 0.012), Vector3(1.44, 0.86, 0.02), Color("12449b"))
 		_glyph("右轉車", face.translated_local(Vector3(0,0.2,0.03)), 0.3, Color.WHITE)

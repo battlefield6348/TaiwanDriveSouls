@@ -47,7 +47,6 @@ WAIT_ROOM = 3.0                # 有機車兩段式左轉的路口，範圍往�
 WAIT_L = 2.5                   # 待轉區沿機車候轉方向的長度
 SEP = 2.2                      # 快慢車道之間：分隔島 1.6m，兩側各留 0.3m 劃白實線（road_signs.gd 有相同的值）
 SLOW_LIMIT = 40                # 慢車道速限（法規上限，安全規則 §93）
-OPEN_MIN = 26.0                # 快慢車道分隔島的開口至少這麼長，車子才來得及換過去
 CURB_STEP = 1.0                # 路緣取樣間距
 GRID = 20.0                    # 路緣計算用的空間格大小
 SEED = 13                      # 換種子會換一批街道；換完要跑 check_map.py
@@ -85,8 +84,8 @@ def lane_counts(t: dict, hw: str):
     return side, side, marked
 
 
-def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozenset(), wet=lambda p: False) -> tuple:
-    """nodes：節點 id -> (x, z)；ways：[{nodes: [id...], tags: {highway, name, lanes, oneway, kind, lw, slow}}]。wet(p)：p 在河上（橋上的分隔島不開口）。
+def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozenset()) -> tuple:
+    """nodes：節點 id -> (x, z)；ways：[{nodes: [id...], tags: {highway, name, lanes, oneway, kind, lw, slow}}]。
     no_ban：放不下待轉區的進入方向 {路段＋方向}，內側車道不禁行機車。回傳 (地圖, 路段, 路面範圍, 放不下待轉區的進入方向)。"""
     roads = [w for w in ways if w.get("tags", {}).get("highway") in DRIVABLE]
 
@@ -279,7 +278,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
                 out["lanes"].append(lane)
                 group_lanes.append(lane)
             if slow:
-                islands += slow_separator(out, eid, path, s0, s1, gap + (n_lanes - 1) * lw, group_lanes, wet)
+                islands += slow_separator(out, eid, path, s0, s1, gap + (n_lanes - 1) * lw, group_lanes)
             bay = left_bay(out, eid, path, L - stop_s, bays[end], gap, group_lanes[0], twist and ("ahead" if twisty else "plain")) if end in bays else None
             if not two_way:
                 # 單行道：起點右側立遵行方向標誌，終點立「禁止進入」給逆向的人看
@@ -689,57 +688,26 @@ def median_island(out, idx, pts, mid, s0, s1, hatch_a, hatch_b, bay_a, bay_b):
     return [{"pts": [r2(p) for p in loop], "major": False, "island": True}]
 
 
-def openings(room, dry):
-    """快慢車道分隔島的開口 [(起, 訖)]，從路段起點量（room 為可放島的長度）。路口前 35～75m 供快車道的車匯出到慢車道再右轉
-    （安全規則 §102-1-4：駛入慢車道要在 30～60m 前），過路口後再一個供匯回快車道；路段短的兩個合成一個，再短就不開口。
-    dry(s)：s 處不在橋上。"""
-    if room >= 125.0:
-        spans = [(12.0, 42.0), (room - 75.0, room - 35.0)]
-    elif room >= 85.0:
-        spans = [(max(12.0, room - 75.0), room - 35.0)]
-    else:
-        spans = [(10.0, room - 14.0)]
-    out = []
-    for a, b in spans:
-        while a < b and not dry(a):
-            a += 1.0
-        end = a
-        while end < b and dry(end):
-            end += 1.0
-        if min(end, b) - a >= OPEN_MIN:
-            out.append((a, min(end, b)))
-    return out
-
-
-def slow_separator(out, eid, path, s0, s1, x, lanes, wet):
-    """快慢車道分隔島（x 為快車道外緣，島寬 SEP - 0.6）：島兩側劃白實線（設置規則 §183-1），開口處改一條白虛線。
-    開口的兩端記在相鄰兩條車道的 gaps，NPC 只在那裡換過去；開口前的島上立「右轉車請走慢車道」。回傳島的外緣。"""
+def slow_separator(out, eid, path, s0, s1, x, lanes):
+    """快慢車道分隔島（x 為快車道外緣，島寬 SEP - 0.6）：整段連續，只有路口能匯入、匯出，島兩側劃白實線（設置規則 §183-1）。
+    這段路口可以右轉時，過了前一個路口的島頭立「右轉車請走慢車道」。回傳島的外緣。"""
     dirn = lambda s: [round(q, 4) for q in point_at(path, s)[1]]
     at = lambda s, off: add(point_at(path, s)[0], mul(right_of(point_at(path, s)[1]), off))
-    gaps = openings(s1 - s0, lambda s: not wet(at(s0 + s, x)))
-    islands, s = [], s0
-    for k, (a, b) in enumerate([(s0 + a, s0 + b) for a, b in gaps] + [(s1, s1)]):
-        for side, off in (("a", 0.1), ("b", SEP - 0.1)):
-            if a - s > 1.0:
-                out["lines"].append({"id": f"{eid}_q{k}{side}", "pts": [r2(p) for p in offset(cut(path, s, a), x + off)], "style": "solid"})
-        i0, i1 = s + 1.0, a - 1.0
-        if i1 - i0 > 3.0:
-            body = cut(path, i0, i1)
-            left, right = offset(body, x + 0.3), offset(body, x + SEP - 0.3)
-            islands.append({"pts": [r2(p) for p in left + right[::-1] + left[:1]], "major": False, "island": True, "sep": True})
-            for p, q, e, sign in ((left[0], right[0], i0, -1), (right[-1], left[-1], i1, 1)):
-                out["noses"].append({"a": r2(p), "b": r2(q), "out": [round(v * sign, 4) for v in dirn(e)]})
-            if b > a and k == len(gaps) - 1 and "R" in lanes[-1].get("turns", ""):
-                out["posts"].append({"kind": "to_slow", "pos": [*r2(at(i1 - 1.0, x + SEP / 2)), 0.0], "dir": dirn(i1)})
-        if b > a:
-            out["lines"].append({"id": f"{eid}_o{k}", "pts": [r2(p) for p in offset(cut(path, a, b), x + SEP / 2)], "style": "dashed"})
-        s = b
-    for lane in lanes[-2:]:
-        lane["gaps"] = [[r2(at(s0 + a, x)), r2(at(s0 + b, x))] for a, b in gaps]
+    for side, off in (("a", 0.1), ("b", SEP - 0.1)):
+        out["lines"].append({"id": f"{eid}_q{side}", "pts": [r2(p) for p in offset(cut(path, s0, s1), x + off)], "style": "solid"})
     # 慢車道速限與快車道不同，過路口後劃速限標字（§179）
     p, d = point_at([tuple(q) for q in lanes[-1]["center"]], min(8.0, (s1 - s0) / 2))
     out["arrows"].append({"pos": r2(p), "dir": [round(d[0], 4), round(d[1], 4)], "text": str(SLOW_LIMIT), "limit": True})
-    return islands
+    i0, i1 = s0 + 1.0, s1 - 1.0
+    if i1 - i0 <= 3.0:
+        return []
+    body = cut(path, i0, i1)
+    left, right = offset(body, x + 0.3), offset(body, x + SEP - 0.3)
+    for p, q, e, sign in ((left[0], right[0], i0, -1), (right[-1], left[-1], i1, 1)):
+        out["noses"].append({"a": r2(p), "b": r2(q), "out": [round(v * sign, 4) for v in dirn(e)]})
+    if "R" in lanes[-1].get("turns", ""):
+        out["posts"].append({"kind": "to_slow", "pos": [*r2(at(i0 + 1.0, x + SEP / 2)), 0.0], "dir": dirn(i0)})
+    return [{"pts": [r2(p) for p in left + right[::-1] + left[:1]], "major": False, "island": True, "sep": True}]
 
 
 RED_LEN = 10.0   # 路口紅線長度（安全規則 §111-1-2：交岔路口 10 公尺內不得臨時停車）
@@ -1255,8 +1223,7 @@ def main():
     missing, state = set(), rng.getstate()
     while True:
         rng.setstate(state)
-        m, edges, paved, more = build(nodes, ways, "台灣大地圖（隨機生成）", rng, missing,
-                                       lambda p: gen_streets.near_line(p, net.river) < gen_river.EDGE + 2)
+        m, edges, paved, more = build(nodes, ways, "台灣大地圖（隨機生成）", rng, missing)
         if not more - missing:
             break
         missing |= more
