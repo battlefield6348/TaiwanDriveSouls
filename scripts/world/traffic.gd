@@ -127,7 +127,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i, "motorway": String(d.hw).begins_with("motorway"),
 			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
 			"part": String(d.get("part", "")), "hw": String(d.hw),
-			"pair": not bool(d.get("oneway", false)), "alley": String(d.hw) in ["residential", "living_street"],
+			"pair": not bool(d.get("oneway", false)), "alley": d.get("alley", false),
 			"rural": not m.lanes[i].city and not String(d.hw).begins_with("motorway"),
 			"bay": -1, "from": 0.0,   # 偏心式左轉車道的索引，以及在本車道哪裡分出去
 			"pts": pts, "ys": ys, "y0": ys[0] if not ys.is_empty() else 0.0, "y1": ys[-1] if not ys.is_empty() else 0.0,

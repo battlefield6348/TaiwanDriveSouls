@@ -22,6 +22,8 @@ const PAIR_GAP := 0.12   # 雙線、虛實線兩線中心距的一半
 const Y_ROAD := 0.01
 const Y_PAINT := 0.025
 const Y_LINE := 0.03
+const CONCRETE := Color(0.36, 0.36, 0.35)
+const WALK_W := 4.5         # 幹道人行道寬（gen_city.py 的房子離路緣 4.5m）
 const ALLEY_SIDE := 1.6     # 巷弄路邊到房子的寬度（gen_city.py 的房子離路邊 1.5m）
 const MAX_PIECE := 25.0   # 長線段切短，才不會整段落在遠處的塊裡被剔除
 
@@ -32,9 +34,9 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	var body := MeshUtil.solid_box(root, Vector3(g[2] - g[0], 1, g[3] - g[1]), Vector3((g[0] + g[2]) / 2, -0.5, (g[1] + g[3]) / 2), SIDEWALK)
 	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以畫面改用細分過的平面
 	body.get_child(0).queue_free()
-	if m.data.has("paving"):   # 市區（外環路以內）是鋪面，以外是草地；河道的地方挖空
+	if m.data.has("paving"):   # 市區（外環路以內）是水泥地，以外是草地；河道的地方挖空。地磚只鋪在幹道旁（_curbs）
 		var holes := _river_holes(m.data)
-		_ground(root, g, 0.0, _paving_mat(), holes, Geom.to_pts(m.data.paving))
+		_ground(root, g, -0.015, _asphalt_mat(CONCRETE), holes, Geom.to_pts(m.data.paving))
 		_ground(root, g, -0.03, MeshUtil.mat(Landscape.GRASS), holes)
 	else:
 		_plane(root, g, 0.0, _paving_mat())
@@ -82,7 +84,7 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	red.commit(root, _flat_mat(RED_PAINT))
 
 	await progress.call("建置人行道", 4)
-	await _curbs(root, m.data.curbs, progress)
+	await _curbs(root, m.data.curbs, progress, m.data.has("paving"))
 	await progress.call("配置行道樹與路燈", 5)
 	_props(root, m.data)
 	await progress.call("安裝道路標誌", 6)
@@ -171,7 +173,7 @@ static func _paving_mat() -> StandardMaterial3D:
 
 
 ## 瀝青：灰階雜訊調出輕微深淺，世界座標貼圖，接縫看不出來
-static func _asphalt_mat() -> StandardMaterial3D:
+static func _asphalt_mat(color := ASPHALT) -> StandardMaterial3D:
 	var noise := FastNoiseLite.new()
 	noise.frequency = 0.05
 	var img := noise.get_seamless_image(128, 128)
@@ -179,7 +181,7 @@ static func _asphalt_mat() -> StandardMaterial3D:
 	for y in img.get_height():
 		for x in img.get_width():
 			var k := lerpf(0.85, 1.12, img.get_pixel(x, y).r)
-			img.set_pixel(x, y, ASPHALT * k)
+			img.set_pixel(x, y, color * k)
 	img.generate_mipmaps()
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = ImageTexture.create_from_image(img)
@@ -192,10 +194,11 @@ static func _asphalt_mat() -> StandardMaterial3D:
 
 
 ## 路緣：人行道在行進方向右側，路緣石往右側蓋。人行道與分隔島不擋車，壓過去只會顛一下（main.gd）
-static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
+static func _curbs(root: Node3D, curbs: Array, progress: Callable, pave: bool) -> void:
 	var tiles := TiledMesh.new()
 	var walls := PackedVector3Array()
 	var asphalt := TiledMesh.new()
+	var bricks := TiledMesh.new()
 	for index in curbs.size():
 		if index > 0 and index % 1024 == 0:
 			await progress.call("建置人行道", 4, float(index) / curbs.size())
@@ -212,6 +215,8 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 			continue
 		var outer := _offset(inner, CURB_W)
 		_strip(tiles, inner, outer, CURB_H)
+		if pave and not c.get("island", false) and not c.get("bridge", false):
+			_strip(bricks, outer, _offset(inner, WALK_W), 0.0)
 		if c.get("island", false):   # 中央分隔島：封閉外緣，島面與路緣同高
 			var ring := Geom.to_pts(c.pts)
 			ring.remove_at(ring.size() - 1)
@@ -225,6 +230,9 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 			MeshUtil.add_quad(tiles.at(inner[i]), a, b, b + Vector3.UP * CURB_H, a + Vector3.UP * CURB_H, n)
 	tiles.commit(root, _flat_mat(CURB))
 	asphalt.commit(root, _asphalt_mat())
+	var brick := _paving_mat()
+	brick.cull_mode = BaseMaterial3D.CULL_DISABLED
+	bricks.commit(root, brick)
 	Landscape.add_walls(root, walls)
 
 

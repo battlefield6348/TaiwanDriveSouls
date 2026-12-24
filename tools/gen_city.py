@@ -52,7 +52,7 @@ GRID = 20.0                    # 路緣計算用的空間格大小
 SEED = 13                      # 換種子會換一批街道；換完要跑 check_map.py
 
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
-ALLEY = {"residential", "living_street"}   # 巷弄：沒有人行道與路緣石，房子貼著路邊
+ALLEY = {"tertiary", "residential", "living_street"}   # 巷弄與兩線小路（只有幹道有人行道）：沒有人行道與路緣石，房子貼著路邊
 SIGNAL_HW = MAJOR | {"tertiary"}
 DRIVABLE = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link",
             "tertiary", "tertiary_link", "unclassified", "residential", "living_street"}
@@ -188,9 +188,10 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
         pts, lw = e["pts"], e["lw"]
         motorway = e["hw"].startswith("motorway")
         L = poly_len(pts)
+        alley = e["hw"] in ALLEY and not e["kind"]
         out["roads"].append({"pts": [r2(p) for p in pts],
                              "wl": round(edge_widths(e)[0], 2), "wr": round(edge_widths(e)[1], 2),
-                             **({"alley": True} if e["hw"] in ALLEY and not e["kind"] else {})})
+                             **({"alley": True} if alley else {})})
         two_way = e["b_lanes"] > 0
         bay_ends = [n for n, path in ((e["a"], pts[::-1]), (e["b"], pts)) if e["median"] and not motorway and n in signal_of
                     and {"L", "S"} <= exits(touching[n], e, n, d_stop(path, idx, n))]
@@ -261,7 +262,7 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
                 lane = {"id": f"{eid}_l{i}", "type": "through", "road": e["name"], "hw": e["hw"],
                         "center": [r2(p) for p in along(s1 if i >= k0 else front_s, (i + 0.5) * lw + (SEP if slow and i == n_lanes - 1 else 0.0))],
                         "j0": str(begin), "j1": str(end), "i": i, "n": n_lanes, "group": "",
-                        "limit": speed_limit(e), "no_scooter": i < k0}
+                        "limit": speed_limit(e), "no_scooter": i < k0, **({"alley": True} if alley else {})}
                 if slow:
                     lane["part"] = "slow" if i == n_lanes - 1 else "fast"
                     if lane["part"] == "slow":
