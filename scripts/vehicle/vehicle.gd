@@ -43,6 +43,9 @@ var clock := 0.0
 var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
 var _brake_light := false
 var _fall := 0.0   # 墜河時的下墜速度
+var tip := 0.0          # 機車倒向哪一側（1 左、-1 右），0＝沒倒
+var rider := {}         # 摔出去的自己（Crowd 裡的那個人），視角跟著人走
+var _roll := 0.0
 var _rev_armed := false
 var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底）
 var _mirrors: Array = []   # {vp, cam, marker}
@@ -221,8 +224,16 @@ func _physics_process(dt: float) -> void:
 		speed *= sqrt(maxf(0.0, 1.0 - pow(hit / maxf(absf(speed), 0.01), 2)))   # 只損失撞進牆的分量，擦過去可以順著牆滑
 	if hit > 0.5:
 		jolt(hit / 10.0)
+	if tip != 0.0:
+		_roll = move_toward(_roll, PI / 2, 3.0 * dt)
+		rotation.z = _roll * tip
+		global_position.y += 0.35 * sin(_roll)
 	_shake *= exp(-6.0 * dt)
 	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * SHAKE * _shake
+	if not rider.is_empty():   # 眼睛在頭的前方一點，隨著撲倒降到地面
+		var ahead: Vector2 = rider.pos + rider.dir * (0.2 + 1.65 * sin(rider.fall))
+		cam.global_position = Vector3(ahead.x, rider.y + 0.3 + 1.25 * cos(rider.fall), ahead.y)
+		cam.global_rotation = Vector3(-0.1, atan2(-rider.dir.x, -rider.dir.y), 0.7 * rider.fall * tip)
 	clock += dt
 	var cur := snapshot()
 	visuals.apply(cur)
@@ -291,7 +302,7 @@ static func yaw_rate(s: float, spd: float, sp: Dictionary) -> float:
 
 func snapshot() -> Dictionary:
 	return {
-		"t": clock, "pos": global_position, "yaw": rotation.y, "pitch": rotation.x, "speed": speed, "kind": kind,
+		"t": clock, "pos": global_position, "yaw": rotation.y, "pitch": rotation.x, "roll": rotation.z, "speed": speed, "kind": kind,
 		"half_len": spec.size.z / 2, "turn": controls.turn, "turn_age": controls.turn_age,
 		"hazard": controls.hazard, "fog_front": controls.fog_front, "fog_rear": controls.fog_rear,
 		"high": controls.high_beam(), "brake": _brake_light, "reverse": speed < -0.05,

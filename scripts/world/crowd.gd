@@ -10,6 +10,7 @@ const SPAWN_MIN := 40.0
 const WALKERS := 40
 const CROSSERS := 20
 const SIDEWALK := 2.6      # 離路緣多遠走（行道樹在 1.4m、路燈在 0.6m）
+const THROWN := 24          # 另外留給摔車騎士的名額
 const DODGE := 1.5         # 巷弄裡有車靠近時往房子那側讓多少
 const SKIN := [Color(0.96, 0.8, 0.66), Color(0.87, 0.68, 0.52), Color(0.7, 0.52, 0.38)]
 const HAIR := [Color(0.08, 0.07, 0.07), Color(0.2, 0.14, 0.1), Color(0.75, 0.75, 0.75)]
@@ -20,6 +21,7 @@ const PANTS := [Color(0.15, 0.18, 0.28), Color(0.12, 0.12, 0.13), Color(0.55, 0.
 var _dirty := false
 var density := 1.0   # 行人比例（自動畫質調整）
 var peds: Array = []
+var traffic: Traffic   # 有給就會避開車身，不走進車子裡
 var _signals: SignalSystem
 var _map: LaneMap
 var _curbs: Array = []     # {pts, mid, path: 人行道走的線（檢查過不在車道上才有）}
@@ -47,7 +49,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		var a := Vector2(x.a[0], x.a[1])
 		var b := Vector2(x.b[0], x.b[1])
 		_xwalks.append({"a": a, "b": b, "walk": x.walk, "mid": (a + b) / 2})
-	var total := WALKERS + CROSSERS
+	var total := WALKERS + CROSSERS + THROWN
 	var head := Profile.new()
 	head.oval(Color.WHITE, Vector3.ZERO, Vector3(0.097, 0.127, 0.108))
 	head.tube(Color.WHITE, Vector3(0,-0.18,0), Vector3.ZERO, 0.062, 0.055)
@@ -195,7 +197,22 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array()) -> void:
 			n.pos += n.slide * dt
 			n.slide = n.slide.move_toward(Vector2.ZERO, 8.0 * dt)
 			n.fall = move_toward(n.fall, PI / 2, 4.0 * dt)
+			n.down = n.get("down", 0.0) + dt
+			if n.down > Traffic.CLEAR.y or n.down > Traffic.CLEAR.x and n.pos.distance_to(player_pos) > 60.0:
+				peds.remove_at(i)
 			continue
+		if traffic and n.moving:
+			if (Engine.get_physics_frames() + i) % 5 == 0:   # 分批檢查，每人每秒 12 次
+				n.hold = traffic.in_the_way(n.pos, n.dir)
+			if n.get("hold", false):
+				n.held = n.get("held", 0.0) + dt
+				if n.held < 3.0:
+					continue
+				if n.has("path") and n.xw == null:   # 等太久就回頭走
+					n.sign = -n.sign
+					n.dir = -n.dir
+					n.hold = false
+			n.held = 0.0 if not n.get("hold", false) else n.held
 		if n.has("path"):
 			n.s += n.sign * n.speed * dt
 			if n.s < 0.0 or n.s > n.len:
@@ -240,15 +257,15 @@ func _process(_dt: float) -> void:   # 與 Traffic 相同，每幀只上傳一�
 
 
 func _draw() -> void:
-	for i in peds.size():
+	for i in mini(peds.size(), WALKERS + CROSSERS + THROWN):
 		var n: Dictionary = peds[i]
 		var yaw := atan2(-n.dir.x, -n.dir.y)
 		var fall: float = n.get("fall", 0.0)   # 倒地：繞左右軸往前倒
 		var body := Transform3D((Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -fall)).scaled(Vector3.ONE * n.scale),
-			Vector3(n.pos.x, 0.15 * sin(fall), n.pos.y))
+			Vector3(n.pos.x, n.get("y", 0.0) + 0.15 * sin(fall), n.pos.y))
 		var swing: float = sin(n.phase) * 0.45 if n.moving else 0.0
 		_put("head", i, body * Transform3D(Basis(), Vector3(0, 1.58, 0)), n.skin)
-		_put("hair", i, body * Transform3D(Basis(), Vector3(0, 1.61, 0.01)), n.hair)
+		_put("hair", i, body * Transform3D(Basis.from_scale(Vector3.ONE * (1.5 if n.has("helmet") else 1.0)), Vector3(0, 1.58 if n.has("helmet") else 1.61, 0.01)), n.hair)   # 安全帽用放大的頭髮代替
 		_put("torso", i, body * Transform3D(Basis(), Vector3(0, 1.17, 0)), n.shirt)
 		for k in 2:
 			var side := -1.0 if k == 0 else 1.0
@@ -261,7 +278,7 @@ func _draw() -> void:
 	for name in _parts:
 		var p: Dictionary = _parts[name]
 		p.mm.buffer = p.buf
-		p.mm.visible_instance_count = peds.size() * (2 if name in ["arm", "hand", "leg"] else 1)
+		p.mm.visible_instance_count = mini(peds.size(), WALKERS + CROSSERS + THROWN) * (2 if name in ["arm", "hand", "leg"] else 1)
 
 
 func _put(part: String, i: int, xf: Transform3D, color: Color) -> void:
@@ -302,6 +319,29 @@ func knock(n: Dictionary, push: Vector2) -> void:
 	n.slide = push * 0.6
 	if push.length() > 0.1:
 		n.dir = push.normalized()
+
+
+## 機車往哪一側倒：from（撞過來的那一方）的另一側。1＝往左，-1＝往右
+static func tip_side(pos: Vector2, dir: Vector2, from: Vector2) -> float:
+	return -1.0 if (from - pos).dot(dir.orthogonal()) > 0.0 else 1.0
+
+
+## 騎士從機車上摔出去：與機車分開，往倒下那側滑開後趴在地上。helmet 透明表示沒戴安全帽
+func throw_rider(pos: Vector2, dir: Vector2, tip: float, push: Vector2, shirt: Color, helmet: Color, y := 0.0) -> Dictionary:
+	var side := dir.orthogonal() * tip
+	var n := _new_ped(pos + side * 0.5)
+	n.moving = false
+	n.dir = (dir + side * 0.6).normalized()
+	n.slide = push + side * 4.5
+	n.fall = 0.6   # 已經離開坐墊往前撲
+	n.y = y
+	n.scale = 1.0
+	n.shirt = shirt
+	if helmet.a > 0.0:
+		n.helmet = true
+		n.hair = helmet
+	peds.append(n)
+	return n
 
 
 func snapshot() -> Array:

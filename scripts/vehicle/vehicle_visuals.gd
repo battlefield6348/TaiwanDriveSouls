@@ -16,6 +16,8 @@ const SCOOTER_AXLES := [[Vector3(0, 0.22, -0.62), true], [Vector3(0, 0.22, 0.6),
 const BUS_AXLES := [[Vector3(-1.08, 0.48, -3.0), true], [Vector3(1.08, 0.48, -3.0), true], [Vector3(-1.08, 0.48, 2.7), false], [Vector3(1.08, 0.48, 2.7), false]]
 const PAINT := Color(0.88, 0.37, 0.27)   # 對照 Kenney 色票的車身紅
 const SKIRT := Color(0.42, 0.43, 0.51)
+const RIDER_SHIRT := Color("345275")
+const RIDER_HELMET := Color("eeeae1")
 const TRIM := Color(0.2, 0.2, 0.21)
 
 static var _lower_body: ArrayMesh
@@ -25,6 +27,7 @@ var _wheels: Array = []   # {node, front}
 var _last_t := 0.0
 var _spin := 0.0
 var _helmet: MeshInstance3D
+var _rider: MeshInstance3D   # 重播時騎在車上的人；倒車後人會離開機車
 
 
 ## interior：玩家自己的車，車艙由 Cockpit 另外做；重播用的幽靈車只要外觀
@@ -237,26 +240,32 @@ static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := tru
 		m.oval(WHITE, Vector3(0,0.989,-0.734), Vector3(0.129,0.066,0.032))
 		m.oval(RED, Vector3(0,0.715,0.845), Vector3(0.156,0.053,0.032))
 	if rider:
-		var pants := Color("303c59")
-		var skin := Color("ce976e")
-		m.profile(shirt, Vector3.ZERO, [[0.86,0.182,0.15,0.24],[1.05,0.158,0.115,0.19],[1.34,0.213,0.139,0.122],[1.422,0.109,0.088,0.11]])
-		m.tube(skin, Vector3(0,1.38,0.11), Vector3(0,1.51,0.08), 0.075, 0.084)
-		if helmet.a > 0:
-			_add_helmet(m, helmet)
-		else:
-			m.oval(skin, Vector3(0,1.565,0.07), Vector3(0.099,0.129,0.108))
-			m.oval(Color("32262a"), Vector3(0,1.635,0.082), Vector3(0.109,0.076,0.112))
-		for side in [-1,1]:
-			var knee := Vector3(side*0.155,0.85,-0.171)
-			var elbow := Vector3(side*0.263,1.115,-0.092)
-			var hand := Vector3(side*0.284,1.088,-0.469)
-			m.tube(pants, Vector3(side*0.092,0.914,0.26), knee, 0.113, 0.088)
-			m.tube(pants, knee, Vector3(side*0.141,0.43,-0.155), 0.084, 0.058)
-			m.oval(rubber, Vector3(side*0.141,0.418,-0.216), Vector3(0.076,0.062,0.152))
-			m.tube(shirt, Vector3(side*0.142,1.355,0.125), elbow, 0.089, 0.063)
-			m.tube(shirt, elbow, hand, 0.064, 0.045)
-			m.oval(skin, hand, Vector3(0.057,0.052,0.056), 8)
+		_add_rider(m, shirt, helmet)
 	return m.finish()
+
+
+## 騎在車上的人；helmet 透明表示沒戴
+static func _add_rider(m: Profile, shirt: Color, helmet: Color) -> void:
+	var rubber := Color("161822")
+	var pants := Color("303c59")
+	var skin := Color("ce976e")
+	m.profile(shirt, Vector3.ZERO, [[0.86,0.182,0.15,0.24],[1.05,0.158,0.115,0.19],[1.34,0.213,0.139,0.122],[1.422,0.109,0.088,0.11]])
+	m.tube(skin, Vector3(0,1.38,0.11), Vector3(0,1.51,0.08), 0.075, 0.084)
+	if helmet.a > 0:
+		_add_helmet(m, helmet)
+	else:
+		m.oval(skin, Vector3(0,1.565,0.07), Vector3(0.099,0.129,0.108))
+		m.oval(Color("32262a"), Vector3(0,1.635,0.082), Vector3(0.109,0.076,0.112))
+	for side in [-1,1]:
+		var knee := Vector3(side*0.155,0.85,-0.171)
+		var elbow := Vector3(side*0.263,1.115,-0.092)
+		var hand := Vector3(side*0.284,1.088,-0.469)
+		m.tube(pants, Vector3(side*0.092,0.914,0.26), knee, 0.113, 0.088)
+		m.tube(pants, knee, Vector3(side*0.141,0.43,-0.155), 0.084, 0.058)
+		m.oval(rubber, Vector3(side*0.141,0.418,-0.216), Vector3(0.076,0.062,0.152))
+		m.tube(shirt, Vector3(side*0.142,1.355,0.125), elbow, 0.089, 0.063)
+		m.tube(shirt, elbow, hand, 0.064, 0.045)
+		m.oval(skin, hand, Vector3(0.057,0.052,0.056), 8)
 
 
 static func _add_helmet(m: Profile, helmet: Color) -> void:
@@ -302,7 +311,7 @@ static func _below_beltline(mesh: Mesh) -> ArrayMesh:
 
 func _scooter(p: Node3D, interior: bool) -> void:
 	var shell := MeshInstance3D.new()
-	shell.mesh = bake_scooter(PAINT, Color("345275"), Color.TRANSPARENT, not interior, false, false)
+	shell.mesh = bake_scooter(PAINT, RIDER_SHIRT, Color.TRANSPARENT, false, false, false)
 	p.add_child(shell)
 	var tire := wheel(SCOOTER_WHEEL_R, 0.063)
 	for a in SCOOTER_AXLES:   # 輪子獨立節點，才能滾動、前輪轉向
@@ -312,8 +321,13 @@ func _scooter(p: Node3D, interior: bool) -> void:
 		p.add_child(w)
 		_wheels.append({"node": w, "front": a[1]})
 	if not interior:
+		var rider := Profile.new()
+		_add_rider(rider, RIDER_SHIRT, Color.TRANSPARENT)
+		_rider = MeshInstance3D.new()
+		_rider.mesh = rider.finish()
+		p.add_child(_rider)
 		var gear := Profile.new()
-		_add_helmet(gear, Color("eeeae1"))
+		_add_helmet(gear, RIDER_HELMET)
 		_helmet = MeshInstance3D.new()
 		_helmet.mesh = gear.finish()
 		p.add_child(_helmet)
@@ -328,7 +342,8 @@ func _scooter(p: Node3D, interior: bool) -> void:
 ## snap：車輛 snapshot（見 Vehicle.snapshot）
 func apply(snap: Dictionary) -> void:
 	if _helmet:
-		_helmet.visible = snap.belt
+		_rider.visible = is_zero_approx(snap.get("roll", 0.0))
+		_helmet.visible = snap.belt and _rider.visible
 	var blink := fmod(snap.t, VehicleControls.BLINK_PERIOD) < VehicleControls.BLINK_PERIOD / 2
 	var hz: bool = snap.hazard
 	_lamps_on("turn_l", blink and (hz or snap.turn == -1))

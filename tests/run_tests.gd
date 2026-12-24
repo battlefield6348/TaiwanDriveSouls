@@ -51,6 +51,7 @@ func _initialize() -> void:
 	test_wheel_gauge()
 	test_alleys()
 	test_river()
+	test_npc_collision(BIG_MAP)
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -466,6 +467,63 @@ func test_river() -> void:
 			for k in int(c.get_baked_length() / 5.0):
 				over += int(m.height_at(c.sample_baked(k * 5.0), 0.0) < 0.0)
 	check(over == 0, "平地道路過河處都應在橋上（%d 點會掉下去）" % over)
+
+
+## NPC 互撞：慢慢碰到停住、不穿過去；快的是車禍，機車倒地、騎士摔離機車，過一陣子清走
+func test_npc_collision(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	var crowd := Crowd.new()
+	t.setup(m, sig)
+	t.crowd = crowd
+	var lane: int = range(t._lane.size()).filter(func(i): return t._lane[i].alley and t._lane[i].len > 60.0)[0]
+	for v in [2.0, 9.0]:
+		t.npcs.clear()
+		crowd.peds.clear()
+		t._spawn(lane, 20.0, false)
+		t._spawn(lane, 30.0, true)
+		var car: Dictionary = t.npcs[0]
+		var bike: Dictionary = t.npcs[1]
+		bike.speed = 0.0
+		bike.dir = car.dir.orthogonal()   # 橫在前面
+		car.near = [bike]
+		var hit := false
+		for k in 600:
+			car.speed = v
+			hit = t._blocked(car, 1.0 / 60)
+			if hit:
+				break
+			car.pos += car.dir * v / 60
+		check(hit and not Geom.obb_overlap(car.pos, car.dir, car.half, bike.pos, bike.dir, bike.half), "%s m/s：碰到就停，不能穿過去" % v)
+		check(bike.crashed == (v > Traffic.CRASH_V) and car.crashed == bike.crashed, "%s m/s：車禍判定不對" % v)
+		check(crowd.peds.size() == int(bike.crashed), "倒地的機車應摔出一個騎士")
+		if bike.crashed:
+			var me := {"pos": car.pos + Vector2(0, 40), "dir": Vector2(0, 1), "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+			var rider: Dictionary = crowd.peds[0]
+			for k in 120:
+				crowd.step(1.0 / 60, me.pos, PackedVector2Array())
+				t.step(1.0 / 60, me, PackedVector2Array())
+			check(t._kinds[bike.kind].name == "機車" and not t._scooter_kinds.has(bike.kind), "倒地的機車上不應還有人")
+			check(rider.pos.distance_to(bike.pos) > 1.0 and rider.fall > 1.5, "騎士應離開機車倒在地上（相距 %.1f m）" % rider.pos.distance_to(bike.pos))
+			bike.down = Traffic.CLEAR.x
+			t.step(1.0 / 60, me, PackedVector2Array())
+			check(not t.npcs.has(bike), "看不到的車禍現場應清走")
+	t.npcs.clear()
+	t._spawn(lane, 20.0, false)
+	var last: Dictionary = t.npcs[0]
+	t._player = {"pos": last.pos + last.dir * 9.0, "dir": last.dir, "half": Vector2(0.9, 2.25), "y": 0.0}
+	for k in 300:
+		last.speed = 9.0
+		if not t._blocked(last, 1.0 / 60):
+			last.pos += last.dir * 9.0 / 60
+	var gap: float = last.pos.distance_to(t._player.pos) - last.half.y - 2.25
+	check(gap < 0.0 and gap > -0.6, "NPC 撞上玩家的車應停在車尾，不能開進車裡（%.2f m）" % gap)
+	t.free()
+	crowd.free()
+	sig.free()
 
 
 ## 油門：越快加速越慢，仍開得到極速

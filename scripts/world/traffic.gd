@@ -43,7 +43,10 @@ const CROSS_LOOK := 25.0   # 支線道起步前看路口多遠內有沒有車
 const GIVE_UP := 8.0       # 等太久就硬切（避免整個路口卡死）
 const POSE := 5            # poses() 每台車幾個數字
 const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
-const STUCK := 8.0         # 在路口內互卡超過這麼久就暫時忽略其他 NPC
+const STUCK := 8.0         # 在路口內互相禮讓超過這麼久就先走（碰到了還是會停）
+const CRASH_V := 4.5       # NPC 互撞時接近的速度（m/s）到這裡算車禍，更慢只是碰到停住
+const BACK_V := 1.2        # 頂住別人時倒車讓開的速度
+const CLEAR := Vector2(20.0, 60.0)   # 車禍後幾秒清走：玩家看不到時、看得到時
 const REACT := 0.8         # 看到玩家減速到開始反應的時間
 const TAILGATE := 0.25     # 跟車太近的駕駛比例
 const ANNOY := 2.0         # 被玩家擋住停下幾秒開始閃燈按喇叭
@@ -82,6 +85,7 @@ var _next: Array = []      # 每條車道可接的車道：[{lane, turn}]，turn
 var _ids := {}             # 車道 id -> 索引
 var _links := {}           # "a>b" -> 路口內的連接曲線
 var _nearby: Array = []    # 玩家附近的車道索引
+var crowd: Crowd   # 摔下車的騎士交給它畫
 var _nearby_scooter: Array = []   # 其中機車可以走的
 var _refresh := 0.0
 var _range := RANGE
@@ -189,6 +193,11 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 	for c in SCOOTERS:
 		_scooter_kinds.append(_kinds.size())
 		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
+		_kinds[-1].name = "機車"
+		_kinds[-1].axles = VehicleVisuals.SCOOTER_AXLES
+		_kinds[-1].bare = _kinds.size()   # 倒地後換成沒有人的車，人交給 Crowd
+		_kinds[-1].rider = [c[1], c[2]]
+		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
 		_kinds[-1].name = "機車"
 		_kinds[-1].axles = VehicleVisuals.SCOOTER_AXLES
 	_bus_kind = _kinds.size()
@@ -456,7 +465,7 @@ func _spawn(lane: int, s: float, scooter: bool, bus := false) -> void:
 		side = randf_range(l.lim.x, l.lim.y)
 	var n := {"kind": kind, "paint": null if scooter else _kinds[kind].paints.pick_random(), "scooter": scooter, "bus": bus, "stop": l.stop if bus else -1.0, "dwell": randf_range(DWELL.x, DWELL.y), "behind_bus": 0.0, "by_bus": false, "half": _kinds[kind].half, "side": side,
 		"lane": lane, "curve": l.ride if scooter else l.curve, "len": l.ride_len if scooter else l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
-		"scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
+		"scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0, "near": [], "near_peds": [], "held": 0.0, "back": 0.0, "down": 0.0,
 		"go": false, "halt": 0.0, "two": 0, "bay": false, "spin": 0.0, "steer": 0.0,
 		"y": LaneMap.y_on(l.pts, l.ys, l.curve.sample_baked(s)), "pitch": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0,
@@ -578,8 +587,16 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			npcs.remove_at(i)
 			continue
 		if n.crashed:   # 被撞：往撞擊方向滑行減速，機車倒地
-			n.pos += n.slide * dt
+			var slid: Vector2 = n.pos + n.slide * dt
+			if n.near.any(func(m): return _touch(slid, n.dir, n.half, m) and not _touch(n.pos, n.dir, n.half, m)):
+				n.slide = Vector2.ZERO
+			else:
+				n.pos = slid
 			n.slide = n.slide.move_toward(Vector2.ZERO, 6.0 * dt)
+			n.down += dt
+			if n.down > (CLEAR.x if unseen(n.pos, player) else CLEAR.y):
+				npcs.remove_at(i)
+				continue
 			if n.scooter:
 				n.roll = move_toward(n.roll, PI / 2, 3.0 * dt)
 			continue
@@ -589,6 +606,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			if n.scooter or _lane[n.lane].alley and not n.link:
 				_pick_side(n, i, obs)
 			n.want = _target_speed(n, i, obs)
+			_find_near(n, i, obs)
 		n.ghost = maxf(0.0, n.ghost - dt)
 		if n.jam and n.speed < 0.3:
 			n.wait += dt
@@ -601,6 +619,22 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			n.speed = minf(n.want, n.speed + ACCEL * (BIKE_ACCEL if n.scooter else 1.0) * dt)
 		else:
 			n.speed = maxf(n.want, n.speed - HARD_BRAKE * dt)
+		if _blocked(n, dt):
+			if n.crashed:
+				continue
+			n.speed = 0.0
+			n.held += dt
+			if n.held > 1.5 + n.id % 5:   # 各等不同的時間，不會兩台一起倒車
+				n.held = 0.0
+				n.back = 1.5
+		elif n.speed > 0.5:
+			n.held = 0.0
+		if n.back > 0.0:
+			n.back -= dt
+			n.speed = 0.0
+			var rear: Vector2 = n.pos - n.dir * (n.half.y + 0.3)
+			if n.s > 0.5 and not n.near.any(func(m): return _touch(rear, n.dir, Vector2(n.half.x, 0.3), m)):
+				n.s -= BACK_V * dt
 		n.s += n.speed * dt
 		if n.bay and not n.link:
 			_enter_bay(n, n.speed * dt)
@@ -618,6 +652,10 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		# 機車橫移要靠前進帶動，停著時只能慢慢挪
 		var rate := clampf(n.speed * 0.35, 0.3, 1.5) if n.scooter or _lane[n.lane].alley else SHIFT_SPEED
 		var to := move_toward(n.side, n.side0, rate * dt)
+		if to != n.side:
+			var beside: Vector2 = n.pos + Vector2(-n.dir.y, n.dir.x) * (to - n.side)
+			if n.near.any(func(m): return _touch(beside, n.dir, n.half, m) and not _touch(n.pos, n.dir, n.half, m)):
+				to = n.side
 		var tilt: float = clampf(atan2(to - n.side, n.speed * dt), -0.08, 0.08) if n.speed > 2.0 else 0.0
 		n.lean = move_toward(n.lean, tilt, 1.5 * dt)
 		n.side = to
@@ -742,6 +780,78 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			n.by_bus = other != null and _at_stop(other)
 			n.jam = other != null and (n.link or other.link or facing)   # 路口內互卡才算，紅燈前排隊不算
 	return want
+
+
+## 附近可能碰到的車與行人，每次重新看路時更新，每一步只檢查這些
+func _find_near(n: Dictionary, me: int, obs: Array) -> void:
+	n.near = []
+	n.near_peds = []
+	if not n.link and not _lane[n.lane].alley:   # 一般車道內跟車就會煞停，省下檢查
+		return
+	for j in obs.size():
+		var o: Array = obs[j]
+		if j == me or j == _player_obs or absf(o[3] - n.y) > LaneMap.LEVEL:
+			continue
+		var reach: float = n.half.y + o[1].y + 3.0 + n.speed * SCAN * 2.0
+		if n.pos.distance_squared_to(o[0]) > reach * reach:
+			continue
+		if o[2] != null:
+			n.near.append(o[2])
+		elif crowd and j - _player_obs - 1 < crowd.peds.size():
+			n.near_peds.append(crowd.peds[j - _player_obs - 1])
+
+
+static func _touch(pos: Vector2, dir: Vector2, half: Vector2, m: Dictionary) -> bool:
+	var far: float = half.x + half.y + m.half.x + m.half.y   # 大多數離得遠，先用距離排除
+	return pos.distance_squared_to(m.pos) < far * far and Geom.obb_overlap(pos, dir, half, m.pos, m.dir, m.half)
+
+
+## 行人往前半步會不會走進車子裡
+func in_the_way(p: Vector2, dir: Vector2) -> bool:
+	for n in npcs:
+		if n.pos.distance_squared_to(p) < 40.0 and n.y < LaneMap.LEVEL and Geom.obb_overlap(p + dir * 0.35, dir, Vector2(0.25, 0.2), n.pos, n.dir, n.half):
+			return true
+	return false
+
+
+## 這一步車頭會不會碰到別的車或行人。慢慢碰到只是停住，快的就是車禍。
+## 只看車頭那一條：側面被別人頂住的車還可以往前離開
+func _blocked(n: Dictionary, dt: float) -> bool:
+	if n.speed <= 0.0:
+		return false
+	var nose: Vector2 = n.pos + n.dir * (n.half.y - 0.2 + n.speed * dt)
+	var strip := Vector2(n.half.x * (0.7 if n.scooter else 0.9), 0.2)   # 並排的機車輕輕擦到不算
+	# 玩家的車：讓車頭先碰到 0.3m（main 靠重疊判定車禍），之後就擋住，不會開進車裡
+	if _player.has("half") and absf(_player.get("y", 0.0) - n.y) < LaneMap.LEVEL and _touch(nose - n.dir * 0.5, n.dir, strip, _player):
+		return true
+	var careful: bool = n.link or _lane[n.lane].alley   # 路口與巷弄會有人從旁邊切出來，快撞上就急煞
+	var stop: float = n.speed * n.speed / (2.0 * HARD_BRAKE) * 0.5 + 0.2
+	for m in n.near:
+		if not _touch(nose, n.dir, strip, m):
+			if careful and n.speed > 1.0:
+				var gap: Vector2 = nose + n.dir * stop - m.dir * m.speed * n.speed / HARD_BRAKE * 0.5   # 煞停途中對方也在移動
+				if _touch(gap, n.dir, Vector2(strip.x, stop), m):
+					n.want = 0.0
+			continue
+		var v: Vector2 = n.dir * n.speed - m.dir * m.speed
+		if v.dot(n.pos.direction_to(m.pos)) >= CRASH_V:
+			knock(m, v * 0.5, n.pos)
+			knock(n, v * -0.1 if not n.scooter else v * 0.2, m.pos)
+		return true
+	for p in n.near_peds:
+		if p.has("fall") or not Geom.obb_overlap(nose, n.dir, strip, p.pos, p.dir, Vector2(0.25, 0.2)):
+			continue
+		if n.speed >= CRASH_V:
+			crowd.knock(p, n.dir * n.speed)
+			knock(n, Vector2.ZERO, p.pos)
+		return true
+	return false
+
+
+## 玩家看不到 p（在後方或很遠）：車禍現場可以清走
+static func unseen(p: Vector2, player: Dictionary) -> bool:
+	var rel: Vector2 = p - player.pos
+	return rel.length() > 90.0 or rel.length() > 30.0 and rel.dot(player.dir) < 0.0
 
 
 ## 對方在 n 的 (右方, 前方) 幾公尺；同車道照沿路位置算，彎道上才不會算偏
@@ -1177,7 +1287,7 @@ func _draw() -> void:
 		var c: int = counts[n.kind]
 		if c >= k.mm.instance_count:
 			continue
-		var basis := _facing(n) * Basis(Vector3.BACK, n.roll)   # 倒地時繞車身縱軸翻倒
+		var basis := _facing(n) * Basis(Vector3.BACK, n.roll * n.get("tip", 1.0))   # 倒地時繞車身縱軸翻倒
 		var body := Transform3D(basis, Vector3(n.pos.x, n.y + 0.35 * sin(n.roll), n.pos.y))
 		MeshUtil.mm_put(k.buf, c, body, n.paint)
 		counts[n.kind] = c + 1
@@ -1232,11 +1342,18 @@ func hit(c: Vector2, f: Vector2, h: Vector2, y := 0.0) -> Dictionary:
 	return {}
 
 
-## 被玩家撞：停下並往撞擊方向滑出，機車會倒地
-func knock(n: Dictionary, push: Vector2) -> void:
+## 被撞：停下並往撞擊方向滑出；機車往 from 的另一側倒地，騎士摔離機車
+func knock(n: Dictionary, push: Vector2, from: Vector2) -> void:
+	if n.crashed:
+		return
 	n.crashed = true
 	n.speed = 0.0
 	n.slide = push * (0.9 if n.scooter else 0.3)
+	if n.scooter:
+		n.tip = Crowd.tip_side(n.pos, n.dir, from)
+		if crowd:
+			crowd.throw_rider(n.pos, n.dir, n.tip, push * 0.6, _kinds[n.kind].rider[0], _kinds[n.kind].rider[1], n.y)
+		n.kind = _kinds[n.kind].bare
 
 
 ## 誰的行車紀錄器拍得到 pos：優先找鏡頭前方 ±40°、50m 內最近的車，沒有就找 60m 內最近的車

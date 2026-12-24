@@ -289,6 +289,8 @@ func spawn(kind: String) -> void:
 		traffic = Traffic.new()
 		add_child(traffic)
 		traffic.setup(map, signals)
+		traffic.crowd = crowd
+		crowd.traffic = traffic
 		traffic.fill(Geom.v2(vehicle.global_position), vehicle.global_position.y)
 		engine.major_coming = traffic.major_coming
 	await _show_stage("準備駕駛視角", int(_progress.max_value))
@@ -398,11 +400,13 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") ->
 	var push := Geom.forward_of(cur.yaw) * absf(cur.speed)
 	vehicle.jolt(0.3 + absf(cur.speed) / 15.0)
 	if id != "river":   # 墜河是帶著車速衝下去
+		var from: Vector2 = car.pos if not car.is_empty() else Geom.v2(cur.pos) + Geom.forward_of(cur.yaw).orthogonal() * -0.1
+		_fall_off(cur, from, car.dir * car.speed * 0.3 if id == "struck" else push * 0.2)
 		vehicle.speed = 0.0
 	vehicle.input_enabled = false
 	var views := [{"type": "own", "label": "自己的行車紀錄器"}]
 	if not car.is_empty():
-		traffic.knock(car, push)
+		traffic.knock(car, push, Geom.v2(cur.pos))
 		views.append({"type": "npc", "id": car.id, "label": "對方（%s）的行車紀錄器" % traffic.name_of(car)})
 	elif traffic:
 		if not ped.is_empty():
@@ -414,12 +418,24 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") ->
 		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
 
 
+## 玩家騎機車出事：車倒向 from 的另一側，人摔出去。沒有行人的測試地圖維持原樣
+func _fall_off(cur: Dictionary, from: Vector2, push: Vector2) -> void:
+	if vehicle.kind != "scooter" or crowd == null:
+		return
+	var pos := Geom.v2(cur.pos)
+	var dir := Geom.forward_of(cur.yaw)
+	vehicle.tip = Crowd.tip_side(pos, dir, from)
+	vehicle.rider = crowd.throw_rider(pos, dir, vehicle.tip, push, VehicleVisuals.RIDER_SHIRT,
+		VehicleVisuals.RIDER_HELMET if cur.belt else Color.TRANSPARENT, cur.pos.y)
+
+
 ## 被後車追撞：記為車禍（後車未保持安全距離）；若是無故停在車道中，自己的驟停也另記一筆。
 ## 重播自己的後方行車紀錄器與後車的行車紀錄器。
 func _rear_ended(cur: Dictionary, me: Dictionary, rear: Dictionary) -> void:
 	_crash_t = cur.t
 	vehicle.jolt(0.3 + absf(rear.speed - cur.speed) / 15.0)
-	traffic.knock(rear, Vector2.ZERO)
+	traffic.knock(rear, Vector2.ZERO, me.pos)
+	_fall_off(cur, rear.pos, rear.dir * rear.speed * 0.3)
 	vehicle.speed = 0.0
 	vehicle.input_enabled = false
 	if not _stop_reason(me):

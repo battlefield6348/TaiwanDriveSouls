@@ -95,7 +95,7 @@ func _show(offset: float) -> void:
 		_world.crowd.show_snapshot(npc[1])
 	var v: Dictionary = f.veh
 	_ghost.global_position = v.pos
-	_ghost.rotation = Vector3(v.get("pitch", 0.0), v.yaw, 0)
+	_ghost.rotation = Vector3(v.get("pitch", 0.0), v.yaw, v.get("roll", 0.0))
 	_vis.apply(v)
 	_signals.override_clock = f.sig
 	var view: Dictionary = _views[_view]
@@ -103,7 +103,8 @@ func _show(offset: float) -> void:
 	_ghost.visible = not view.type.begins_with("own")   # 自己的行車紀錄器在車內，不畫自己的車身
 	match view.type:
 		"own":
-			_dashcam(Geom.v2(v.pos), v.yaw, v.pos.y + 1.25)
+			_dashcam(Geom.v2(v.pos), v.yaw, v.pos.y + 1.25 - 0.95 * absf(sin(v.get("roll", 0.0))))
+			_cam.rotation.z = v.get("roll", 0.0)   # 機車倒地，裝在車上的鏡頭跟著倒
 		"cam":
 			_speed_photo(view.cam, v)
 		"own_rear":   # 後鏡頭裝在後擋風玻璃，往後拍
