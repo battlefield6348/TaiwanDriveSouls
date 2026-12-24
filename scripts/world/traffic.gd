@@ -17,6 +17,9 @@ const THIN := 120.0
 const MODEL_NAMES := {"sedan": "轎車", "taxi": "計程車", "suv": "休旅車", "hatchback-sports": "小客車",
 	"suv-luxury": "休旅車", "van": "廂型車", "delivery": "貨車", "truck": "小貨車"}
 const CAR_MODELS := {"sedan": 3, "taxi": 3, "suv": 2, "hatchback-sports": 1, "suv-luxury": 1, "van": 1, "delivery": 1, "truck": 1}
+const TAXI := Color(1.0, 0.72, 0.05)
+const PAINTS := [Color(0.88, 0.88, 0.86), Color(0.88, 0.88, 0.86), Color(0.6, 0.62, 0.64), Color(0.6, 0.62, 0.64),   # 白、銀、灰、黑最多
+	Color(0.3, 0.32, 0.34), Color(0.3, 0.32, 0.34), Color(0.06, 0.06, 0.07), Color(0.06, 0.06, 0.07), Color(0.1, 0.2, 0.42), Color(0.55, 0.07, 0.07)]
 const SCOOTERS := [   # [車身, 上衣, 安全帽]
 	[Color(0.85, 0.85, 0.82), Color(0.25, 0.35, 0.6), Color(0.9, 0.9, 0.9)],
 	[Color(0.12, 0.12, 0.14), Color(0.75, 0.3, 0.25), Color(0.1, 0.1, 0.1)],
@@ -167,6 +170,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		_add_kind(mesh, Vector2(size.x / 2, size.z / 2), MAX_CARS, false)
 		_kinds[-1].axles = VehicleVisuals.car_axles(scene)
 		_kinds[-1].name = MODEL_NAMES[model]
+		_kinds[-1].paints = [TAXI] if model == "taxi" else PAINTS
 	for c in SCOOTERS:
 		_scooter_kinds.append(_kinds.size())
 		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
@@ -213,8 +217,8 @@ func _put_on(n: Dictionary, k: int) -> void:
 
 func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
 	var buf := PackedFloat32Array()
-	buf.resize(count * 12)
-	_kinds.append({"mm": MeshUtil.multimesh(self, mesh, count), "buf": buf, "half": half, "scooter": scooter})
+	buf.resize(count * (12 if scooter else 16))   # 汽車多存每台的烤漆顏色
+	_kinds.append({"mm": MeshUtil.multimesh(self, mesh, count, not scooter), "buf": buf, "half": half, "scooter": scooter})
 
 
 ## 一條車道到了終點能接哪些車道。每個去向只接一條：左轉接最左道、右轉接最右道、直行接同位置；
@@ -346,7 +350,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var side: float = minf(0.9, l.lim.y) if scooter else l.car_side
 	if weave:
 		side = randf_range(l.lim.x, l.lim.y)
-	var n := {"kind": kind, "scooter": scooter, "half": _kinds[kind].half, "side": side,
+	var n := {"kind": kind, "paint": null if scooter else _kinds[kind].paints.pick_random(), "scooter": scooter, "half": _kinds[kind].half, "side": side,
 		"lane": lane, "curve": l.ride if scooter else l.curve, "len": l.ride_len if scooter else l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
 		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
 		"go": false, "halt": 0.0, "two": 0, "bay": false, "spin": 0.0, "steer": 0.0,
@@ -1035,7 +1039,7 @@ func _draw() -> void:
 			continue
 		var basis := _facing(n) * Basis(Vector3.BACK, n.roll)   # 倒地時繞車身縱軸翻倒
 		var body := Transform3D(basis, Vector3(n.pos.x, n.y + 0.35 * sin(n.roll), n.pos.y))
-		MeshUtil.mm_put(k.buf, c, body)
+		MeshUtil.mm_put(k.buf, c, body, n.paint)
 		counts[n.kind] = c + 1
 		var t: int = 1 if n.scooter else 0
 		for a in k.axles:   # 與玩家車相同：先繞 y 轉向，再繞輪軸 x 滾動

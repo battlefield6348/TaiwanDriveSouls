@@ -116,7 +116,7 @@ static func car_axles(scene: PackedScene) -> Array:
 
 
 ## NPC 用：把 Kenney 車型（車身＋四輪）烘成單一網格，比例與玩家車相同，給 MultiMesh 一次畫完；
-## with_wheels 為 false 時不含輪子（輪子另外畫）
+## with_wheels 為 false 時不含輪子（輪子另外畫）。烤漆獨立成一面，顏色由 MultiMesh 逐車指定
 static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
 	var model: Node3D = scene.instantiate()
 	var st := SurfaceTool.new()
@@ -138,9 +138,30 @@ static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
 			st.append_from(n.mesh, i, turn * xf)
 			mat = n.mesh.surface_get_material(i)
 	model.free()
-	var mesh := st.commit()
-	mesh.surface_set_material(0, mat)
-	return wheels.finish(mesh)
+	var mesh := _split_paint(st.commit_to_arrays(), mat)
+	if with_wheels or scene == SEDAN:   # 沒有零件還呼叫 finish 會蓋掉車身的材質
+		wheels.finish(mesh)
+	return mesh
+
+
+## 把烤漆的三角形分到另一面。Kenney 色票由上往下分四列，車身烤漆都在第二列
+static func _split_paint(arr: Array, mat: Material) -> ArrayMesh:
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var rest := PackedInt32Array()
+	var paint := PackedInt32Array()
+	for i in range(0, idx.size(), 3):
+		var tri := idx.slice(i, i + 3)
+		if int((uv[tri[0]].y + uv[tri[1]].y + uv[tri[2]].y) / 3.0 * 4.0) == 1:
+			paint.append_array(tri)
+		else:
+			rest.append_array(tri)
+	var mesh := ArrayMesh.new()
+	for part in [[rest, mat], [paint, MeshUtil.vertex_color_mat()]]:
+		arr[Mesh.ARRAY_INDEX] = part[0]
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, part[1])
+	return mesh
 
 
 ## 玩家、重播與 NPC 共用車殼。只有 NPC 烘入固定車燈。

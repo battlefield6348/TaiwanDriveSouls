@@ -31,6 +31,7 @@ func _initialize() -> void:
 	test_mini_map()
 	test_quality()
 	test_city_map(BIG_MAP)
+	test_car_paint()
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
 	test_npc_signals(BIG_MAP)
@@ -1106,6 +1107,14 @@ func test_stop_reason(path: String) -> void:
 		check((t.npcs[0].lane == ban) == scooter, "%s換道到禁行機車車道" % ["機車不應" if scooter else "汽車應可"])
 	for x in [game.crowd, game.traffic, game.signals, game._loading, game._stage, game._progress, game]:
 		x.free()
+
+
+## NPC 車身要保留貼圖（車窗、保桿、車燈），烤漆另成一面、逐車上色
+func test_car_paint() -> void:
+	for model in Traffic.CAR_MODELS:
+		var mesh := VehicleVisuals.bake_car(load("res://assets/vehicles/%s.glb" % model), false)
+		check(mesh.surface_get_material(0).albedo_texture != null, "%s 的車身應有貼圖" % model)
+		check(mesh.surface_get_material(1).vertex_color_use_as_albedo and mesh.surface_get_array_len(1) > 0, "%s 的烤漆應能逐車上色" % model)
 
 
 func test_traffic(path: String) -> void:
