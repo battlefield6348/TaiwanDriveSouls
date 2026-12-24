@@ -7,7 +7,8 @@ extends Node3D
 const MAPS := ["res://maps/taiwan.json", "res://maps/test_intersection.json"]
 const TEST_MAP := 1   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
-const CRASHES := ["crash", "rear_end", "struck"]
+const CRASHES := ["crash", "rear_end", "struck", "hit_signal"]
+const POLE_BREAK := 20.0 / 3.6   # 撞上號誌桿的車速到這裡才算車禍（汽車會撞斷），更慢只是被擋下
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
 
 static var spawn_at := ""   # 指定出生點（"x,z" 或路名），空字串＝隨機；也可用網址 ?spawn= 或命令列 -- --spawn= 指定
@@ -292,6 +293,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 			var axle: float = k * vehicle.spec.wheelbase
 			if map.crosses_curb(Geom.v2(prev.pos) + Geom.forward_of(prev.yaw) * axle, Geom.v2(cur.pos) + Geom.forward_of(cur.yaw) * axle):
 				vehicle.jolt(0.15 + absf(cur.speed) / 40.0)
+	_check_pole(prev, cur)
 	var npc = null
 	if traffic:
 		_step_npcs(prev, cur)
@@ -314,6 +316,24 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	for v in violations:
 		if not v.has("clip") and cur.t >= v.t + StateRecorder.POST:
 			v.clip = recorder.clip_around(v.t)
+
+
+## 撞上號誌桿：慢速被擋下；快的結算為車禍，汽車會撞斷，機車只撞得斷細的行人號誌桿
+func _check_pole(prev: Dictionary, cur: Dictionary) -> void:
+	if _crash_t >= 0.0 or cur.pos.y > LaneMap.LEVEL or is_zero_approx(cur.speed):
+		return
+	var dir := Geom.forward_of(cur.yaw) * signf(cur.speed)
+	var i := signals.pole_hit(Geom.v2(cur.pos), dir, Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2))
+	if i < 0 or (signals.poles[i].pos - Geom.v2(cur.pos)).dot(dir) < 0.0:   # 正在離開桿子
+		return
+	if maxf(absf(prev.speed), absf(cur.speed)) < POLE_BREAK:   # 桿子後面就是房子時，這一步可能已經先被牆擋慢
+		vehicle.global_position = prev.pos
+		vehicle.speed = 0.0
+		vehicle.jolt(absf(cur.speed) / 10.0)
+		return
+	if vehicle.kind == "car" or signals.poles[i].thin:
+		signals.break_pole(i, dir)
+	_crash(cur, {}, {}, "hit_signal")
 
 
 func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
@@ -358,8 +378,9 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") ->
 	if not car.is_empty():
 		traffic.knock(car, push)
 		views.append({"type": "npc", "id": car.id, "label": "對方（%s）的行車紀錄器" % traffic.name_of(car)})
-	else:
-		crowd.knock(ped, push)
+	elif traffic:
+		if not ped.is_empty():
+			crowd.knock(ped, push)
 		var w := traffic.witness_for(Geom.v2(cur.pos), -1, [vehicle.get_rid()], cur.pos.y)
 		if not w.is_empty():
 			views.append(w)

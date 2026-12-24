@@ -249,11 +249,8 @@ static func _props(root: Node3D, data: Dictionary) -> void:
 				var x := Vector3(-hit[2].x, 0, -hit[2].y)   # 燈臂朝向車道
 				_put(lights, p, Transform3D(Basis(x, Vector3.UP, x.cross(Vector3.UP)), Vector3(p.x, 0, p.y)))
 				_post(walls, p)
-	for s in data.signals:
-		for h in s.heads:
-			_post(walls, Vector2(h.pole[0], h.pole[1]))
-	for g in data.get("signs", []) + data.get("flashers", []):
-		var at: Array = g.get("pole", g.get("pos"))
+	for g in data.get("signs", []):   # 號誌桿撞得斷，碰撞由 SignalSystem.pole_hit 判定
+		var at: Array = g.pos
 		if at.size() == 2:   # 橋上、山路的標誌在護欄外，撞不到
 			_post(walls, Vector2(at[0], at[1]))
 	var g: Array = data.ground   # 地圖邊界

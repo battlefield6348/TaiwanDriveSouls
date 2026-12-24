@@ -63,5 +63,39 @@ func _initialize() -> void:
 		visual.apply(snap)
 		check(visual._helmet.visible == belt, "重播騎士應依紀錄顯示安全帽")
 	ghost.free()
+	main.free()
+	await _hit_pole("car", 2.0)
+	await _hit_pole("car", 12.0)
+	await _hit_pole("scooter", 12.0)
 	print("smoke done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
+
+
+## 開車撞號誌桿：慢速只被擋下；快的 5 秒後結算，汽車會撞斷
+func _hit_pole(kind: String, speed: float) -> void:
+	var main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await main.menu_ready
+	main.spawn(kind)
+	await main.driving_ready
+	var v: Vehicle = main.vehicle
+	v.controls.engine_on = true
+	v.controls.parked = false
+	var i: int = main.signals.poles.find_custom(func(p): return not p.thin)
+	var pole: Vector2 = main.signals.poles[i].pos
+	var dir := Vector2.LEFT   # 從人行道內側開向桿子；路面那一側有行道樹擋著
+	var from := pole - dir * 5.0
+	v.rotation.y = atan2(-dir.x, -dir.y)
+	v.global_position = Vector3(from.x, 0, from.y)
+	for k in 420:
+		if main._crash_t < 0.0:
+			v.speed = speed
+		await physics_frame
+		if main._ended:
+			break
+	var ids: Array = main.violations.map(func(x): return x.id)
+	var what := "%s以 %d m/s 撞號誌桿" % [kind, speed]
+	check(main._ended == (speed > 6.0) and ("hit_signal" in ids) == main._ended, "%s：結算 %s、得到 %s" % [what, main._ended, ids])
+	check(main.signals.poles[i].down == (kind == "car" and speed > 6.0), "%s：桿子倒下 %s" % [what, main.signals.poles[i].down])
+	check((pole - Geom.v2(v.global_position)).dot(dir) > 0.0, "%s 不應穿過去" % what)
+	main.free()

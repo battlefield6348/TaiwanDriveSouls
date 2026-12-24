@@ -32,6 +32,7 @@ func _initialize() -> void:
 	test_quality()
 	test_city_map(BIG_MAP)
 	test_player_after_junction("res://maps/taiwan.json")
+	test_poles("res://maps/taiwan.json")
 	test_buses("res://maps/taiwan.json")
 	test_areas("res://maps/taiwan.json")
 	test_car_paint()
@@ -1094,6 +1095,42 @@ func test_player_after_junction(path: String) -> void:
 					break
 	check(tried > 50 and hit == 0, "停在路口出口的玩家不應被撞（%d 次中撞到 %d 次）" % [tried, hit])
 	t.free()
+	sig.free()
+
+
+## 撞斷號誌桿：車身碰得到、往撞擊方向倒下、其他桿子不受影響；重播倒回撞擊前要是直立的
+func test_poles(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	root.add_child(sig)
+	sig.setup(m.data.signals, m.data.get("crosswalks", []), m.data.get("flashers", []))
+	check(sig.poles.size() > 1000, "車用、行人與閃光號誌都要有桿子（%d 支）" % sig.poles.size())
+	for thin in [false, true]:
+		var i := sig.poles.find_custom(func(p): return p.thin == thin and not p.nodes.is_empty())
+		var p: Dictionary = sig.poles[i]
+		var dir := Vector2(0.6, 0.8)
+		check(sig.pole_hit(p.pos - dir * 6.0, dir, Vector2(0.9, 2.25)) != i, "離桿子 6m 不應碰到")
+		check(sig.pole_hit(p.pos - dir * 2.0, dir, Vector2(0.9, 2.25)) >= 0, "車頭壓到桿子應碰到")
+		var before := {}
+		for st in p.parts:
+			before[st] = sig._mesh_of[st].mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		sig.clock = 100.0
+		sig.break_pole(i, dir)
+		for st in p.parts:
+			var after: PackedVector3Array = sig._mesh_of[st].mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+			var from: int = p.parts[st][0]
+			var n: int = p.parts[st][1]
+			for k in range(from, from + n):   # 記下的頂點範圍真的是這支桿子（懸臂最長約 15m）
+				check(Vector2(before[st][k].x, before[st][k].z).distance_to(p.pos) < 16.0, "拿錯頂點") if k % 36 == 0 else null
+			check(before[st].slice(0, from) == after.slice(0, from) and before[st].slice(from + n) == after.slice(from + n), "其他桿子不應改變")
+		var f: Dictionary = sig._fallen[-1]
+		for c in [[99.0, false], [110.0, true]]:
+			sig.override_clock = c[0]
+			sig._pose_fallen()
+			var top: Vector3 = f.pivot.basis * Vector3(0, 6, 0)
+			check((top.y < 1.0) == c[1] and (Vector2(top.x, top.z).dot(dir) > 5.0) == c[1], "時鐘 %d 時桿子應%s（頂端 %s）" % [c[0], "倒下" if c[1] else "直立", top])
+		sig.override_clock = null
+		check(sig.pole_hit(p.pos, dir, Vector2(0.01, 0.01)) != i, "倒下的桿子不應再碰到")
 	sig.free()
 
 
