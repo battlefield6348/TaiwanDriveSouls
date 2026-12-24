@@ -111,19 +111,6 @@ static func add_ground_tri(st: SurfaceTool, a: Vector2, b: Vector2, c: Vector2, 
 		st.add_vertex(Vector3(p.x, y, p.y))
 
 
-static func solid_box(parent: Node, size: Vector3, pos: Vector3, color: Color) -> StaticBody3D:
-	var body := StaticBody3D.new()
-	body.position = pos
-	parent.add_child(body)
-	box(body, size, Vector3.ZERO, color)
-	var cs := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = size
-	cs.shape = shape
-	body.add_child(cs)
-	return body
-
-
 ## 大量同款物件（NPC）用：建立 MultiMesh，資料由呼叫端自己維護的 buffer 一次上傳
 static func multimesh(parent: Node3D, mesh: Mesh, count: int, colors := false) -> MultiMesh:
 	var mm := MultiMesh.new()

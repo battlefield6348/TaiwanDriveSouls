@@ -7,7 +7,7 @@ extends Node3D
 const MAPS := ["res://maps/taiwan.json", "res://maps/test_intersection.json"]
 const TEST_MAP := 1   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
-const CRASHES := ["crash", "rear_end", "struck", "hit_signal"]
+const CRASHES := ["crash", "rear_end", "struck", "hit_signal", "river"]
 const POLE_BREAK := 20.0 / 3.6   # 撞上號誌桿的車速到這裡才算車禍（汽車會撞斷），更慢只是被擋下
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
 
@@ -320,6 +320,8 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 			if map.crosses_curb(Geom.v2(prev.pos) + Geom.forward_of(prev.yaw) * axle, Geom.v2(cur.pos) + Geom.forward_of(cur.yaw) * axle):
 				vehicle.jolt(0.15 + absf(cur.speed) / 40.0)
 	_check_pole(prev, cur)
+	if _crash_t < 0.0 and cur.pos.y < -0.5:
+		_crash(cur, {}, {}, "river")
 	var npc = null
 	if traffic:
 		_step_npcs(prev, cur)
@@ -395,7 +397,8 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") ->
 	_crash_t = cur.t
 	var push := Geom.forward_of(cur.yaw) * absf(cur.speed)
 	vehicle.jolt(0.3 + absf(cur.speed) / 15.0)
-	vehicle.speed = 0.0
+	if id != "river":   # 墜河是帶著車速衝下去
+		vehicle.speed = 0.0
 	vehicle.input_enabled = false
 	var views := [{"type": "own", "label": "自己的行車紀錄器"}]
 	if not car.is_empty():

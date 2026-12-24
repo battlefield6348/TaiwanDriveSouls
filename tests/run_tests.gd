@@ -50,6 +50,7 @@ func _initialize() -> void:
 	test_gas()
 	test_wheel_gauge()
 	test_alleys()
+	test_river()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -441,6 +442,22 @@ func test_speed_cams() -> void:
 func test_wheel_gauge() -> void:
 	for c in [[0.0, "回正"], [0.3, "左 17°"], [-0.3, "右 17°"], [0.001, "回正"]]:
 		check(WheelGauge.text_of(c[0]) == c[1], "%s 應顯示 %s" % c)
+
+
+## 河道會讓車掉下去；橋上與岸上不會，高架國道下方有河也不受影響
+func test_river() -> void:
+	var m := LaneMap.load_json(BIG_MAP)
+	var mid := Vector2(-270, 450)
+	check(m.height_at(mid, 0.0) < -4.0, "河面上沒有路，應掉到水面（得到 %s）" % m.height_at(mid, 0.0))
+	check(m.height_at(mid + Vector2(0, 60), 0.0) == 0.0, "岸上應是平地")
+	check(m.height_at(mid, 10.0) == 10.0, "高處不受河道影響")
+	var over := 0
+	for l in m.lanes:
+		if l.ys.is_empty():
+			var c := m._curve(l)
+			for k in int(c.get_baked_length() / 5.0):
+				over += int(m.height_at(c.sample_baked(k * 5.0), 0.0) < 0.0)
+	check(over == 0, "平地道路過河處都應在橋上（%d 點會掉下去）" % over)
 
 
 ## 油門：越快加速越慢，仍開得到極速

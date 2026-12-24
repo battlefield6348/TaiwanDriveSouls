@@ -68,6 +68,8 @@ func _initialize() -> void:
 	await _hit_pole("car", 2.0)
 	await _hit_pole("car", 12.0)
 	await _hit_pole("scooter", 12.0)
+	await _river(12.0)
+	await _river(1.5)
 	print("smoke done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -87,6 +89,33 @@ func _restart(main) -> void:
 	check(main.vehicle.kind == "scooter" and main.vehicle.cam.current and not main._ended, "重新開始後可以再開一局")
 	check(main.get_child_count() <= world, "上一局的東西應清乾淨")
 	await main.get_tree().process_frame   # 訊號發完才能釋放場景
+
+
+## 從河岸矮牆內側往河中心開：應落水並結算
+func _river(speed: float) -> void:
+	load("res://scripts/main.gd").map_index = 0
+	var main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await main.menu_ready
+	main.spawn("car")
+	await main.driving_ready
+	var v: Vehicle = main.vehicle
+	var r: Dictionary = main.map.data.river[0]
+	var i: int = r.pts.find_custom(func(p): return absf(p[0] + 270.0) < 0.1)
+	var mid := Vector2(r.pts[i][0], r.pts[i][1])
+	var dir := mid.direction_to(Vector2(r.pts[i + 1][0], r.pts[i + 1][1])).orthogonal()
+	var from := mid - dir * 29.0
+	v.rotation.y = atan2(-dir.x, -dir.y)
+	v.global_position = Vector3(from.x, 0, from.y)
+	for k in 900:
+		if main._crash_t < 0.0:
+			v.speed = speed
+		await physics_frame
+		if main._ended:
+			break
+	var ids: Array = main.violations.map(func(x): return x.id)
+	check(main._ended and "river" in ids and v.global_position.y < -4.0 and v.stopped(), "以 %s m/s 開進河裡應落水停住：結算 %s、得到 %s、高度 %s" % [speed, main._ended, ids, v.global_position])
+	main.free()
 
 
 ## 開車撞號誌桿：慢速只被擋下；快的 5 秒後結算，汽車會撞斷

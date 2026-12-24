@@ -31,9 +31,7 @@ const MAX_PIECE := 25.0   # 長線段切短，才不會整段落在遠處的塊�
 static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	await progress.call("鋪設道路", 2)
 	var g: Array = m.data.ground
-	var body := MeshUtil.solid_box(root, Vector3(g[2] - g[0], 1, g[3] - g[1]), Vector3((g[0] + g[2]) / 2, -0.5, (g[1] + g[3]) / 2), SIDEWALK)
-	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以畫面改用細分過的平面
-	body.get_child(0).queue_free()
+	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以用細分過的平面
 	if m.data.has("paving"):   # 市區（外環路以內）是水泥地，以外是草地；河道的地方挖空。地磚只鋪在幹道旁（_curbs）
 		var holes := _river_holes(m.data)
 		_ground(root, g, -0.015, _asphalt_mat(CONCRETE), holes, Geom.to_pts(m.data.paving))

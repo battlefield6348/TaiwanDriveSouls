@@ -41,6 +41,7 @@ var _shake := 0.0           # 目前震動強度 0～1
 var clock := 0.0
 var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
 var _brake_light := false
+var _fall := 0.0   # 墜河時的下墜速度
 var _rev_armed := false
 var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底）
 var _mirrors: Array = []   # {vp, cam, marker}
@@ -253,6 +254,14 @@ func _follow_ground(dt: float) -> void:
 	var y: float = height_at.call(p, global_position.y)
 	var axle: Vector2 = Geom.forward_of(rotation.y) * spec.wheelbase / 2
 	var rise: float = height_at.call(p + axle, y) - height_at.call(p - axle, y)
+	if y < 0.0 and y < global_position.y - 0.001:   # 路面不會低於 0，只有河道：往下掉，不是貼著走
+		_fall += 9.8 * dt
+		speed = maxf(absf(speed) + 5.0 * dt, 3.0) * (-1.0 if speed < 0.0 else 1.0)   # 沿護岸滑下去，不會停在半路
+		y = maxf(y, global_position.y - _fall * dt)
+	elif y < 0.0:   # 落水後很快停住
+		jolt(_fall / 10.0)
+		_fall = 0.0
+		speed *= exp(-3.0 * dt)
 	global_position.y = y
 	rotation.x = lerpf(rotation.x, atan2(rise, spec.wheelbase), minf(1.0, dt * 10.0))
 

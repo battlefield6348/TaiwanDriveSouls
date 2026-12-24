@@ -8,6 +8,7 @@ const SPAWN_S := 12.0       # 出生點離車道起點多遠
 const SPAWN_CLEAR := 40.0   # 出生點前方要有這麼長的直路
 const STOP_ROOM := 100.0    # 這麼長的路段才設公車站，停車時不會堵到路口
 const STEP_UP := 2.5        # 找路面時，與目前高度最多差多少
+const FLOAT := 0.6          # 掉進河裡的車，輪底在水面下多深
 
 var data: Dictionary
 var lines: Array = []       # {id, pts: PackedVector2Array, style, dashed_side}
@@ -22,6 +23,8 @@ var bus_stops: Array = []   # 市區幹道最外側車道的公車站牌 {lane: 
 var _islands: Array = []    # 分隔島：[外接方框, 外緣]
 var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高]（那一格內的高度範圍）
 var _surfaces := {}         # Vector2i -> [[a, b, 高度 a, 高度 b, 左半寬, 右半寬]]，只收有高度的路面（橋面、山路）
+var _river := {}            # Vector2i -> [[a, b, 水面高 a, 水面高 b, 水面半寬]]，只收平地的河道
+var _bridges: Array = []    # 平地跨河的橋：[中心線, 半寬]
 
 
 static func load_json(path: String) -> LaneMap:
@@ -77,6 +80,7 @@ static func load_json(path: String) -> LaneMap:
 			m._islands.append([box, pts])
 	for r in parsed.roads + parsed.get("decks", []):
 		m._add_surface(r)
+	m._add_river()
 	m._place_cams(parsed.lanes)
 	return m
 
@@ -221,6 +225,41 @@ func _index(kind: String, i: int, pts: PackedVector2Array, ys := PackedFloat32Ar
 					bucket[-1][2] = maxf(bucket[-1][2], y1)
 
 
+func _add_river() -> void:
+	for r in data.get("river", []).slice(0, 1):
+		var pts := Geom.to_pts(r.pts)
+		var pad: Vector2 = Vector2.ONE * (float(r.w.max()) + Landscape.BANK)
+		for k in pts.size() - 1:
+			if r.pts[k + 1][2] > 0.0:   # 山區的溪谷有護欄擋著
+				continue
+			var lo := _cell(pts[k].min(pts[k + 1]) - pad)
+			var hi := _cell(pts[k].max(pts[k + 1]) + pad)
+			for x in range(lo.x, hi.x + 1):
+				for y in range(lo.y, hi.y + 1):
+					_river.get_or_add(Vector2i(x, y), []).append([pts[k], pts[k + 1], r.pts[k][2], r.pts[k + 1][2], float(r.w[k])])
+	for b in data.get("bridges", []):
+		if b.pts[0].size() < 3 or b.pts[0][2] == 0.0:
+			_bridges.append([Geom.to_pts(b.pts), maxf(b.wl, b.wr)])
+
+
+## 平地河道裡車子會落到的高度（護岸斜面或浮在水面）；不在河裡或在橋上就是 0
+func _river_y(p: Vector2, near_y: float) -> float:
+	var near := []
+	var best_d := INF
+	for s in _river.get(_cell(p), []):
+		var d := Geometry2D.get_closest_point_to_segment(p, s[0], s[1]).distance_to(p)
+		if d < best_d:
+			best_d = d
+			near = s
+	if near.is_empty() or best_d >= near[4] + Landscape.BANK:
+		return 0.0
+	if near_y > -0.5 and _bridges.any(func(b): return Geom.dist_to_polyline(b[0], p) < b[1]):
+		return 0.0
+	var t := clampf((p - near[0]).dot(near[1] - near[0]) / near[0].distance_squared_to(near[1]), 0.0, 1.0)
+	var float_y := minf(lerpf(near[2], near[3], t) - FLOAT, 0.0)
+	return float_y * minf((near[4] + Landscape.BANK - best_d) / Landscape.BANK, 1.0)
+
+
 func _add_surface(r: Dictionary) -> void:
 	var ys := Geom.to_ys(r.pts)
 	if ys.is_empty():
@@ -254,6 +293,8 @@ func height_at(p: Vector2, near_y: float) -> float:
 		if absf(y - near_y) < STEP_UP and off.length() < best_d:
 			best = y
 			best_d = off.length()
+	if best_d == INF and near_y < STEP_UP:
+		best = _river_y(p, near_y)
 	if best == 0.0:   # 分隔島的島面比路面高
 		for i in _islands:
 			if i[0].has_point(p) and Geometry2D.is_point_in_polygon(p, i[1]):
