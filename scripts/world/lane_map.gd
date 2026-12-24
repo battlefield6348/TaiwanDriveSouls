@@ -113,14 +113,17 @@ func _place_cams(raw: Array) -> void:
 		var here := _beside(i, s, side)
 		if speed_cams.any(func(o): return o.pos.distance_to(here.pos) < CAM_GAP):
 			continue
-		var back := _upstream(i, s - CAM_SIGN[highway])
+		var back := _upstream(raw, i, s - CAM_SIGN[highway])
 		if back.is_empty():
+			continue
+		var ahead := _beside(back[0], back[1], side)
+		if in_lane(here.pos, here.y) or in_lane(ahead.pos, ahead.y):   # 匝道、路口加寬的車道會佔到路邊
 			continue
 		var shot := _beside(i, s + CAM_SHOT, side)
 		var right := Vector2(-shot.dir.y, shot.dir.x)
 		here.merge({"kind": "police" if speed_cams.size() % 3 == 2 and not highway else "fixed", "limit": lanes[i].limit, "road": String(raw[i].get("road", "")),
 			"a": shot.pos, "b": shot.pos - right * (side + 1.8 + (lanes[i].n - 1) * 3.6 + (2.2 if lanes[i].part != "" else 0.0)),
-			"sign": _beside(back[0], back[1], side)})
+			"sign": ahead})
 		speed_cams.append(here)
 
 
@@ -131,8 +134,13 @@ func _beside(i: int, s: float, side: float) -> Dictionary:
 	return {"pos": Geom.v2(at.pos) + Vector2(-d.y, d.x) * side, "y": at.pos.y, "dir": d}
 
 
+## p 是不是在車道上（同一層）；立在路邊的東西不能佔到車道
+func in_lane(p: Vector2, y: float) -> bool:
+	return near("lanes", p, p, y).any(func(l): return Geom.dist_to_polyline(l.center, p) < 2.0)
+
+
 ## 車道 i 上 s 公尺處；s 是負的就沿同一條路往回找，回傳 [車道, 位置]，路太短回傳空陣列
-func _upstream(i: int, s: float) -> Array:
+func _upstream(raw: Array, i: int, s: float) -> Array:
 	while s < 5.0:
 		var from: Vector2 = lanes[i].center[0]
 		var d: Vector2 = from.direction_to(lanes[i].center[1])
@@ -141,7 +149,7 @@ func _upstream(i: int, s: float) -> Array:
 		for j in lanes.size():
 			var c: PackedVector2Array = lanes[j].center
 			var gap := c[-1].distance_to(from)
-			if j != i and gap < near and lanes[j].hw == lanes[i].hw and c[-2].direction_to(c[-1]).dot(d) > 0.9 and (gap < 1.0 or c[-1].direction_to(from).dot(d) > 0.9):
+			if j != i and raw[j].i == raw[j].n - 1 and gap < near and lanes[j].hw == lanes[i].hw and c[-2].direction_to(c[-1]).dot(d) > 0.9 and (gap < 1.0 or c[-1].direction_to(from).dot(d) > 0.9):
 				best = j
 				near = gap
 		if best < 0:

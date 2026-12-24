@@ -441,6 +441,7 @@ func test_speed_cams() -> void:
 	var big := LaneMap.load_json("res://maps/taiwan.json")
 	check(big.speed_cams.size() >= 15 and big.speed_cams.any(func(c): return c.kind == "police") and big.speed_cams.any(func(c): return c.y > 5.0), "市區、國道都有測速點，也有警察的測速儀，共 %d 處" % big.speed_cams.size())
 	for c in big.speed_cams:
+		check(not big.in_lane(c.pos, c.y) and not big.in_lane(c.sign.pos, c.sign.y), "測速照相與標誌不能插在車道上：%s %s %s" % [c.road, c.pos, c.sign.pos])
 		var d: float = c.pos.distance_to(c.sign.pos)
 		check((c.pos - c.sign.pos).dot(c.dir) > 0.0 and (d > 85.0 and d < 310.0 if c.limit < 90.0 else d > 290.0 and d < 1000.0), "測速標誌應在前方，距離 %.0f" % d)
 
