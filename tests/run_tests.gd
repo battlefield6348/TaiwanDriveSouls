@@ -34,6 +34,7 @@ func _initialize() -> void:
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
 	test_npc_signals(BIG_MAP)
+	test_filtering(BIG_MAP)
 	test_crash_kind()
 	test_slow_lanes(BIG_MAP)
 	test_stop_reason(BIG_MAP)
@@ -884,6 +885,66 @@ func test_npc_signals(path: String) -> void:
 	sig.free()
 
 
+## 紅燈排隊：汽車車頭停在停等區後，愛鑽的機車從車縫鑽到停等區，途中不碰到任何車（含停著的玩家）
+func test_filtering(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var lane := -1
+	for i in t._lane.size():
+		var l: Dictionary = t._lane[i]
+		if l.n >= 2 and l.i == l.n - 1 and l.part == "" and l.front != l.end and l.len > 90.0 and l.start.distance_to(l.end) > l.len - 0.5 and not t._lane[t._by_slot["%s:%d" % [l.key, l.i - 1]]].no_scooter:
+			lane = i
+			break
+	check(lane >= 0, "應找得到有停等區的直線多車道")
+	var l: Dictionary = t._lane[lane]
+	var inner: int = t._beside(l, -1)
+	for try in 5:
+		t.npcs.clear()
+		for k in 3:
+			t._spawn(lane, l.len - 4.0 - k * 9.0, false)
+			t._spawn(inner, t._lane[inner].len - 4.0 - k * 9.0, false)
+		for n in t.npcs:
+			n.wander = INF
+			n.bay = false
+		t._lane[inner].bay = -1
+		var me := {"pos": l.curve.sample_baked(l.len - 33.0), "dir": l.end_dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
+		for k in 5:
+			t._spawn(lane if k % 2 == 0 else inner, l.len - 45.0 - k * 5.0, true)
+		var keep: Array = t.npcs.duplicate()
+		for n in keep:
+			if n.scooter:
+				n.weave = true
+				n.wander = INF
+			else:
+				n.speed = 0.0
+		var hits := 0
+		while sig.state(l.group) == "R":   # 轉到剛變紅的那一刻
+			sig.clock += 0.5
+		while sig.state(l.group) != "R":
+			sig.clock += 0.5
+		var red := sig.clock   # 時鐘停在紅燈，讓所有機車有時間鑽到前面
+		for f in 1500:
+			sig.clock = red
+			t.step(1.0 / 60, me, PackedVector2Array())
+			t.npcs = keep.duplicate()
+			if f % 6 == 0:
+				for a in keep.size():
+					hits += int(keep[a].scooter and Geom.obb_overlap(keep[a].pos, keep[a].dir, keep[a].half, me.pos, me.dir, me.half))
+					for b in range(a + 1, keep.size()):
+						hits += int(Geom.obb_overlap(keep[a].pos, keep[a].dir, keep[a].half, keep[b].pos, keep[b].dir, keep[b].half))
+		var over := keep.filter(func(n): return not n.scooter and (n.pos - l.end).dot(l.end_dir) + n.half.y > 0.05).size()
+		var front := keep.filter(func(n): return n.scooter and (n.pos - l.end).dot(l.end_dir) > 0.0).size()
+		check(over == 0, "汽車車頭不應壓進停等區（%d 台）" % over)
+		check(front >= 3, "機車應鑽到停等區（%d／5 台）" % front)
+		check(hits == 0, "鑽車縫不應碰到其他車（%d 次）" % hits)
+	t.free()
+	sig.free()
+
+
 ## 只有同方向、從車尾撞上才是追撞；對撞、側撞、擦撞、玩家倒車、玩家撞前車都不是
 func test_crash_kind() -> void:
 	var half := Vector2(0.9, 2.25)
@@ -1000,6 +1061,7 @@ func test_stop_reason(path: String) -> void:
 
 
 func test_traffic(path: String) -> void:
+	seed(1)   # 車流是隨機的，固定種子失敗時才能重現
 	var m := LaneMap.load_json(path)
 	var sig := SignalSystem.new()
 	sig.setup(m.data.signals)
