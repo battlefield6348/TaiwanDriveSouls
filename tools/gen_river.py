@@ -58,7 +58,7 @@ def build(m, edges, net, paved):
     m["river"] = [{"pts": [[*r2(p), round(y, 2)] for p, y, _ in line], "w": [round(w, 1) for *_, w in line]} for line in net.water]
     flat = [p for p, y, _ in net.water[0] if y <= FLAT_Y]
     # 平地的橋：道路在河岸線之間的那一段
-    spans = []   # (中心線, 左半寬, 右半寬)
+    spans = []   # (中心線, 左半寬, 右半寬, 橋欄離橫向道路至少多遠)
     for e, r in zip(edges, m["roads"]):
         if e["kind"] == "mountain":
             continue
@@ -74,7 +74,7 @@ def build(m, edges, net, paved):
                 walk = 0.45 if e["kind"] else WALK
                 seg = cut(pts, max(0, run - 3), min(L, k + 3))
                 m["bridges"].append({"pts": [r2(p) for p in seg], "wl": round(r["wl"] + walk, 2), "wr": round(r["wr"] + walk, 2), "walk": walk})
-                spans.append((seg, r["wl"] + walk, r["wr"] + walk))
+                spans.append((seg, r["wl"] + walk, r["wr"] + walk, min(1.0, walk - 0.1)))
                 run = None
     # 橋欄與河岸矮牆
     flat3 = lambda pts: [[*r2(p), 0.0] for p in pts]
@@ -90,11 +90,11 @@ def build(m, edges, net, paved):
             if len(keep) > 2:
                 m["barriers"].append({"pts": flat3(keep[:-1:4] + [keep[-1]])})
             keep = []
-    for seg, wl, wr in spans:   # 橋頭緊接路口時，橋欄不伸進橫向道路
+    for seg, wl, wr, gap in spans:   # 橋頭緊接路口時，橋欄不伸進橫向道路
         for side in (-wl, wr):
-            wall(offset(seg, side), lambda p: any(paved.dist_in(add(p, q)) > 0 for q in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))))
+            wall(offset(seg, side), lambda p: any(paved.dist_in(add(p, q)) > 0 for q in ((0, 0), (gap, 0), (-gap, 0), (0, gap), (0, -gap))))
     for side in (-1, 1):
-        wall(offset(flat, side * (EDGE + 0.4)), lambda p: any(gen_streets.near_line(p, seg) < max(wl, wr) + 0.1 for seg, wl, wr in spans))
+        wall(offset(flat, side * (EDGE + 0.4)), lambda p: any(gen_streets.near_line(p, seg) < max(wl, wr) + 0.1 for seg, wl, wr, _ in spans))
     # 橋上沒有水溝也不種樹：路緣在河岸線切開
     curbs = []
     for c in m["curbs"]:
