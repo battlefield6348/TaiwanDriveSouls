@@ -52,6 +52,9 @@ const SIGNAL_P := {false: 0.8, true: 0.5}   # 會打方向燈的比例（汽車�
 const SIGNAL_DIST := 30.0  # 路口前多遠開始打方向燈
 const WEAVE_P := 0.8       # 愛鑽車縫的機車比例
 const FICKLE_P := 0.3      # 會沒事換車道的汽車比例
+const RUSH_P := {false: 0.3, true: 0.5}   # 看到黃燈會搶快的比例（汽車、機車）；只搶變紅前過得去的，不闖紅燈
+const RUSH := 1.15         # 搶黃燈時比平常快幾成
+const BIKE_ACCEL := 1.4    # 機車起步比汽車快，綠燈一亮先衝出去
 const ELBOW := 0.1        # 機車鑽車縫時和其他車留的空隙
 const PLAYER_ELBOW := 0.3  # 和玩家至少留這麼多，不主動貼上來
 const SQUEEZE_LOOK := 25.0 # 機車往前看多遠找車縫
@@ -352,7 +355,7 @@ func _spawn(lane: int, s: float, scooter: bool) -> void:
 		"side0": side, "weave": weave, "habit": side, "drift": 0.0, "squeeze": INF, "slot": 0,   # side0：想靠的位置；habit：平常習慣的位置
 		"wander": randf_range(3.0, 12.0) if weave else (randf_range(8.0, 40.0) if not scooter and randf() < FICKLE_P else INF),   # 幾秒後沒事換車道
 		"tailgate": not scooter and randf() < TAILGATE, "by_player": false,
-		"signals": randf() < SIGNAL_P[scooter], "annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
+		"rush": randf() < RUSH_P[scooter], "signals": randf() < SIGNAL_P[scooter], "annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
 		"merge": 0, "mix": -1.0, "mix_from": 0.0, "lean": 0.0}   # merge：想穿過分隔島開口的方向；mix：已橫移的距離，-1＝沒有在橫移
 	_next_id += 1
 	_choose(n)
@@ -466,7 +469,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		else:
 			n.wait = 0.0
 		if n.speed < n.want:
-			n.speed = minf(n.want, n.speed + ACCEL * dt)
+			n.speed = minf(n.want, n.speed + ACCEL * (BIKE_ACCEL if n.scooter else 1.0) * dt)
 		else:
 			n.speed = maxf(n.want, n.speed - HARD_BRAKE * dt)
 		n.s += n.speed * dt
@@ -523,8 +526,11 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 		var group: String = _lane[n.lane].group
 		if group != "":
 			var st := _signals.state(group)
-			# 黃燈：煞得住就停，太近就過
-			if st == "R" or (st == "Y" and left > n.speed * n.speed / (2.0 * BRAKE) + 2.0):
+			# 黃燈：煞得住就停，要急煞才停得下來就過
+			var rush: bool = st == "Y" and n.rush and left + 1.0 < n.speed * _signals.phase_left(group)
+			if rush and want == n.vmax:
+				want *= RUSH
+			if st == "R" or (st == "Y" and not rush and left > n.speed * n.speed / (1.5 * HARD_BRAKE) + n.half.y):
 				want = minf(want, _stop_speed(left - n.half.y - 0.3))   # 車頭停在停止線後
 		want = minf(want, _yield_speed(n, me, obs, left))
 	if n.mix >= 0.0:

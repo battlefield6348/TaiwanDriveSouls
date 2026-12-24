@@ -98,6 +98,20 @@ func _phase(group: String, crossing_time: float) -> String:
 	return "R"
 
 
+## 目前這個時相還剩幾秒
+func phase_left(group: String) -> float:
+	var g = _groups.get(group)
+	if g == null:
+		return INF
+	var s: Dictionary = _sig[g[0]]
+	var t := fposmod(now() + s.offset, s.total)
+	for c in s.cycle:
+		if t < c.t:
+			return c.t - t
+		t -= c.t
+	return 0.0
+
+
 ## 目前燈號與「離下一次改變顏色還有幾秒」（紅燈算到綠燈亮、綠燈算到綠燈結束），給倒數計時顯示器用
 func countdown(group: String) -> Array:
 	var g = _groups.get(group)

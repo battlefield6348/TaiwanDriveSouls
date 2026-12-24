@@ -35,6 +35,7 @@ func _initialize() -> void:
 	test_rear_traffic(BIG_MAP)
 	test_npc_signals(BIG_MAP)
 	test_filtering(BIG_MAP)
+	test_rush_yellow(BIG_MAP)
 	test_crash_kind()
 	test_slow_lanes(BIG_MAP)
 	test_stop_reason(BIG_MAP)
@@ -941,6 +942,53 @@ func test_filtering(path: String) -> void:
 		check(over == 0, "汽車車頭不應壓進停等區（%d 台）" % over)
 		check(front >= 3, "機車應鑽到停等區（%d／5 台）" % front)
 		check(hits == 0, "鑽車縫不應碰到其他車（%d 次）" % hits)
+	t.free()
+	sig.free()
+
+
+## 剛變黃燈、煞得住的距離：搶快的在變紅前通過，其他的停下
+func test_rush_yellow(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var lane := -1
+	for i in t._lane.size():
+		if t._lane[i].group != "" and t._lane[i].len > 60.0 and t._next[i].any(func(o): return o.turn == 0):
+			lane = i
+			break
+	var l: Dictionary = t._lane[lane]
+	while sig.state(l.group) == "Y":
+		sig.clock += 0.01
+	while sig.state(l.group) != "Y":
+		sig.clock += 0.01
+	var yellow := sig.clock
+	check(is_equal_approx(snappedf(sig.phase_left(l.group), 0.1), 3.0), "黃燈剛亮應剩 3 秒（%.2f）" % sig.phase_left(l.group))
+	for rush in [true, false]:
+		sig.clock = yellow
+		t.npcs.clear()
+		t._spawn(lane, l.len - 27.0, false)
+		var n: Dictionary = t.npcs[0]
+		n.rush = rush
+		n.vmax = 12.0
+		n.speed = 12.0
+		n.scan = 0.0
+		n.bay = false
+		n.merge = 0
+		n.wander = INF
+		n.next_turn = 0
+		n.next = t._next[lane].filter(func(o): return o.turn == 0)[0].lane
+		var far := {"pos": n.pos - n.dir * 70.0, "dir": n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
+		var passed := ""
+		for f in 360:
+			sig.clock += 1.0 / 60
+			t.step(1.0 / 60, far, PackedVector2Array())
+			t.npcs = [n]
+			if n.link:
+				passed = sig.state(l.group)
+				break
+		check(passed == ("Y" if rush else ""), "%s的 NPC 遇黃燈應%s，得到「%s」" % ["搶快" if rush else "守規矩", "在變紅前通過" if rush else "停下", passed])
 	t.free()
 	sig.free()
 
