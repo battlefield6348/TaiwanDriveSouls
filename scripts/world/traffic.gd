@@ -9,14 +9,16 @@ extends Node3D
 const RANGE := 150.0       # 離玩家超過就回收；集中在附近，路上才擠
 const HIGHWAY_RANGE := 260.0   # 玩家在國道上時：車速快，太近會看到車憑空出現或消失
 const SPAWN_MIN := 80.0    # 行駛中補車不在眼前憑空出現
-const CITY := Vector2i(16, 64)      # 平面道路的車數上限：汽車、機車（約 1:4）
+const CITY := Vector2i(16, 64)      # 市區的車數上限：汽車、機車（約 1:4）
+const RURAL := Vector2i(8, 4)       # 郊區：車少，而且汽車比機車多
 const HIGHWAY := Vector2i(36, 28)   # 玩家在國道上時；機車只在橋下的平面道路
 const MAX_CARS := 36       # 兩種情況的較大值，配置 MultiMesh 用
 const MAX_SCOOTERS := 64
 const THIN := 120.0
 const MODEL_NAMES := {"sedan": "轎車", "taxi": "計程車", "suv": "休旅車", "hatchback-sports": "小客車",
 	"suv-luxury": "休旅車", "van": "廂型車", "delivery": "貨車", "truck": "小貨車"}
-const CAR_MODELS := {"sedan": 3, "taxi": 3, "suv": 2, "hatchback-sports": 1, "suv-luxury": 1, "van": 1, "delivery": 1, "truck": 1}
+const CAR_MODELS := {   # 出現比例 [市區, 郊區與國道]
+	"sedan": [3, 3], "taxi": [4, 1], "suv": [2, 3], "hatchback-sports": [1, 1], "suv-luxury": [1, 1], "van": [1, 2], "delivery": [1, 2], "truck": [1, 3]}
 const TAXI := Color(1.0, 0.72, 0.05)
 const PAINTS := [Color(0.88, 0.88, 0.86), Color(0.88, 0.88, 0.86), Color(0.6, 0.62, 0.64), Color(0.6, 0.62, 0.64),   # 白、銀、灰、黑最多
 	Color(0.3, 0.32, 0.34), Color(0.3, 0.32, 0.34), Color(0.06, 0.06, 0.07), Color(0.06, 0.06, 0.07), Color(0.1, 0.2, 0.42), Color(0.55, 0.07, 0.07)]
@@ -50,11 +52,16 @@ const SHIFT_SPEED := 1.2   # 換道時橫移速度 m/s
 const CROSS_V := 9.0       # 在路口內換到快（慢）車道時的車速上限 m/s
 const TO_SLOW_P := 0.3     # 快車道外側的車過路口時匯出到慢車道（準備在下個路口右轉）的機率
 const TO_FAST_P := 0.6     # 慢車道的汽車過路口時匯入快車道的機率
-const SIGNAL_P := {false: 0.8, true: 0.5}   # 會打方向燈的比例（汽車、機車）
+# 駕駛習慣 [市區, 郊區]；國道照市區
+const PACE := [Vector2(0.8, 1.08), Vector2(0.9, 1.3)]   # 習慣開速限的幾成
+const SIGNAL_P := [{false: 0.8, true: 0.5}, {false: 0.5, true: 0.25}]   # 會打方向燈的比例（汽車、機車）
+const RUSH_P := [{false: 0.3, true: 0.5}, {false: 0.6, true: 0.8}]   # 看到黃燈會搶快的比例；只搶變紅前過得去的
+const ROLL_P := [0.0, 0.5]         # 遇到停車再開只減速、不停下的比例
+const RED_P := [0.0, 0.1]          # 確認沒車就闖紅燈的比例
+const RED_LOOK := 70.0             # 闖紅燈前看橫向多遠內有沒有來車
 const SIGNAL_DIST := 30.0  # 路口前多遠開始打方向燈
 const WEAVE_P := 0.8       # 愛鑽車縫的機車比例
 const FICKLE_P := 0.3      # 會沒事換車道的汽車比例
-const RUSH_P := {false: 0.3, true: 0.5}   # 看到黃燈會搶快的比例（汽車、機車）；只搶變紅前過得去的，不闖紅燈
 const RUSH := 1.15         # 搶黃燈時比平常快幾成
 const BIKE_ACCEL := 1.4    # 機車起步比汽車快，綠燈一亮先衝出去
 const ELBOW := 0.1        # 機車鑽車縫時和其他車留的空隙
@@ -87,7 +94,7 @@ var _dirty := false
 var density := 1.0         # 車流比例（自動畫質調整）；超出的車在 THIN 公尺外才收掉
 var _lamps: Dictionary     # 閃大燈與方向燈：{mm, buf}
 var _horns: Array = []     # AudioStreamPlayer3D
-var _car_pick: Array = []  # 依出現比例展開的車型索引
+var _car_pick := [[], []]  # 依出現比例展開的車型索引 [市區, 郊區]
 var _scooter_kinds: Array = []
 var _waits: Array = []     # 待轉區：{pos, dir, group, exit: 車道索引}
 var _tires: Array = []     # 輪子 MultiMesh：[汽車輪, 機車輪]，各 {mm, buf, r}
@@ -116,6 +123,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i, "motorway": String(d.hw).begins_with("motorway"),
 			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
 			"part": String(d.get("part", "")), "hw": String(d.hw),
+			"rural": not m.lanes[i].city and not String(d.hw).begins_with("motorway"),
 			"bay": -1, "from": 0.0,   # 偏心式左轉車道的索引，以及在本車道哪裡分出去
 			"pts": pts, "ys": ys, "y0": ys[0] if not ys.is_empty() else 0.0, "y1": ys[-1] if not ys.is_empty() else 0.0,
 			"start": pts[0], "start_dir": (pts[1] - pts[0]).normalized(),
@@ -163,8 +171,9 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		var scene: PackedScene = load("res://assets/vehicles/%s.glb" % model)
 		var mesh := VehicleVisuals.bake_car(scene, false)
 		var size := VehicleVisuals.bake_car(scene).get_aabb().size   # 半寬半長含輪子
-		for k in CAR_MODELS[model]:
-			_car_pick.append(_kinds.size())
+		for area in 2:
+			for k in CAR_MODELS[model][area]:
+				_car_pick[area].append(_kinds.size())
 		_add_kind(mesh, Vector2(size.x / 2, size.z / 2), MAX_CARS, false)
 		_kinds[-1].axles = VehicleVisuals.car_axles(scene)
 		_kinds[-1].name = MODEL_NAMES[model]
@@ -209,8 +218,21 @@ func _put_on(n: Dictionary, k: int) -> void:
 	n.lane = k
 	n.curve = l.ride if n.scooter else l.curve
 	n.len = l.ride_len if n.scooter else l.len
+	if l.rural != n.rural:
+		_habits(n, l.rural)
 	if not n.scooter:
 		n.side0 = l.car_side
+
+
+## 守不守規矩看地方：郊區開得快、少打燈、常搶黃燈，有人不停車再開、看沒車就闖紅燈；進出市區時重抽一次
+func _habits(n: Dictionary, rural: bool) -> void:
+	var a := int(rural)
+	n.rural = rural
+	n.pace = randf_range(PACE[a].x, PACE[a].y) * (0.9 if n.scooter else 1.0)
+	n.signals = randf() < SIGNAL_P[a][n.scooter]
+	n.rush = randf() < RUSH_P[a][n.scooter]
+	n.rolls = randf() < ROLL_P[a]
+	n.runs_red = randf() < RED_P[a]
 
 
 func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
@@ -302,8 +324,16 @@ func _refresh_nearby(p: Vector2, y: float) -> void:
 		_range = HIGHWAY_RANGE if highway else RANGE
 		_limit = HIGHWAY if highway else CITY
 	_nearby.clear()
+	var streets := 0.0
+	var town := 0.0
 	for l in _map.near("lanes", p - Vector2.ONE * _range, p + Vector2.ONE * _range):
-		_nearby.append(_ids[l.id])
+		var k: int = _ids[l.id]
+		_nearby.append(k)
+		if not _lane[k].motorway:
+			streets += _lane[k].len
+			town += 0.0 if _lane[k].rural else _lane[k].len
+	if _limit != HIGHWAY:   # 市區邊緣依附近的道路有多少在市區內，車數慢慢變
+		_limit = Vector2i(Vector2(RURAL).lerp(Vector2(CITY), town / maxf(streets, 1.0)).round())
 
 
 func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
@@ -323,6 +353,8 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 		var l: Dictionary = _lane[li]
 		if scooter and (l.i < 0 or l.no_scooter):   # 機車不進禁行機車車道（含國道、匝道）與左轉車道
 			continue
+		if l.rural and randf() > (float(RURAL.y) / CITY.y if scooter else float(RURAL.x) / CITY.x):   # 市區邊緣的車多半在市區那一側
+			continue
 		var s: float = randf() * l.len
 		var pos: Vector2 = l.curve.sample_baked(s)
 		var d := pos.distance_to(p)
@@ -340,26 +372,27 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 
 func _spawn(lane: int, s: float, scooter: bool) -> void:
 	var l: Dictionary = _lane[lane]
-	var kind: int = _scooter_kinds.pick_random() if scooter else _car_pick.pick_random()
-	# 多數照速限開，少數略快（速限 km/h → m/s）
-	var pace := randf_range(0.8, 1.08) * (0.9 if scooter else 1.0)   # 習慣開速限的幾成
-	var vmax: float = l.limit / 3.6 * pace
+	var kind: int = _scooter_kinds.pick_random() if scooter else _car_pick[int(l.rural or l.motorway)].pick_random()
 	var weave := scooter and randf() < WEAVE_P
 	var side: float = minf(0.9, l.lim.y) if scooter else l.car_side
 	if weave:
 		side = randf_range(l.lim.x, l.lim.y)
 	var n := {"kind": kind, "paint": null if scooter else _kinds[kind].paints.pick_random(), "scooter": scooter, "half": _kinds[kind].half, "side": side,
 		"lane": lane, "curve": l.ride if scooter else l.curve, "len": l.ride_len if scooter else l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
-		"speed": vmax * 0.7, "vmax": vmax, "pace": pace, "want": vmax, "scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
+		"scan": randf() * SCAN, "wait": 0.0, "ghost": 0.0,
 		"go": false, "halt": 0.0, "two": 0, "bay": false, "spin": 0.0, "steer": 0.0,
 		"y": LaneMap.y_on(l.pts, l.ys, l.curve.sample_baked(s)), "pitch": 0.0,
 		"jam": false, "pos": Vector2.ZERO, "dir": Vector2.UP, "id": _next_id, "crashed": false, "slide": Vector2.ZERO, "roll": 0.0,
 		"side0": side, "weave": weave, "habit": side, "drift": 0.0, "squeeze": INF, "slot": 0,   # side0：想靠的位置；habit：平常習慣的位置
 		"wander": randf_range(3.0, 12.0) if weave else (randf_range(8.0, 40.0) if not scooter and randf() < FICKLE_P else INF),   # 幾秒後沒事換車道
 		"tailgate": not scooter and randf() < TAILGATE, "by_player": false,
-		"rush": randf() < RUSH_P[scooter], "signals": randf() < SIGNAL_P[scooter], "annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
+		"annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
 		"cross": 0, "lean": 0.0}   # cross：過路口時換到慢車道（1）或快車道（-1）
 	_next_id += 1
+	_habits(n, l.rural)
+	n.vmax = l.limit / 3.6 * n.pace   # 速限 km/h → m/s
+	n.speed = n.vmax * 0.7
+	n.want = n.vmax
 	_choose(n)
 	_place(n)
 	npcs.append(n)
@@ -529,7 +562,10 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			var rush: bool = st == "Y" and n.rush and left + 1.0 < n.speed * _signals.phase_left(group)
 			if rush and want == n.vmax:
 				want *= RUSH
-			if st == "R" or (st == "Y" and not rush and left > n.speed * n.speed / (1.5 * HARD_BRAKE) + n.half.y):
+			n.go = st == "R" and n.runs_red and left < 12.0 and _red_clear(n, me, obs)
+			if st == "R" and n.runs_red:   # 想闖的人也先減速，看清楚才過
+				want = minf(want, sqrt(YIELD_SPEED * YIELD_SPEED + 2.0 * BRAKE * left))
+			if (st == "R" and not n.go) or (st == "Y" and not rush and left > n.speed * n.speed / (1.5 * HARD_BRAKE) + n.half.y):
 				want = minf(want, _stop_speed(left - n.half.y - 0.3))   # 車頭停在停止線後
 		want = minf(want, _yield_speed(n, me, obs, left))
 	var dir: Vector2 = n.dir.rotated(-n.lean)   # 橫移時車頭斜著，看的還是沿路的前方
@@ -712,7 +748,7 @@ func _yield_speed(n: Dictionary, me: int, obs: Array, left: float) -> float:
 		return sqrt(FLASH_SPEED * FLASH_SPEED + 2.0 * BRAKE * left)
 	if ctrl == "" or n.go:
 		return INF
-	var must_stop := ctrl != "yield"
+	var must_stop: bool = ctrl != "yield" and not n.rolls
 	if left < 4.0 and n.speed < 0.3:
 		n.halt += SCAN
 	var clear: bool = n.halt > GIVE_UP or _cross_clear(n, me, obs)
@@ -741,6 +777,28 @@ func _cross_clear(n: Dictionary, me: int, obs: Array) -> bool:
 		if not other.link and _lane[other.lane].key == _lane[n.lane].key:
 			continue
 		if other.link or other.speed > 1.0:
+			return false
+	return true
+
+
+## 闖紅燈前：路口內沒有車、橫向與對向沒有來車（含玩家）、旁邊沒有行人。同一條路上跟在後面或並排的不算
+func _red_clear(n: Dictionary, me: int, obs: Array) -> bool:
+	var at: Vector2 = _lane[n.lane].end
+	for j in obs.size():
+		if j == me or absf(obs[j][3] - n.y) > LaneMap.LEVEL:
+			continue
+		var d: float = obs[j][0].distance_to(at)
+		var other = obs[j][2]
+		if j == _player_obs:
+			if d < RED_LOOK and _player.dir.dot(n.dir) < 0.7:
+				return false
+		elif other == null:
+			if d < 15.0:
+				return false
+		elif other.link:
+			if d < CROSS_LOOK:
+				return false
+		elif d < RED_LOOK and other.speed > 1.0 and _lane[other.lane].key != _lane[n.lane].key and other.dir.dot(at - other.pos) > 0.0:
 			return false
 	return true
 
@@ -945,7 +1003,7 @@ func _advance(n: Dictionary) -> bool:
 			n.two = 3
 			continue
 		# 兩次速度掃描之間可能轉紅，進入路口前再確認一次。
-		if not n.link and (_signals.state(_lane[n.lane].group) == "R" or (_lane[n.lane].ctrl in ["stop", "flash_red", "yield"] and not n.go)):
+		if not n.link and not n.go and (_signals.state(_lane[n.lane].group) == "R" or _lane[n.lane].ctrl in ["stop", "flash_red", "yield"]):
 			n.s = n.len
 			n.speed = 0.0
 			n.want = 0.0

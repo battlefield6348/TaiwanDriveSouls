@@ -31,6 +31,7 @@ func _initialize() -> void:
 	test_mini_map()
 	test_quality()
 	test_city_map(BIG_MAP)
+	test_areas("res://maps/taiwan.json")
 	test_car_paint()
 	test_traffic(BIG_MAP)
 	test_rear_traffic(BIG_MAP)
@@ -976,7 +977,6 @@ func test_rush_yellow(path: String) -> void:
 		n.speed = 12.0
 		n.scan = 0.0
 		n.bay = false
-		n.merge = 0
 		n.wander = INF
 		n.next_turn = 0
 		n.next = t._next[lane].filter(func(o): return o.turn == 0)[0].lane
@@ -990,6 +990,66 @@ func test_rush_yellow(path: String) -> void:
 				passed = sig.state(l.group)
 				break
 		check(passed == ("Y" if rush else ""), "%s的 NPC 遇黃燈應%s，得到「%s」" % ["搶快" if rush else "守規矩", "在變紅前通過" if rush else "停下", passed])
+	t.free()
+	sig.free()
+
+
+## 市區車多、機車多；郊區車少、汽車比機車多，也比較不守規矩：確認橫向沒車才闖紅燈，市區不闖
+func test_areas(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var total := {}
+	for at in ["-28,-13", "縣道", "山路"]:
+		var s := m.pick_spawn(at)
+		var me := {"pos": Geom.v2(s.pos), "dir": Vector2.UP, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": s.pos.y}
+		t.npcs.clear()
+		t.fill(me.pos, me.y)
+		var bikes := t.npcs.filter(func(n): return n.scooter).size()
+		total[at] = t.npcs.size()
+		check((bikes > total[at] - bikes) == (at == "-28,-13"), "%s 的機車 %d、汽車 %d" % [at, bikes, total[at] - bikes])
+	check(total["-28,-13"] > 3 * total["縣道"] and total["縣道"] >= 5, "市區的車應遠多於郊區 %s" % total)
+	var lane := {}   # 有號誌、能直行的車道：郊區、市區各一
+	for i in t._lane.size():
+		var l: Dictionary = t._lane[i]
+		if l.group != "" and l.len > 60.0 and l.i >= 0 and t._next[i].any(func(o): return o.turn == 0):
+			lane[l.rural] = i
+	var over := {}
+	for rural in [false, true]:
+		var quick := 0
+		for k in 200:
+			t.npcs.clear()
+			t._spawn(lane[rural], 5.0, false)
+			quick += int(t.npcs[0].pace > 1.1)
+			check(rural or not (t.npcs[0].runs_red or t.npcs[0].rolls), "市區的 NPC 不應闖紅燈或不停車再開")
+		over[rural] = quick
+	check(over[false] == 0 and over[true] > 50, "郊區才有明顯超速的車 %s" % over)
+	var l: Dictionary = t._lane[lane[true]]
+	while sig.state(l.group) == "R":
+		sig.clock += 0.1
+	while sig.state(l.group) != "R":   # 停在剛變紅
+		sig.clock += 0.1
+	var red := sig.clock
+	for busy in [false, true]:   # 橫向有玩家開過來就不闖
+		sig.clock = red
+		t.npcs.clear()
+		t._spawn(lane[true], l.len - 30.0, false)
+		var n: Dictionary = t.npcs[0]
+		n.runs_red = true
+		n.bay = false
+		n.next_turn = 0
+		n.next = t._next[lane[true]].filter(func(o): return o.turn == 0)[0].lane
+		var side := Vector2(-l.end_dir.y, l.end_dir.x)
+		var me := {"pos": l.end + side * 40.0 if busy else n.pos - n.dir * 100.0, "dir": -side if busy else n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": n.y}
+		for f in 480:
+			t.step(1.0 / 60, me, PackedVector2Array())
+			t.npcs = [n]
+			if n.link:
+				break
+		check(n.link != busy, "郊區想闖紅燈的車，橫向%s應%s" % ["有車" if busy else "沒車", "停下" if busy else "通過"])
 	t.free()
 	sig.free()
 
