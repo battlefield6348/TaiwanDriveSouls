@@ -118,7 +118,7 @@ func _river(speed: float) -> void:
 	main.free()
 
 
-## 開車撞號誌桿：慢速只被擋下；快的 5 秒後結算，汽車會撞斷
+## 撞號誌桿：汽車事故後可報警繼續，機車仍結算；慢速只被擋下。
 func _hit_pole(kind: String, speed: float) -> void:
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
@@ -135,14 +135,24 @@ func _hit_pole(kind: String, speed: float) -> void:
 	v.rotation.y = atan2(-dir.x, -dir.y)
 	v.global_position = Vector3(from.x, 0, from.y)
 	for k in 420:
-		if main._crash_t < 0.0:
+		if not main.violations.any(func(event): return event.id == "hit_signal"):
 			v.speed = speed
 		await physics_frame
 		if main._ended:
 			break
 	var ids: Array = main.violations.map(func(x): return x.id)
 	var what := "%s以 %d m/s 撞號誌桿" % [kind, speed]
-	check(main._ended == (speed > 6.0) and ("hit_signal" in ids) == main._ended, "%s：結算 %s、得到 %s" % [what, main._ended, ids])
+	var crashed := speed > 6.0
+	check(main._ended == (crashed and kind == "scooter") and ("hit_signal" in ids) == crashed, "%s：結算 %s、得到 %s" % [what, main._ended, ids])
 	check(main.signals.poles[i].down == (kind == "car" and speed > 6.0), "%s：桿子倒下 %s" % [what, main.signals.poles[i].down])
 	check((pole - Geom.v2(v.global_position)).dot(dir) > 0.0, "%s 不應穿過去" % what)
+	if crashed and kind == "car":
+		check(v.input_enabled and main._incidents.size() == 1, "汽車事故後應可操作並建立一筆事故")
+		var report := InputEventKey.new()
+		report.physical_keycode = KEY_L
+		report.pressed = true
+		main._unhandled_input(report)
+		check(main._incidents[0].state == "waiting", "現場停妥按 L 應報警")
+		main._update_incidents(v.snapshot(), 12.1)
+		check(main._incidents[0].state == "resolved" and not main._ended and v.input_enabled, "警方處理完成應可繼續駕駛")
 	main.free()
