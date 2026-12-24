@@ -31,6 +31,8 @@ func _initialize() -> void:
 	test_mini_map()
 	test_quality()
 	test_city_map(BIG_MAP)
+	test_player_after_junction("res://maps/taiwan.json")
+	test_buses("res://maps/taiwan.json")
 	test_areas("res://maps/taiwan.json")
 	test_car_paint()
 	test_traffic(BIG_MAP)
@@ -1050,6 +1052,95 @@ func test_areas(path: String) -> void:
 			if n.link:
 				break
 		check(n.link != busy, "郊區想闖紅燈的車，橫向%s應%s" % ["有車" if busy else "沒車", "停下" if busy else "通過"])
+	t.free()
+	sig.free()
+
+
+## 玩家停在路口出口：從各方向開過來的 NPC，車頭還沒對正也要看得到、煞得住
+func test_player_after_junction(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var tried := 0
+	var hit := 0
+	for i in range(0, t._lane.size(), 9):
+		var l: Dictionary = t._lane[i]
+		if l.motorway or l.i < 0 or l.len < 40.0 or l.group != "" or l.ctrl != "":
+			continue
+		var opts: Array = t._next[i].filter(func(o): return o.turn != 2 and t._lane[o.lane].len > 20.0)
+		if opts.is_empty():
+			continue
+		var to: Dictionary = t._lane[opts[0].lane]
+		var p: Vector2 = to.curve.sample_baked(10.0)
+		var me := {"pos": p, "dir": (to.curve.sample_baked(11.0) - p).normalized(), "half": Vector2(0.9, 2.25), "speed": 0.0, "y": LaneMap.y_on(to.pts, to.ys, p)}
+		for scooter in [false, true]:
+			if scooter and (l.no_scooter or to.no_scooter):
+				continue
+			t.npcs.clear()
+			t._spawn(i, l.len - 35.0, scooter)
+			var n: Dictionary = t.npcs[0]
+			n.merge({"next": opts[0].lane, "next_turn": opts[0].turn, "two": 0, "cross": 0, "bay": false, "wander": INF, "tailgate": true, "speed": n.vmax}, true)
+			tried += 1
+			for f in 480:
+				t.step(1.0 / 60, me, PackedVector2Array())
+				t.npcs = [n]
+				if Geom.obb_overlap(n.pos, n.dir, n.half, me.pos, me.dir, me.half):
+					hit += 1
+					break
+				if f > 60 and n.speed < 0.05:
+					break
+	check(tried > 50 and hit == 0, "停在路口出口的玩家不應被撞（%d 次中撞到 %d 次）" % [tried, hit])
+	t.free()
+	sig.free()
+
+
+## 市區幹道有公車：到站停靠 8 秒以上再開走，後面的汽車會繞過去；郊區沒有公車
+func test_buses(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	check(m.bus_stops.size() > 30, "市區幹道應有公車站（%d 個）" % m.bus_stops.size())
+	for at in ["-28,-13", "縣道"]:
+		var s := m.pick_spawn(at)
+		var me := {"pos": Geom.v2(s.pos), "dir": Vector2.UP, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": s.pos.y}
+		t.npcs.clear()
+		t.fill(me.pos, me.y)
+		var buses := t.npcs.filter(func(n): return n.bus)
+		check(buses.size() > 0 if at == "-28,-13" else buses.is_empty(), "%s 的公車 %d 台" % [at, buses.size()])
+		check(buses.all(func(n): return t._lane[n.lane].bus), "公車只在市區幹道最外側車道生成")
+	var straight := m.bus_stops.filter(func(b): return m.lanes[b.lane].part == "" and t._lane[b.lane].start.distance_to(t._lane[b.lane].end) > t._lane[b.lane].len - 0.5)
+	var b: Dictionary = straight[0]
+	t.npcs.clear()
+	t._spawn(b.lane, b.s - 35.0, false, true)
+	t._spawn(b.lane, b.s - 48.0, false)
+	var bus: Dictionary = t.npcs[0]
+	var car: Dictionary = t.npcs[1]
+	car.wander = INF
+	car.bay = false
+	var far := {"pos": bus.pos - bus.dir * 80.0, "dir": bus.dir, "half": Vector2(0.9, 2.25), "speed": 0.0}
+	var stopped := 0.0
+	var at_s := 0.0
+	var passed := false
+	var hit := 0
+	for f in 2400:
+		t.step(1.0 / 60, far, PackedVector2Array())
+		t.npcs = [bus, car]
+		if Traffic._at_stop(bus):
+			stopped += 1.0 / 60
+			at_s = bus.s
+		hit += int(Geom.obb_overlap(bus.pos, bus.dir, bus.half, car.pos, car.dir, car.half))
+		passed = passed or car.link or car.lane != bus.lane and car.s > bus.s
+		if stopped > 0.0 and bus.stop < 0.0 and bus.speed > 3.0 or bus.link:
+			break
+	check(stopped > 7.5 and stopped < 16.0 and absf(at_s - b.s) < 1.0, "公車應停在站牌旁 8～15 秒（停 %.1f 秒，離站 %.1fm）" % [stopped, at_s - b.s])
+	check(bus.speed > 3.0 and bus.stop < 0.0, "公車靠站後應開走")
+	check(passed and hit == 0, "後車應繞過靠站的公車（繞過 %s、重疊 %d）" % [passed, hit])
 	t.free()
 	sig.free()
 

@@ -73,6 +73,8 @@ func build(parent: Node3D, map: LaneMap) -> void:
 			_overhead(pose, g.width, g.text)
 		else:
 			_regulatory(pose, g.kind, g.get("text", ""))
+	for b in map.bus_stops:
+		_bus_stop(_pose(b.pos, b.dir))
 	for y in map.data.get("yield_lines", []):
 		_yield_line(Vector2(y.a[0], y.a[1]), Vector2(y.b[0], y.b[1]), Vector2(y.dir[0], y.dir[1]))
 	for bx in map.data.get("boxes", []):
@@ -304,6 +306,17 @@ func _regulatory(pose: Transform3D, kind: String, text := "") -> void:
 		_face(face, RED, 0.6, 3, PI)
 		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.4, 3, PI)
 		_glyph("讓", face.translated_local(Vector3(0,0.06,0.03)), 0.26, INK)
+
+
+## 公車站牌（樣式待查）：綠底白字，正反面都看得到
+func _bus_stop(pose: Transform3D) -> void:
+	_box(pose, Vector3(0,1.3,0), Vector3(0.081,2.6,0.081), STEEL)
+	_box(pose, Vector3(0,2.25,0), Vector3(0.62,0.8,0.05), Color.WHITE)
+	_box(pose, Vector3(0,2.25,0), Vector3(0.56,0.74,0.07), GREEN)
+	for turn: float in [0.0, PI]:
+		var face := pose.rotated_local(Vector3.UP, turn)
+		_glyph("公車", face.translated_local(Vector3(0,2.36,0.045)), 0.24, Color.WHITE)
+		_glyph("站牌", face.translated_local(Vector3(0,2.1,0.045)), 0.24, Color.WHITE)
 
 
 ## 讓路線（§172）：白色倒三角形，路口沒有行人穿越道時線前加兩條平行白虛線

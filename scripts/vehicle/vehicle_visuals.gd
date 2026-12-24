@@ -13,6 +13,7 @@ const BODY_SCALE := Vector3(1.2, 1.115, 1.765)
 const WHEEL_R := 0.34
 const SCOOTER_WHEEL_R := 0.22
 const SCOOTER_AXLES := [[Vector3(0, 0.22, -0.62), true], [Vector3(0, 0.22, 0.6), false]]   # [輪軸位置, 前輪]
+const BUS_AXLES := [[Vector3(-1.08, 0.48, -3.0), true], [Vector3(1.08, 0.48, -3.0), true], [Vector3(-1.08, 0.48, 2.7), false], [Vector3(1.08, 0.48, 2.7), false]]
 const PAINT := Color(0.88, 0.37, 0.27)   # 對照 Kenney 色票的車身紅
 const SKIRT := Color(0.42, 0.43, 0.51)
 const TRIM := Color(0.2, 0.2, 0.21)
@@ -141,6 +142,46 @@ static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
 	var mesh := _split_paint(st.commit_to_arrays(), mat)
 	if with_wheels or scene == SEDAN:   # 沒有零件還呼叫 finish 會蓋掉車身的材質
 		wheels.finish(mesh)
+	return mesh
+
+
+## 低底盤公車，2.5×11m，車頭朝 -z，車門在右側。輪子另外畫
+static func bake_bus() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var white := Color(0.88, 0.89, 0.87)
+	var green := Color(0.05, 0.42, 0.3)
+	var glass := Color(0.08, 0.11, 0.14)
+	var dark := Color(0.1, 0.1, 0.11)
+	var parts := [   # [顏色, 中心, 大小]
+		[green, Vector3(0, 0.8, 0), Vector3(2.5, 0.9, 11.0)],
+		[white, Vector3(0, 1.32, 0), Vector3(2.5, 0.14, 11.0)],
+		[glass, Vector3(0, 1.88, 0), Vector3(2.44, 0.98, 10.94)],
+		[white, Vector3(0, 2.62, 0), Vector3(2.5, 0.5, 11.0)],
+		[white, Vector3(0, 2.96, 1.5), Vector3(1.9, 0.2, 3.2)],   # 冷氣
+		[glass, Vector3(0, 1.72, -5.5), Vector3(2.3, 1.3, 0.04)],   # 擋風玻璃
+		[dark, Vector3(0, 2.62, -5.51), Vector3(1.9, 0.34, 0.04)],   # 路線顯示器
+		[AMBER, Vector3(0.12, 2.62, -5.54), Vector3(1.2, 0.14, 0.02)],
+		[AMBER, Vector3(-0.72, 2.62, -5.54), Vector3(0.24, 0.2, 0.02)],
+		[dark, Vector3(0, 0.42, 0), Vector3(2.52, 0.2, 11.04)],   # 保桿與側裙
+	]
+	for x: float in [-1.24, 1.24]:
+		for z: float in [-4.0, -2.2, -0.9, 0.7, 2.2, 3.8, 5.44]:   # 窗柱
+			parts.append([white, Vector3(x, 1.88, z), Vector3(0.03, 0.98, 0.12)])
+		for a in [-3.0, 2.7]:   # 輪拱
+			parts.append([dark, Vector3(x, 0.62, a), Vector3(0.04, 0.8, 1.15)])
+		parts.append([WHITE, Vector3(x * 0.75, 0.72, -5.51), Vector3(0.36, 0.18, 0.04)])
+		parts.append([RED, Vector3(x * 0.85, 0.95, 5.51), Vector3(0.2, 0.5, 0.04)])
+		parts.append([dark, Vector3(x * 1.08, 2.1, -5.6), Vector3(0.16, 0.42, 0.1)])   # 後照鏡
+	for z: float in [-4.75, -0.1]:   # 前門、中門
+		parts.append([dark, Vector3(1.25, 1.34, z), Vector3(0.04, 2.0, 1.3)])
+		for dz: float in [-0.31, 0.31]:
+			parts.append([Color(0.3, 0.38, 0.43), Vector3(1.275, 1.36, z + dz), Vector3(0.02, 1.8, 0.52)])
+	for p in parts:
+		st.set_color(p[0])
+		MeshUtil.add_box(st, p[2], Transform3D(Basis(), p[1]))
+	var mesh := st.commit()
+	mesh.surface_set_material(0, MeshUtil.vertex_color_mat())
 	return mesh
 
 

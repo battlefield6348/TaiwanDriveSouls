@@ -6,6 +6,7 @@ const CELL := 40.0
 const LEVEL := 3.0          # 高度差超過這個就是不同層（高架橋上、橋下），互不影響
 const SPAWN_S := 12.0       # 出生點離車道起點多遠
 const SPAWN_CLEAR := 40.0   # 出生點前方要有這麼長的直路
+const STOP_ROOM := 100.0    # 這麼長的路段才設公車站，停車時不會堵到路口
 const STEP_UP := 2.5        # 找路面時，與目前高度最多差多少
 
 var data: Dictionary
@@ -16,6 +17,7 @@ var boxes: Array = []       # 網狀線範圍（PackedVector2Array）
 var hatches: Array = []     # 槽化線範圍（PackedVector2Array）
 var waits: Array = []       # 機慢車待轉區範圍（PackedVector2Array）
 var curbs: Array = []       # 人行道與分隔島的路緣 {pts, island}，人行道（島）在行進方向右側
+var bus_stops: Array = []   # 市區幹道最外側車道的公車站牌 {lane: 車道索引, s: 停車位置, pos: 站牌, dir}
 var _islands: Array = []    # 分隔島：[外接方框, 外緣]
 var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高]（那一格內的高度範圍）
 var _surfaces := {}         # Vector2i -> [[a, b, 高度 a, 高度 b, 左半寬, 右半寬]]，只收有高度的路面（橋面、山路）
@@ -41,6 +43,13 @@ static func load_json(path: String) -> LaneMap:
 			"limit": float(l.get("limit", 0)),   # 0＝沒有速限資料
 			"j0": String(l.get("j0", "")), "j1": String(l.get("j1", "")), "n": int(l.get("n", 1)), "part": String(l.get("part", "")), "turns": String(l.get("turns", ""))})
 		m._index("lanes", m.lanes.size() - 1, m.lanes[-1].center, m.lanes[-1].ys)
+		if is_bus_lane(m.lanes[-1], int(l.get("i", 0))) and m.lanes[-1].ys.is_empty() and not l.get("twist", false):
+			var c := m._curve(m.lanes[-1])
+			if c.get_baked_length() >= STOP_ROOM:
+				var s := c.get_baked_length() / 2.0
+				var p := c.sample_baked(s + 6.0)   # 站牌立在車頭旁
+				var d := c.sample_baked(s + 5.0).direction_to(p)
+				m.bus_stops.append({"lane": m.lanes.size() - 1, "s": s, "pos": p + Vector2(-d.y, d.x) * 2.26, "dir": d})
 	for s in parsed.stop_lines:
 		var a := Vector2(s.a[0], s.a[1])
 		var b := Vector2(s.b[0], s.b[1])
@@ -68,6 +77,11 @@ static func load_json(path: String) -> LaneMap:
 	for r in parsed.roads + parsed.get("decks", []):
 		m._add_surface(r)
 	return m
+
+
+## 公車走的車道：市區每個方向兩線道以上的幹道，最外側那一道
+static func is_bus_lane(l: Dictionary, i: int) -> bool:
+	return l.city and l.hw in ["primary", "secondary"] and l.n >= 2 and i == l.n - 1
 
 
 ## 出生點 {pos: Vector3, yaw}。地圖固定了出生點（測試路口）就用它，否則每次隨機挑一條前方夠直的一般車道。
