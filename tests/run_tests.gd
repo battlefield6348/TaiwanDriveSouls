@@ -45,6 +45,7 @@ func _initialize() -> void:
 	test_slow_lanes(BIG_MAP)
 	test_stop_reason(BIG_MAP)
 	test_highway(BIG_MAP)
+	test_arrow_lamps()
 	test_alleys()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
@@ -1406,3 +1407,13 @@ func test_alleys() -> void:
 	check(not wide.is_empty() and wide.all(func(l): return l.lim.x < -2.0), "雙向巷弄可以跨越中線")
 	check(t._lane.all(func(l): return l.alley or l.lim.x > -2.0), "其他道路不跨越中線")
 	t.free()
+
+
+## 綠燈箭頭：對向同時綠燈而且可以左轉的方向用圓形綠燈，其他照車道指向畫箭頭
+func test_arrow_lamps() -> void:
+	var sig := SignalSystem.new()
+	var h := {"group": "J1:A", "yaw": 0.0, "head": [0, -10], "pole": [5, -10]}
+	for c in [["LSR", true, ""], ["LS", false, "LS"], ["LR", false, "LR"], ["L", true, "L"], ["SR", true, "SR"], ["", false, ""]]:
+		sig._lane_turns = [["J1:A", 0, c[0], Vector2(0, 5), 1]]
+		check(sig._arrows_of(h, c[1]) == c[2], "指向 %s、對向綠燈 %s 應畫「%s」" % c)
+	sig.free()

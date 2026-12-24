@@ -2,10 +2,13 @@ class_name SignalSystem
 extends Node3D
 ## 各路口號誌：燈號完全由「時鐘＋路口時制＋偏移」決定，
 ## 所以證據紀錄只需存時鐘，重播時設定 override_clock 即可還原所有燈號。
-## 台灣常見橫式燈頭，由左至右紅、黃、綠。
+## 台灣常見橫式燈頭：綠色燈箱、每顆燈一格、上有遮簷，由左至右紅、黃、綠；左轉不會遇到對向綠燈的方向，綠燈用箭頭。
 
-const COLORS := {"R": Color(1, 0.12, 0.1), "Y": Color(1, 0.7, 0.05), "G": Color(0.1, 1, 0.45)}
-const POLE := Color(0.3, 0.3, 0.32)
+const COLORS := {"R": Color(1, 0.12, 0.1), "Y": Color(1, 0.7, 0.05), "G": Color(0.02, 1, 0.22)}
+const POLE := Color(0.62, 0.64, 0.64)
+const HOUSING := Color("12784a")      # 燈箱
+const CELL := 0.84                    # 一格燈箱的寬
+const LAMP_BLACK := Color(0.03, 0.03, 0.03)
 const FONT := preload("res://fonts/default_font.tres")
 const SIGN_GREEN := Color("006448")
 const SIGN_RED := Color("dc2527")
@@ -34,7 +37,8 @@ const SHOPS := [["美語", Color("f2c61a"), Color("1b3f91")], ["床的世界", C
 const POLE_CELL := 10.0
 const FALL_SEC := 1.2        # 被撞斷的桿子幾秒倒到地上
 const FALL_ANGLE := deg_to_rad(84)
-var _lane_turns: Array = []  # [號誌群組, 第幾車道, 指向, 停止線位置]
+var _arrow_mesh: ArrayMesh   # LED 點排成的箭頭，朝上
+var _lane_turns: Array = []  # [號誌群組, 第幾車道, 指向, 停止線位置, 同向車道數]
 var poles: Array = []        # 每支燈桿：{pos, half, thin, parts: {SurfaceTool: [起始頂點, 頂點數]}, nodes: 燈面與文字, down}
 var _pole_grid := {}         # Vector2i -> [poles 的索引]
 var _used := {}              # SurfaceTool -> 已放進去的頂點數
@@ -49,9 +53,9 @@ var _flash := {}             # 閃光號誌燈色 "Y"／"R" -> material（所有
 ## lanes：車道資料，車道指示牌依實際的指向畫
 func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: Array = []) -> void:
 	for l in lanes:
-		if l.get("group", "") != "" and l.get("turns", "") != "" and l.i >= 0 and l.n >= 2:
+		if l.get("group", "") != "" and l.get("turns", "") != "":
 			var c: Array = l.center[-1]
-			_lane_turns.append([l.group, l.i, l.turns, Vector2(c[0], c[1])])
+			_lane_turns.append([l.group, l.i, l.turns, Vector2(c[0], c[1]), l.n])
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -65,7 +69,7 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 			if key != "t":
 				_groups[s.id + ":" + key] = [s.id, key]
 		for h in s.heads:
-			_add_head(st, h)
+			_add_head(st, h, s.heads.any(func(o): return o.group == h.group and cos(o.yaw - h.yaw) < -0.3))
 	for x in crosswalks:
 		if _groups.has(x.walk):
 			var a := Vector2(x.a[0], x.a[1])
@@ -277,7 +281,8 @@ func _process(delta: float) -> void:
 			MeshUtil.set_lamp(_lamps[g][c], c == lit)
 
 
-func _add_head(st: SurfaceTool, h: Dictionary) -> void:
+## opposed：對向同時綠燈，左轉要讓直行，不能給左轉箭頭
+func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 	var group: String = h.group
 	if not _lamps.has(group):
 		_lamps[group] = {}
@@ -292,15 +297,90 @@ func _add_head(st: SurfaceTool, h: Dictionary) -> void:
 	var arm_len := arm.length() + 1.6
 	var arm_basis := Basis(Vector3.UP, atan2(arm.x, arm.z))
 	_box(st, Vector3(0.18, 0.18, arm_len), Transform3D(arm_basis, (pole + head) / 2 + Vector3(0, 6.3, 0) - arm.normalized() * 0.8))
-	_box(st, Vector3(3.3, 1.1, 0.5), Transform3D(basis, head + Vector3(0, 5.6, 0)))
 	_add_signs(h, basis, pole, head)
 	_add_clutter(h, basis, pole, head)
-	_add_counter(st, h.group, Transform3D(basis, head + Vector3(0, 5.6, 0)).translated_local(Vector3(-2.35, 0, 0)), 0.8, false)
-	var x := -1.0
-	for c in ["R", "Y", "G"]:
-		MeshUtil.lens(self, 0.3, 0.1, head + basis * Vector3(x, 5.6, 0.28), basis, _lamps[group][c]).visibility_range_end = LAMP_RANGE
-		x += 1.0
+	var lamps := ["R", "Y"]
+	var turns := _arrows_of(h, opposed)
+	lamps.append_array(Array(turns.to_lower().split("")) if turns != "" else ["G"])
+	var left := 1.5 * CELL - lamps.size() * CELL   # 右端固定，燈多往路中央加
+	for i in lamps.size():
+		var at := Transform3D(basis, head + basis * Vector3(left + (i + 0.5) * CELL, 5.6, 0))
+		_lamp_cell(at)
+		var turn := "lsr".find(lamps[i])
+		if turn >= 0:
+			_led_arrow(at, turn, _lamps[group].G)
+		else:
+			MeshUtil.lens(self, 0.3, 0.04, at * Vector3(0, 0, 0.23), basis, _lamps[group][lamps[i]]).visibility_range_end = LAMP_RANGE
+	_add_counter(h.group, Transform3D(basis, head + basis * Vector3(left - 0.72, 5.6, 0)), 0.8, false)
 	_end_pole(pole, 0.3)
+
+
+## 這個方向的綠燈要畫哪些箭頭（L、S、R），用圓形綠燈就回傳空字串
+func _arrows_of(h: Dictionary, opposed: bool) -> String:
+	var all := "".join(_turns_of(h).map(func(l): return l[2]))
+	var turns := "".join(["L", "S", "R"].filter(func(t): return t in all))
+	return "" if opposed and "L" in turns and turns != "L" else turns
+
+
+## 一格燈箱：切角的綠色方盒、黑色鏡面座、上半圈遮簷
+func _lamp_cell(xf: Transform3D) -> void:
+	var w := CELL / 2
+	var h := 0.45
+	var k := 0.06   # 切角
+	var d := 0.2
+	var rim := [Vector2(-w + k, -h), Vector2(w - k, -h), Vector2(w, -h + k), Vector2(w, h - k), Vector2(w - k, h), Vector2(-w + k, h), Vector2(-w, h - k), Vector2(-w, -h + k)]
+	_signs.set_color(HOUSING)
+	_use(_signs, 6 * 3 * 2 + 8 * 6)
+	for z: float in [d, -d]:
+		_signs.set_normal(xf.basis.z * signf(z))
+		for i in range(1, 7):
+			for p: Vector2 in ([rim[0], rim[i + 1], rim[i]] if z > 0.0 else [rim[0], rim[i], rim[i + 1]]):
+				_signs.add_vertex(xf * Vector3(p.x, p.y, z))
+	for i in 8:
+		var a: Vector2 = rim[i]
+		var b: Vector2 = rim[(i + 1) % 8]
+		var n := Vector3(b.y - a.y, a.x - b.x, 0).normalized()
+		MeshUtil.add_quad(_signs, xf * Vector3(a.x, a.y, d), xf * Vector3(a.x, a.y, -d), xf * Vector3(b.x, b.y, -d), xf * Vector3(b.x, b.y, d), xf.basis * n)
+	_disc(xf * Vector3(0, 0, d + 0.005), xf.basis, 0.36, LAMP_BLACK)
+	var steps := 10
+	_use(_signs, steps * 12)
+	for i in steps:
+		var a := deg_to_rad(-20.0 + 220.0 * i / steps)
+		var b := deg_to_rad(-20.0 + 220.0 * (i + 1) / steps)
+		var p := Vector3(cos(a), sin(a), 0) * 0.37
+		var q := Vector3(cos(b), sin(b), 0) * 0.37
+		var out := Vector3(0, 0, 0.26)
+		var base := Vector3(0, 0, d)
+		var n := xf.basis * (p + q).normalized()
+		_signs.set_color(HOUSING)
+		MeshUtil.add_quad(_signs, xf * (p + base + out), xf * (p + base), xf * (q + base), xf * (q + base + out), n)
+		_signs.set_color(LAMP_BLACK)
+		MeshUtil.add_quad(_signs, xf * (p + base), xf * (p + base + out), xf * (q + base + out), xf * (q + base), -n)
+
+
+## LED 箭頭燈：turn 0 左、1 直、2 右
+func _led_arrow(xf: Transform3D, turn: int, m: Material) -> void:
+	if _arrow_mesh == null:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var dots := []
+		for row in 7:
+			for x in [-0.024, 0.024]:
+				dots.append(Vector2(x, -0.22 + row * 0.048))
+		for i in 6:
+			for side in [-1, 1]:
+				for y in [0.0, -0.06]:
+					dots.append(Vector2(side * i * 0.038, 0.23 + y - i * 0.038))
+		for p: Vector2 in dots:
+			MeshUtil.add_box(st, Vector3(0.044, 0.044, 0.01), Transform3D(Basis(), Vector3(p.x, p.y, 0)))
+		_arrow_mesh = st.commit()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _arrow_mesh
+	mi.material_override = m
+	mi.transform = xf.translated_local(Vector3(0, 0, 0.23)) * Transform3D(Basis(Vector3.BACK, [PI / 2, 0.0, -PI / 2][turn]), Vector3.ZERO)
+	mi.visibility_range_end = LAMP_RANGE
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 
 ## 特種閃光號誌（§211-1 閃黃、§211-2 閃紅）：單一圓形燈頭，立在路口對面右側，正面朝來車
@@ -312,8 +392,8 @@ func _add_flasher(st: SurfaceTool, f: Dictionary) -> void:
 	var basis := Basis(Vector3.UP, f.yaw)
 	var pole := Vector3(f.pole[0], 0, f.pole[1])
 	_box(st, Vector3(0.2, 4.6, 0.2), Transform3D(basis, pole + Vector3(0, 2.3, 0)))
-	_box(st, Vector3(0.6, 0.6, 0.35), Transform3D(basis, pole + basis * Vector3(0, 4.3, 0.28)))
-	MeshUtil.lens(self, 0.21, 0.06, pole + basis * Vector3(0, 4.3, 0.48), basis, _flash[c]).visibility_range_end = LAMP_RANGE
+	_lamp_cell(Transform3D(basis, pole + basis * Vector3(0, 4.3, 0.28)))
+	MeshUtil.lens(self, 0.3, 0.04, pole + basis * Vector3(0, 4.3, 0.51), basis, _flash[c]).visibility_range_end = LAMP_RANGE
 	_end_pole(pole, 0.2)
 
 
@@ -370,7 +450,7 @@ func _add_clutter(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> 
 	var toward := (head - pole).normalized()   # 沿懸臂往路中央
 	var span := pole.distance_to(head)
 	# 燈頭上方：依實際車道指向畫的藍底車道指示牌
-	var turns := _turns_of(h)
+	var turns := _turns_of(h).filter(func(l): return l[1] >= 0 and l[4] >= 2).map(func(l): return l[2])
 	if turns.size() >= 2 and rng.randf() < (0.8 if busy else 0.4):
 		_lane_board(turns, Transform3D(basis, head + Vector3(0, 7.0, 0) + f * 0.1))   # 燈頭正上方
 	# 懸臂上緣疊方向指示牌，燈桿側開始往上堆
@@ -408,13 +488,13 @@ func _add_clutter(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> 
 				_sign_text("學校", c, 0.24, Color.BLACK)
 
 
-## 停止線在這支號誌的來車側、同一群組的車道，由左到右的指向
+## 停止線在這支號誌的來車側、同一群組的車道（_lane_turns 的項目），由左到右
 func _turns_of(h: Dictionary) -> Array:
 	var f := Vector2(-sin(h.yaw), -cos(h.yaw))   # 行車方向
 	var at := Vector2(h.head[0], h.head[1])
 	var found: Array = _lane_turns.filter(func(l): return l[0] == h.group and (at - l[3]).dot(f) > 0.0 and absf((at - l[3]).cross(f)) < 12.0 and at.distance_to(l[3]) < 70.0)
 	found.sort_custom(func(a, b): return a[1] < b[1])
-	return found.map(func(l): return l[2])
+	return found
 
 
 func _box_on(st: SurfaceTool, color: Color, size: Vector3, xf: Transform3D) -> void:
@@ -487,8 +567,9 @@ func _label(text: String, xf: Transform3D, height: float, color: Color) -> void:
 
 
 ## 車輛號誌倒數計時顯示器（設置規則 §203-1）：掛在燈頭左側，紅燈顯示紅色秒數、綠燈顯示綠色秒數，黃燈不顯示
-func _add_counter(st: SurfaceTool, group: String, xf: Transform3D, size: float, ped: bool) -> void:
-	_box(st, Vector3(size * 1.6, size, 0.3), xf)
+func _add_counter(group: String, xf: Transform3D, size: float, ped: bool) -> void:
+	_box_on(_signs, HOUSING, Vector3(size * 1.6, size, 0.3), xf)
+	_box_on(_signs, LAMP_BLACK, Vector3(size * 1.42, size * 0.82, 0.3), xf.translated_local(Vector3(0, 0, 0.005)))
 	var label := Label3D.new()
 	label.font = FONT
 	label.font_size = 64
@@ -496,7 +577,7 @@ func _add_counter(st: SurfaceTool, group: String, xf: Transform3D, size: float, 
 	label.outline_size = 0
 	label.double_sided = false
 	label.shaded = false
-	label.transform = xf.translated_local(Vector3(0, 0, 0.16))
+	label.transform = xf.translated_local(Vector3(0, 0, 0.17))
 	label.visibility_range_end = LABEL_RANGE
 	add_child(label)
 	_counters.append({"label": label, "group": group, "ped": ped})
@@ -540,10 +621,11 @@ func _add_ped_head(st: SurfaceTool, group: String, at: Vector2, to: Vector2) -> 
 	var basis := Basis(Vector3.UP, atan2(-dir.x, -dir.y)).rotated(Vector3.UP, PI)   # 正面朝向對岸
 	_box(st, Vector3(0.12, 3.0, 0.12), Transform3D(basis, pole + Vector3(0, 1.5, 0)))
 	var head := Transform3D(basis, pole + Vector3(0, 2.55, 0) + basis.z * 0.12)
-	_box(st, Vector3(0.42, 0.85, 0.22), head)
+	_box_on(_signs, HOUSING, Vector3(0.46, 0.89, 0.22), head)
+	_box_on(_signs, LAMP_BLACK, Vector3(0.38, 0.81, 0.22), head.translated_local(Vector3(0, 0, 0.005)))
 	_figure(_ped[group].st.R, head.translated_local(Vector3(0, 0.2, 0.12)), false)
 	_figure(_ped[group].st.G, head.translated_local(Vector3(0, -0.2, 0.12)), true)
-	_add_counter(st, group, head.translated_local(Vector3(0, -0.62, 0)), 0.3, true)
+	_add_counter(group, head.translated_local(Vector3(0, -0.62, 0)), 0.3, true)
 	_end_pole(pole, 0.12)
 
 

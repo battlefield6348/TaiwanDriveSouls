@@ -1,6 +1,8 @@
 class_name MeshUtil
 ## M0 用基本形狀拼場景，之後再換模型。材質依顏色共用。
 
+const UNLIT := 0.1   # 熄滅的燈面幾乎是黑的
+
 static var _mats := {}
 
 
@@ -15,7 +17,7 @@ static func mat(color: Color) -> StandardMaterial3D:
 ## 每顆燈各自一份材質，才能單獨開關
 static func lamp_mat(color: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_color = color * 0.25
+	m.albedo_color = color * UNLIT
 	m.emission = color
 	m.emission_energy_multiplier = 2.5
 	return m
@@ -25,7 +27,7 @@ static func set_lamp(m: StandardMaterial3D, on: bool) -> void:
 	if m.emission_enabled == on:
 		return
 	m.emission_enabled = on
-	m.albedo_color = m.emission if on else m.emission * 0.25
+	m.albedo_color = m.emission if on else m.emission * UNLIT
 
 
 static func box(parent: Node, size: Vector3, pos: Vector3, color: Color, m: Material = null) -> MeshInstance3D:
