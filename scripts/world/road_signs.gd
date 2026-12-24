@@ -73,6 +73,14 @@ func build(parent: Node3D, map: LaneMap) -> void:
 			_overhead(pose, g.width, g.text)
 		else:
 			_regulatory(pose, g.kind, g.get("text", ""))
+	var officers := {}
+	for c in map.speed_cams:
+		_regulatory(_cam_pose(c.sign), "speed_cam", str(int(c.limit)))
+		if c.kind == "fixed":
+			_speed_cam(_cam_pose(c))
+		else:
+			MapBuilder._put(officers, c.pos, _cam_pose(c))
+	MapBuilder._multimesh(root, officers, _officer())
 	for b in map.bus_stops:
 		_bus_stop(_pose(b.pos, b.dir))
 	for y in map.data.get("yield_lines", []):
@@ -285,6 +293,17 @@ func _regulatory(pose: Transform3D, kind: String, text := "") -> void:
 		_face(face, RED, 0.45, 24)
 		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.36, 24)
 		_glyph(text, face.translated_local(Vector3(0,0,0.03)), 0.34 if text.length() < 3 else 0.26, INK)
+	elif kind == "speed_cam":   # 警52 測速取締標誌：三角警告牌內畫照相機，下掛速限與文字
+		_face(face.translated_local(Vector3(0,0.35,0)), RED, 0.72, 3)
+		_face(face.translated_local(Vector3(0,0.35,0.012)), Color.WHITE, 0.54, 3)
+		_box(face, Vector3(0, 0.28, 0.025), Vector3(0.42, 0.24, 0.02), INK)
+		_box(face, Vector3(-0.08, 0.43, 0.025), Vector3(0.14, 0.07, 0.02), INK)
+		_face(face.translated_local(Vector3(0,0.28,0.04)), Color.WHITE, 0.09, 16)
+		_face(face.translated_local(Vector3(0,0.28,0.045)), INK, 0.055, 16)
+		_box(face, Vector3(0, -0.34, 0), Vector3(1.3, 0.5, 0.02), INK)
+		_box(face, Vector3(0, -0.34, 0.012), Vector3(1.24, 0.44, 0.02), Color.WHITE)
+		_glyph("測速照相", face.translated_local(Vector3(0,-0.24,0.03)), 0.23, RED)
+		_glyph("速限" + text, face.translated_local(Vector3(0,-0.45,0.03)), 0.19, INK)
 	elif kind == "curve":
 		_face(face, RED, 0.6, 3)
 		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.44, 3)
@@ -306,6 +325,40 @@ func _regulatory(pose: Transform3D, kind: String, text := "") -> void:
 		_face(face, RED, 0.6, 3, PI)
 		_face(face.translated_local(Vector3(0,0,0.012)), Color.WHITE, 0.4, 3, PI)
 		_glyph("讓", face.translated_local(Vector3(0,0.06,0.03)), 0.26, INK)
+
+
+static func _cam_pose(c: Dictionary) -> Transform3D:
+	var pose := _pose(c.pos, c.dir)
+	pose.origin.y = c.y
+	return pose
+
+
+## 固定式測速照相：灰桿上的方形機箱，鏡頭朝行車方向拍車尾（樣式待查）
+func _speed_cam(pose: Transform3D) -> void:
+	_box(pose, Vector3(0,1.25,0), Vector3(0.16,2.5,0.16), STEEL)
+	_box(pose, Vector3(0,2.8,0), Vector3(0.5,0.7,0.5), Color("d8dbd8"))
+	_box(pose, Vector3(0,2.5,0), Vector3(0.51,0.08,0.51), YELLOW)
+	_box(pose, Vector3(0,2.9,-0.26), Vector3(0.36,0.22,0.02), INK)
+	_box(pose, Vector3(0,2.65,-0.26), Vector3(0.36,0.14,0.02), Color("f4f1dc"))
+
+
+## 路邊取締的警察：站在三腳架測速儀後面，螢光背心與警帽
+static func _officer() -> ArrayMesh:
+	var p := preload("res://scripts/core/profile_mesh.gd").new()
+	var navy := Color("1d2a4d")
+	for x in [-0.09, 0.09]:
+		p.tube(navy, Vector3(x,0.04,0.75), Vector3(x,0.88,0.75), 0.075, 0.09)
+	p.profile(Color("d6e02a"), Vector3(0,1.15,0.75), [[-0.3,0.18,0.12,0],[0.1,0.2,0.13,0],[0.24,0.2,0.1,0],[0.3,0.08,0.08,0]])
+	p.tube(Color("e8ebe6"), Vector3(0,1.08,0.75), Vector3(0,1.14,0.75), 0.2, 0.2, 12)
+	for x in [-1, 1]:
+		p.tube(navy, Vector3(x*0.2,1.36,0.75), Vector3(x*0.08,1.2,0.25), 0.055, 0.045)
+	p.oval(Color("dead85"), Vector3(0,1.6,0.75), Vector3(0.1,0.13,0.11))
+	p.tube(navy, Vector3(0,1.66,0.75), Vector3(0,1.75,0.75), 0.12, 0.15, 12)
+	for a in [0.5, 2.6, 4.7]:
+		p.tube(Color("2b2d31"), Vector3(cos(a)*0.4,0,sin(a)*0.4), Vector3(0,1.15,0), 0.018, 0.018, 5)
+	p.oval(Color("2b2d31"), Vector3(0,1.25,0), Vector3(0.13,0.12,0.2), 8)
+	p.tube(Color("55606c"), Vector3(0,1.25,-0.15), Vector3(0,1.25,-0.32), 0.07, 0.08)
+	return p.finish()
 
 
 ## 公車站牌（樣式待查）：綠底白字，正反面都看得到

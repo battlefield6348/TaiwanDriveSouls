@@ -3,6 +3,7 @@ extends SubViewport
 ## 結算重播：從行車紀錄器的視角，讓幽靈車與 NPC 照錄下的狀態重演，號誌也顯示當時燈號。
 ## 視角（witness.views，沒有就用 witness 本身）每播完一輪換下一個：
 ##   own：自己的行車紀錄器；own_rear：自己的後鏡頭；npc：某台 NPC 車的行車紀錄器（依 id 從錄下的 NPC 位置找）；
+##   cam：測速照相，從儀器的位置定格拍車尾；
 ##   follow：沒有 NPC 的地圖，假想一台同車道後方的車。
 
 const HOLD := 0.8   # 每輪播完停留秒數
@@ -21,6 +22,8 @@ var _vis: VehicleVisuals
 var _cam: Camera3D
 var _t := 0.0
 var _kind := ""
+var plate := Rect2()   # 測速照片裡車牌的位置（像素），給特寫用
+const PLATE := {"car": ["TDS-0520", Vector3(0, 0.52, 2.36)], "scooter": ["TDS-520", Vector3(0, 0.55, 0.92)]}
 var _overlay: Control   # 在別人的行車紀錄器畫面上框出玩家的車
 
 
@@ -49,7 +52,12 @@ func setup(world: Node3D, kind: String, clip: Array, witness: Dictionary, signal
 	_overlay.draw.connect(_draw_mark)
 	add_child(_overlay)
 	_t = 0.0
-	_show(0.0)
+	if _views[0].type == "cam":
+		size = Vector2i(1920, 1080)   # 車牌特寫是放大同一張照片
+		_overlay.size = size
+		_add_plate()
+		_t = _views[0].t - _clip[0].t
+	_show(_t)
 
 
 func _exit_tree() -> void:
@@ -60,7 +68,7 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
-	if _clip.is_empty():
+	if _clip.is_empty() or _views[0].type == "cam":   # 照片是定格
 		return
 	var length: float = _clip[-1].t - _clip[0].t
 	_t += delta
@@ -96,6 +104,8 @@ func _show(offset: float) -> void:
 	match view.type:
 		"own":
 			_dashcam(Geom.v2(v.pos), v.yaw, v.pos.y + 1.25)
+		"cam":
+			_speed_photo(view.cam, v)
 		"own_rear":   # 後鏡頭裝在後擋風玻璃，往後拍
 			_dashcam(Geom.v2(v.pos) - Geom.forward_of(v.yaw) * 1.4, v.yaw + PI, v.pos.y + 1.3)
 		"npc":
@@ -112,6 +122,13 @@ func _show(offset: float) -> void:
 ## 框出玩家的車並標「你」；被擋住也照樣框，出了畫面就在邊緣用箭頭指方向
 func _draw_mark() -> void:
 	if not _ghost.visible:
+		return
+	if _views[_view].type == "cam":
+		if _views[_view].cam.kind == "police":   # 手持式雷射測速儀的瞄準標記
+			var at := _cam.unproject_position(_ghost.global_position + Vector3.UP * 1.25)   # 不蓋到車牌
+			_overlay.draw_arc(at, 26, 0, TAU, 32, MARK, 3)
+			for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+				_overlay.draw_line(at + d * 14, at + d * 52, MARK, 3)
 		return
 	var h: Vector3 = HALF.get(_kind, HALF.car)
 	var xf := _ghost.global_transform
@@ -154,6 +171,33 @@ func _draw_mark() -> void:
 	_overlay.draw_colored_polygon(PackedVector2Array([tip + dir * 18, tip + side, tip - side]), MARK)
 	_overlay.draw_string_outline(font, tip - dir * 26 + Vector2(-12, 9), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, Color.BLACK)
 	_overlay.draw_string(font, tip - dir * 26 + Vector2(-12, 9), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, MARK)
+
+
+## 從測速儀的鏡頭拍車尾
+func _speed_photo(c: Dictionary, v: Dictionary) -> void:
+	var at: Vector2 = c.pos + c.dir * 0.5
+	_cam.fov = 26
+	_cam.global_position = Vector3(at.x, c.y + (2.9 if c.kind == "fixed" else 1.3), at.y)
+	_cam.look_at(v.pos + Vector3.UP * 1.0)
+	var p: Vector3 = _ghost.to_global(PLATE[_kind][1])
+	var mid := _cam.unproject_position(p)
+	var half := _cam.unproject_position(p + _cam.global_basis.x * 0.3).x - mid.x
+	plate = Rect2(mid - Vector2(half, half * 0.5), Vector2(half * 2, half))
+
+
+## 車牌：白底黑字
+func _add_plate() -> void:
+	var at: Vector3 = PLATE[_kind][1]
+	MeshUtil.box(_ghost, Vector3(0.38, 0.17, 0.02) if _kind == "car" else Vector3(0.3, 0.16, 0.02), at, Color(0.95, 0.95, 0.93))
+	var text := Label3D.new()
+	text.text = PLATE[_kind][0]
+	text.font = preload("res://fonts/default_font.tres")
+	text.font_size = 96
+	text.pixel_size = 0.0008 if _kind == "car" else 0.0007
+	text.outline_size = 0
+	text.modulate = Color(0.05, 0.05, 0.05)
+	text.position = at + Vector3(0, 0, 0.012)
+	_ghost.add_child(text)
 
 
 ## 行車紀錄器裝在擋風玻璃上緣，朝車頭方向拍

@@ -63,12 +63,30 @@ func _initialize() -> void:
 		visual.apply(snap)
 		check(visual._helmet.visible == belt, "重播騎士應依紀錄顯示安全帽")
 	ghost.free()
+	await _restart(main)
 	main.free()
 	await _hit_pole("car", 2.0)
 	await _hit_pole("car", 12.0)
 	await _hit_pole("scooter", 12.0)
 	print("smoke done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
+
+
+## 重新開始：不重載地圖就回到選車，再開一局是乾淨的；撞斷的號誌桿要立回來
+func _restart(main) -> void:
+	var map = main.map
+	var world: int = main.get_child_count()
+	main.signals.break_pole(0, Vector2.UP)
+	main.restart()
+	await main.get_tree().process_frame
+	await main.get_tree().process_frame
+	check(main.vehicle == null and main._preview.current and main.violations.is_empty(), "重新開始應回到選車畫面")
+	check(is_same(main.map, map) and not main.signals.poles[0].down, "地圖沿用、號誌桿立回來")
+	main.spawn("scooter")
+	await main.driving_ready
+	check(main.vehicle.kind == "scooter" and main.vehicle.cam.current and not main._ended, "重新開始後可以再開一局")
+	check(main.get_child_count() <= world, "上一局的東西應清乾淨")
+	await main.get_tree().process_frame   # 訊號發完才能釋放場景
 
 
 ## 開車撞號誌桿：慢速只被擋下；快的 5 秒後結算，汽車會撞斷

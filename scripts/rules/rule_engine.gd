@@ -14,7 +14,6 @@ const HALT_FRESH := 30.0      # 停下後幾秒內越線才算數
 const WRONG_SEC := 1.0        # 與車道方向相反行駛超過幾秒算逆向（遊戲判定）
 const BAN_SEC := 1.0          # 機車在禁行機車車道行駛超過幾秒算違規（遊戲判定）
 const SPEED_TOL := 10.0       # 超過速限未逾 10 公里不記（處理細則 §12 第1項第11款得勸導免罰）
-const SPEED_SEC := 2.0        # 超速持續幾秒才記（剛開進速限較低的路段要有時間減速，遊戲判定）
 const SPEED_RULES := {false: ["speeding", "speeding_20", "speeding_40", "speeding_60"],   # 一般道路、國道，各級距每 20 公里
 	true: ["speeding_highway", "speeding_highway_20", "speeding_40", "speeding_60"]}
 const MAJOR_SEC := 3.0        # 支線道越線時，幹線道的車幾秒內會到路口算沒讓（遊戲判定）
@@ -47,9 +46,7 @@ var _on_highway := false
 var _ban_for := 0.0
 var _from := {}               # 最近開過的車道，以及離開時已亮夠久的方向燈
 var _from_turn := 0
-var _speed_tier := -1         # 目前的超速級距，-1＝沒超速
-var _speed_for := 0.0         # 在這個級距（或更高）持續幾秒
-var _speeding := {}           # 最近一次超速違規：{v, tier, t, inter, on: 還沒降下來}
+var _photo := {}              # 最近一次被測速照相：{t, inter}
 var _belt_done := []           # 這次沒繫安全帶期間已記過的違規
 
 
@@ -87,8 +84,8 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	if not lane.is_empty():   # 路口內、路肩上：維持前一刻的狀態
 		_check_direction(lane, p2, fwd, cur, dt, out)
 		_check_scooter_ban(lane, cur, dt, out)
-		_check_speed(lane, cur, dt, out)
 		_check_turn(lane, p2, fwd, cur, out)
+	_check_cams(lane, p1, p2, cur, out)
 	_check_watch(p2, cur, out)
 	_check_fog(cur, out)
 	_check_belt(cur, out)
@@ -341,28 +338,21 @@ func _check_scooter_ban(lane: Dictionary, s: Dictionary, dt: float, out: Array) 
 			_emit("scooter_ban_lane", s, out)
 
 
-## 超速：同一次超速（或 6 分鐘內未經路口）只記最高級距，級距升高時以 replaces 取代前一筆
-func _check_speed(lane: Dictionary, s: Dictionary, dt: float, out: Array) -> void:
-	var limit: float = lane.get("limit", 0.0)
-	var over := absf(s.speed) * 3.6 - limit
-	var tier := -1 if limit <= 0.0 or over <= SPEED_TOL else clampi(ceili(over / 20.0) - 1, 0, 3)
-	_speed_for = 0.0 if tier > _speed_tier else _speed_for + dt
-	_speed_tier = tier
-	if tier < 0:
-		if not _speeding.is_empty():
-			_speeding.on = false
-		return
-	if _speed_for < SPEED_SEC:
-		return
-	var same: bool = not _speeding.is_empty() and (_speeding.on or (s.t - _speeding.t < DEDUPE_SEC and _speeding.inter == intersections))
-	if same and tier <= _speeding.tier:
-		_speeding.on = true
-		return
-	var v := {"id": SPEED_RULES[lane.hw.begins_with("motorway")][tier], "t": s.t, "pos": s.pos, "yaw": s.yaw}
-	if same:
-		v.replaces = _speeding.v
-	_speeding = {"v": v, "tier": tier, "t": s.t, "inter": intersections, "on": true}
-	out.append(v)
+## 超速民眾不能檢舉，只有開過測速照相或警察的測速儀才會記；6 分鐘內未經路口只罰一次
+func _check_cams(lane: Dictionary, p1: Vector2, p2: Vector2, s: Dictionary, out: Array) -> void:
+	for c in map.speed_cams:
+		if absf(s.pos.y - c.y) > 3.0 or (p2 - p1).dot(c.dir) <= 0.0 or not Geom.crosses(p1, p2, c.a, c.b):
+			continue
+		var limit: float = lane.get("limit", 0.0)
+		if limit <= 0.0:
+			limit = c.limit
+		var kmh := absf(s.speed) * 3.6
+		if kmh - limit <= SPEED_TOL or (not _photo.is_empty() and s.t - _photo.t < DEDUPE_SEC and _photo.inter == intersections):
+			continue
+		_photo = {"t": s.t, "inter": intersections}
+		var tier := clampi(ceili((kmh - limit) / 20.0) - 1, 0, 3)
+		out.append({"id": SPEED_RULES[lane.get("hw", "").begins_with("motorway")][tier], "t": s.t, "pos": s.pos, "yaw": s.yaw,
+			"cam": c, "kmh": int(kmh), "limit": int(limit), "date": Time.get_datetime_dict_from_system()})
 
 
 ## 從路口的一條車道開到另一條路：比對實際轉向與離開時的方向燈、車道允許的方向

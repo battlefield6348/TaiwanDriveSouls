@@ -1,6 +1,6 @@
 extends Node3D
 ## 選地圖與車 → 自由駕駛 → Enter 停妥後結算。
-## 測試模式：所有違規都記錄（檢舉機率、警察、科技執法在 M2 才加入）。
+## 測試模式：所有違規都記錄（檢舉機率、警察攔停在 M2 才加入）；超速例外，只有開過測速點才記。
 ## 城市地圖（tools/gen_city.py 隨機生成）有 NPC 車輛與行人；撞到後讓車禍演完，5 秒後結算。
 ## 檢舉與重播都來自其他車輛的行車紀錄器；車禍重播自己與對方的行車紀錄器。
 
@@ -29,6 +29,7 @@ var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _chooser: CanvasLayer
 var _preview: Camera3D
 var _ended := false
+var _screen: ResultScreen
 var _start := {}       # 這一局的出生點 {pos, yaw}
 var _loading := CanvasLayer.new()
 var _stage := Label.new()
@@ -70,14 +71,39 @@ func _ready() -> void:
 	rules_data = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
 	await MapBuilder.build(self, map, _show_stage)
 	await _show_stage("設定交通號誌", 7)
-	signals = SignalSystem.new()
-	add_child(signals)
-	signals.setup(map.data.signals, map.data.get("crosswalks", []), map.data.get("flashers", []), map.data.lanes)
+	_add_signals()
 	_show_menu()
 	await _show_stage("準備街景預覽", 8)
 	_progress.value = _progress.max_value
 	_loading.hide()
 	menu_ready.emit()
+
+
+func _add_signals() -> void:
+	signals = SignalSystem.new()
+	add_child(signals)
+	signals.setup(map.data.signals, map.data.get("crosswalks", []), map.data.get("flashers", []), map.data.lanes)
+
+
+## 重新開始：地圖留著不重建，只清掉這一局的車、車流、行人與結算畫面；號誌桿被撞斷過才重做號誌
+func restart() -> void:
+	for n in [_screen, vehicle, traffic, crowd]:
+		if n:
+			n.queue_free()
+	_screen = null
+	vehicle = null
+	traffic = null
+	crowd = null
+	engine = null
+	recorder = StateRecorder.new()
+	violations = []
+	_crash_t = -1.0
+	_ended = false
+	await get_tree().process_frame
+	if signals.poles.any(func(p): return p.down):
+		signals.free()
+		_add_signals()
+	_show_menu()
 
 
 func _show_stage(message: String, step: int, fraction := 0.0) -> void:
@@ -307,9 +333,6 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 			finish()
 		return
 	for v in engine.step(prev, cur):
-		if v.has("replaces"):   # 同一次超速升到更高級距
-			violations.erase(v.replaces)
-			v.erase("replaces")
 		v.witness = _pick_witness(v)
 		violations.append(v)
 	# 違規後再錄 POST 秒才定稿證據片段
@@ -434,6 +457,8 @@ func _stop_reason(me: Dictionary) -> bool:
 
 ## 檢舉都來自其他車的行車紀錄器：找當時拍得到玩家的 NPC 車；沒有 NPC 的地圖假想同車道後方一台車
 func _pick_witness(v: Dictionary) -> Dictionary:
+	if v.has("cam"):
+		return {"type": "cam", "cam": v.cam, "t": v.t, "label": "測速照相"}
 	if traffic:
 		var w := traffic.witness_for(Geom.v2(v.pos), -1, [vehicle.get_rid()], v.pos.y)
 		if not w.is_empty():
@@ -453,6 +478,6 @@ func finish() -> void:
 	vehicle.visible = false   # 重播時只顯示幽靈車
 	hud.queue_free()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	var screen := ResultScreen.new()
-	add_child(screen)
-	screen.show_result(self, signals, rules_data.rules, vehicle.kind, violations, map.data.name)
+	_screen = ResultScreen.new()
+	add_child(_screen)
+	_screen.show_result(self, signals, rules_data.rules, vehicle.kind, violations, map.data.name)

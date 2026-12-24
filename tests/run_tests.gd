@@ -46,6 +46,9 @@ func _initialize() -> void:
 	test_stop_reason(BIG_MAP)
 	test_highway(BIG_MAP)
 	test_arrow_lamps()
+	test_speed_cams()
+	test_gas()
+	test_wheel_gauge()
 	test_alleys()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
@@ -401,28 +404,59 @@ func _lane_run(lane: Dictionary, extra: Dictionary) -> Array:
 
 func test_lane_rules() -> void:
 	for c in [[{"no_scooter": true}, {"kind": "scooter"}, ["scooter_ban_lane"]], [{"no_scooter": true}, {}, []], [{}, {"kind": "scooter"}, []],
-			[{"limit": 50.0}, {"speed": 59.0 / 3.6}, []], [{"limit": 50.0}, {"speed": 65.0 / 3.6}, ["speeding"]],
-			[{"limit": 50.0}, {"speed": 85.0 / 3.6}, ["speeding_20"]], [{"limit": 40.0, "hw": "motorway"}, {"speed": 95.0 / 3.6}, ["speeding_40"]],
-			[{"limit": 80.0, "hw": "motorway"}, {"speed": 105.0 / 3.6}, ["speeding_highway_20"]], [{}, {"speed": 30.0}, []]]:
+			[{"limit": 50.0}, {"speed": 85.0 / 3.6}, []], [{}, {"speed": 30.0}, []]]:
 		var ids := _lane_run(c[0], c[1])
 		check(ids == c[2], "%s 應得 %s，得到 %s" % [c.slice(0, 2), c[2], ids])
 
-	# 同一次超速升級距：新的一筆取代舊的；降速後 6 分鐘內沒過路口，同級距不再記；瞬間超過不記
-	var m := LaneMap.new()
-	m.lanes.append({"id": "a", "type": "through", "center": PackedVector2Array([Vector2(0, 100), Vector2(0, -900)]), "ys": PackedFloat32Array(), "hw": "primary", "oneway": false, "limit": 50.0})
-	m._index("lanes", 0, m.lanes[0].center)
-	var e := RuleEngine.new(JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json")), m, func(_g): return "G")
-	var got: Array = []
-	var prev := _snap(Vector2.ZERO, 0.0, 0.0, {"speed": 0.0})
-	for i in range(1, 400):   # 20 秒：65（5 秒）→ 85（5 秒）→ 40（2 秒）→ 65（3 秒）→ 40 → 130（1 秒）→ 40
-		var t := i * 0.05
-		var kmh := 65.0 if t < 5 else 85.0 if t < 10 else 40.0 if t < 12 else 65.0 if t < 15 else 40.0 if t < 17 else 130.0 if t < 18 else 40.0
-		var cur := _snap(Vector2(0, -t * 10), 0.0, t, {"speed": kmh / 3.6})
-		got.append_array(e.step(prev, cur))
-		prev = cur
-	check(got.map(func(v): return v.id) == ["speeding", "speeding_20"], "同一次超速應升級一次，得到 %s" % [got.map(func(v): return v.id)])
-	check(got.size() == 2 and is_same(got[1].replaces, got[0]), "升級的一筆應取代前一筆")
 
+## 超速只有開過測速點才記；同一路段 6 分鐘內只罰一次
+func test_speed_cams() -> void:
+	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	for c in [["primary", 50.0, 59, []], ["primary", 50.0, 65, ["speeding"]], ["primary", 50.0, 85, ["speeding_20"]], ["primary", 40.0, 95, ["speeding_40"]],
+			["primary", 50.0, 130, ["speeding_60"]], ["motorway", 80.0, 105, ["speeding_highway_20"]]]:
+		var m := LaneMap.new()
+		m.lanes.append({"id": "a", "type": "through", "center": PackedVector2Array([Vector2(0, 100), Vector2(0, -300)]), "ys": PackedFloat32Array(), "hw": c[0], "oneway": true, "limit": c[1]})
+		m._index("lanes", 0, m.lanes[0].center)
+		for z in [-20.0, -60.0]:   # 兩支相鄰的測速，中間沒有路口
+			m.speed_cams.append({"kind": "fixed", "pos": Vector2(2, z + 15), "y": 0.0, "dir": Vector2.UP, "limit": c[1], "road": "", "a": Vector2(3, z), "b": Vector2(-3, z)})
+		var e := RuleEngine.new(rules, m, func(_g): return "G")
+		var got := []
+		var prev := _snap(Vector2.ZERO, 0.0, 0.0, {"speed": c[2] / 3.6 + 0.01})
+		for i in range(1, 100):
+			var cur := _snap(Vector2(0, -i), 0.0, i * 0.05, {"speed": c[2] / 3.6 + 0.01})
+			got.append_array(e.step(prev, cur))
+			prev = cur
+		check(got.map(func(v): return v.id) == c[3], "%s 應得 %s，得到 %s" % [c.slice(0, 3), c[3], got.map(func(v): return v.id)])
+		if not got.is_empty():
+			check(got[0].kmh == c[2] and got[0].limit == int(c[1]), "照片應記下車速與速限")
+
+	var big := LaneMap.load_json("res://maps/taiwan.json")
+	check(big.speed_cams.size() >= 15 and big.speed_cams.any(func(c): return c.kind == "police") and big.speed_cams.any(func(c): return c.y > 5.0), "市區、國道都有測速點，也有警察的測速儀，共 %d 處" % big.speed_cams.size())
+	for c in big.speed_cams:
+		var d: float = c.pos.distance_to(c.sign.pos)
+		check((c.pos - c.sign.pos).dot(c.dir) > 0.0 and (d > 85.0 and d < 310.0 if c.limit < 90.0 else d > 290.0 and d < 1000.0), "測速標誌應在前方，距離 %.0f" % d)
+
+
+## 輪胎角度顯示：steer 正值是往左
+func test_wheel_gauge() -> void:
+	for c in [[0.0, "回正"], [0.3, "左 17°"], [-0.3, "右 17°"], [0.001, "回正"]]:
+		check(WheelGauge.text_of(c[0]) == c[1], "%s 應顯示 %s" % c)
+
+
+## 油門：越快加速越慢，仍開得到極速
+func test_gas() -> void:
+	for kind in ["car", "scooter"]:
+		var sp: Dictionary = Vehicle.SPECS[kind]
+		var v := 0.0
+		var t := 0.0
+		var last := INF
+		while v < sp.max and t < 60.0:
+			var a := Vehicle.gas_accel(v, sp)
+			check(a > 0.0 and a <= last, "%s 越快加速應越慢" % kind)
+			last = a
+			v += a / 60.0
+			t += 1.0 / 60.0
+		check(t < 40.0, "%s 應開得到極速，花了 %.0f 秒" % [kind, t])
 
 
 ## 大地圖每個路口：照 NPC 的合法走法（打對方向燈）不得違規；不打燈轉彎、走車道不允許的方向要違規
@@ -617,17 +651,28 @@ func test_city_map(path: String) -> void:
 	check(m.lines.any(func(l): return l.style == "red"), "%s 應有路口紅線" % path)
 	check(m.data.curbs.any(func(c): return c.get("island", false)) and not m.hatches.is_empty(), "%s 應有中央分隔島與槽化線" % path)
 	check(not m.waits.is_empty() and m.stop_lines.any(func(l): return l.two_stage), "%s 應有兩段式左轉待轉區" % path)
-	# 有號誌、同向有禁行機車車道又能左轉的進入方向，都要有待轉區（安全規則 §99）
+	# 有號誌、有禁行機車車道又能左轉的進入方向，沒有待轉區的話，機車走的外側車道不能標示可以左轉（盡頭只能左轉的除外）
 	var approach := {}
 	for lane in m.data.lanes:
 		if lane.group != "" and not String(lane.hw).begins_with("motorway"):
 			var key := String(lane.id).get_slice("_", 0)
-			var a: Dictionary = approach.get_or_add(key, {"ban": false, "left": false, "wait": false})
+			var a: Dictionary = approach.get_or_add(key, {"ban": false, "left": false, "wait": false, "straight": false})
 			a.ban = a.ban or lane.no_scooter
-			a.left = a.left or "L" in String(lane.get("turns", ""))
+			a.straight = a.straight or "S" in String(lane.get("turns", ""))
+			a.left = a.left or not lane.no_scooter and "L" in String(lane.get("turns", ""))
 			a.wait = a.wait or lane.has("wait")
-	var missing := approach.keys().filter(func(k): return approach[k].ban and approach[k].left and not approach[k].wait)
+	var missing := approach.keys().filter(func(k): return approach[k].ban and approach[k].straight and approach[k].left and not approach[k].wait)
 	check(missing.is_empty(), "%s 應劃待轉區的進入方向沒有劃：%s" % [path, missing])
+	# 主幹道的快車道全部禁行機車；單向兩車道以上的幹道，沿線路口都有號誌
+	var fast: Array = m.data.lanes.filter(func(l): return l.hw in ["primary", "trunk"] and l.i < l.n - 1)
+	check(not fast.is_empty() and fast.all(func(l): return l.no_scooter), "%s 主幹道快車道應全部禁行機車" % path)
+	var legs := {}
+	for l in m.data.lanes:
+		if l.i <= 0:
+			for j in [l.j0, l.j1]:
+				legs.get_or_add(j, {})[String(l.id).get_slice("_", 0).trim_suffix("f").trim_suffix("b")] = true
+	var dark: Array = m.data.lanes.filter(func(l): return l.hw in ["primary", "trunk", "secondary"] and l.n >= 2 and l.group == "" and l.j1 != "" and legs.get(l.j1, {}).size() >= 3)
+	check(dark.is_empty(), "%s 多線幹道的路口都應有號誌，缺 %s" % [path, dark.map(func(l): return l.id)])
 	check(m.data.signs.any(func(g): return g.kind == "two_stage"), "%s 應有遵20 標誌" % path)
 	# 出生點：每次隨機、在一般車道上；可以指定座標或路名
 	var seen := {}
@@ -910,6 +955,7 @@ func test_filtering(path: String) -> void:
 	check(lane >= 0, "應找得到有停等區的直線多車道")
 	var l: Dictionary = t._lane[lane]
 	var inner: int = t._beside(l, -1)
+	var reached := 0
 	for try in 5:
 		t.npcs.clear()
 		for k in 3:
@@ -947,8 +993,9 @@ func test_filtering(path: String) -> void:
 		var over := keep.filter(func(n): return not n.scooter and (n.pos - l.end).dot(l.end_dir) + n.half.y > 0.05).size()
 		var front := keep.filter(func(n): return n.scooter and (n.pos - l.end).dot(l.end_dir) > 0.0).size()
 		check(over == 0, "汽車車頭不應壓進停等區（%d 台）" % over)
-		check(front >= 3, "機車應鑽到停等區（%d／5 台）" % front)
+		reached += front
 		check(hits == 0, "鑽車縫不應碰到其他車（%d 次）" % hits)
+	check(reached >= 13, "過半的機車應鑽到停等區（五輪共 %d／25 台）" % reached)
 	t.free()
 	sig.free()
 

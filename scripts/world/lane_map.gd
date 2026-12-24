@@ -17,6 +17,7 @@ var boxes: Array = []       # 網狀線範圍（PackedVector2Array）
 var hatches: Array = []     # 槽化線範圍（PackedVector2Array）
 var waits: Array = []       # 機慢車待轉區範圍（PackedVector2Array）
 var curbs: Array = []       # 人行道與分隔島的路緣 {pts, island}，人行道（島）在行進方向右側
+var speed_cams: Array = []  # 測速點 {kind: fixed／police, pos, y, dir, limit, road, a, b: 拍照線兩端, sign: {pos, y, dir} 前方的測速取締標誌}
 var bus_stops: Array = []   # 市區幹道最外側車道的公車站牌 {lane: 車道索引, s: 停車位置, pos: 站牌, dir}
 var _islands: Array = []    # 分隔島：[外接方框, 外緣]
 var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高]（那一格內的高度範圍）
@@ -76,7 +77,74 @@ static func load_json(path: String) -> LaneMap:
 			m._islands.append([box, pts])
 	for r in parsed.roads + parsed.get("decks", []):
 		m._add_surface(r)
+	m._place_cams(parsed.lanes)
 	return m
+
+
+const CAM_GAP := 450.0        # 測速點之間至少隔多遠
+const CAM_SHOT := 15.0        # 車子開過儀器多遠時拍車尾
+const CAM_SIGN := {false: 150.0, true: 400.0}   # 標誌在前方多遠：一般道路 100～300m、高速公路 300～1000m（處罰條例 §7-2）
+
+
+## 測速點：每個方向最外側車道的路邊，固定亂數種子，每次都在同樣的地方；三處有一處是警察的測速儀
+func _place_cams(raw: Array) -> void:
+	var order := range(raw.size()).filter(func(i):
+		var l: Dictionary = raw[i]
+		return l.has("j1") and l.i == l.n - 1 and lanes[i].limit >= 40.0 and (lanes[i].hw != "motorway" or lanes[i].limit >= 90.0) and lanes[i].hw != "motorway_link" and not l.get("twist", false))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for k in range(order.size() - 1, 0, -1):
+		var j := rng.randi_range(0, k)
+		var tmp: int = order[k]
+		order[k] = order[j]
+		order[j] = tmp
+	for i: int in order:
+		var c := _curve(lanes[i])
+		var length := c.get_baked_length()
+		if length < 90.0:
+			continue
+		var s := length / 2.0 + 12.0   # 公車站牌在路段中央，過了才放
+		var highway: bool = lanes[i].hw == "motorway"
+		var side := 5.6 if highway else 2.26   # 國道在路肩護欄外
+		var here := _beside(i, s, side)
+		if speed_cams.any(func(o): return o.pos.distance_to(here.pos) < CAM_GAP):
+			continue
+		var back := _upstream(i, s - CAM_SIGN[highway])
+		if back.is_empty():
+			continue
+		var shot := _beside(i, s + CAM_SHOT, side)
+		var right := Vector2(-shot.dir.y, shot.dir.x)
+		here.merge({"kind": "police" if speed_cams.size() % 3 == 2 and not highway else "fixed", "limit": lanes[i].limit, "road": String(raw[i].get("road", "")),
+			"a": shot.pos, "b": shot.pos - right * (side + 1.8 + (lanes[i].n - 1) * 3.6 + (2.2 if lanes[i].part != "" else 0.0)),
+			"sign": _beside(back[0], back[1], side)})
+		speed_cams.append(here)
+
+
+## 車道 i 上 s 公尺處，往右 side 公尺的路邊
+func _beside(i: int, s: float, side: float) -> Dictionary:
+	var at := _spawn_on(lanes[i], s)
+	var d := Geom.forward_of(at.yaw)
+	return {"pos": Geom.v2(at.pos) + Vector2(-d.y, d.x) * side, "y": at.pos.y, "dir": d}
+
+
+## 車道 i 上 s 公尺處；s 是負的就沿同一條路往回找，回傳 [車道, 位置]，路太短回傳空陣列
+func _upstream(i: int, s: float) -> Array:
+	while s < 5.0:
+		var from: Vector2 = lanes[i].center[0]
+		var d: Vector2 = from.direction_to(lanes[i].center[1])
+		var best := -1
+		var near := 45.0
+		for j in lanes.size():
+			var c: PackedVector2Array = lanes[j].center
+			var gap := c[-1].distance_to(from)
+			if j != i and gap < near and lanes[j].hw == lanes[i].hw and c[-2].direction_to(c[-1]).dot(d) > 0.9 and (gap < 1.0 or c[-1].direction_to(from).dot(d) > 0.9):
+				best = j
+				near = gap
+		if best < 0:
+			return []
+		s += _curve(lanes[best]).get_baked_length() + near
+		i = best
+	return [i, s]
 
 
 ## 公車走的車道：市區每個方向兩線道以上的幹道，最外側那一道
