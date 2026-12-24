@@ -6,10 +6,10 @@ extends CharacterBody3D
 signal moved(prev: Dictionary, cur: Dictionary)
 
 const SPECS := {
-	"car": {"max": 31.0, "accel": 5.5, "brake": 15.0, "drag": 1.2, "rev_max": 4.0,
+	"car": {"max": 180.0 / 3.6, "accel": 5.5, "brake": 15.0, "drag": 1.2, "rev_max": 4.0,
 		"lock": deg_to_rad(35), "wheelbase": 2.7, "wheel_turns": deg_to_rad(540),
 		"size": Vector3(1.8, 1.45, 4.5)},
-	"scooter": {"max": 16.0, "accel": 5.0, "brake": 13.0, "drag": 1.5, "rev_max": 0.0,
+	"scooter": {"max": 110.0 / 3.6, "accel": 5.0, "brake": 13.0, "drag": 1.5, "rev_max": 0.0,
 		"lock": deg_to_rad(40), "wheelbase": 1.3, "wheel_turns": deg_to_rad(40),
 		"size": Vector3(0.6, 1.2, 1.75)},
 }
@@ -202,7 +202,7 @@ func _physics_process(dt: float) -> void:
 	elif brake:
 		speed = move_toward(speed, 0, spec.brake * dt)
 	elif gas and can_drive:
-		speed = minf(speed + spec.accel * dt, spec.max) if speed >= -0.3 else move_toward(speed, 0, spec.brake * dt)
+		speed = minf(speed + gas_accel(speed, spec) * dt, spec.max) if speed >= -0.3 else move_toward(speed, 0, spec.brake * dt)
 	else:
 		speed = move_toward(speed, 0, spec.drag * dt)
 	if controls.parked:
@@ -268,6 +268,11 @@ static func steer_step(cur: float, key: float, spd: float, dt: float) -> float:
 	if signf(cur) == signf(key) and absf(cur) > limit:
 		return move_toward(cur, target, 0.8 * dt)   # 加速中超出上限時慢慢鬆回
 	return move_toward(cur, target, dt / (1.0 + v / 8.0))
+
+
+## 油門只有踩與不踩，所以越快加速越慢：起步全力，接近極速時幾乎加不上去（汽車 0～100 約 7 秒、到 160 約 18 秒）
+static func gas_accel(spd: float, sp: Dictionary) -> float:
+	return sp.accel * (1.0 - maxf(spd, 0.0) / (sp.max * 1.04))
 
 
 ## 單車模型：輪胎角度＋軸距決定轉彎半徑，再受輪胎抓地力限制

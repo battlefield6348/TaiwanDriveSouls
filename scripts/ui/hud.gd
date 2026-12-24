@@ -17,6 +17,7 @@ var _hint: Label
 var _started := false   # 車子第一次開動後就不再顯示開場提示
 var _map: MiniMap
 var _fps: Label
+var _wheels := WheelGauge.new()
 var quality := 0   # 自動畫質目前降了幾級
 var _mirror: TextureRect   # 右後照鏡在畫面外時的小畫面
 
@@ -61,6 +62,12 @@ func _ready() -> void:
 	_fps.offset_top = 8
 	_fps.visible = false
 	add_child(_fps)
+	_wheels.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_KEEP_SIZE)
+	_wheels.offset_right = -MiniMap.MINI_SIZE - 24
+	_wheels.offset_left = _wheels.offset_right - WheelGauge.SIZE.x
+	_wheels.offset_bottom = -18
+	_wheels.offset_top = -18 - WheelGauge.SIZE.y
+	add_child(_wheels)
 	_mirror = TextureRect.new()
 	_mirror.flip_h = true
 	_mirror.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -114,6 +121,7 @@ func _unhandled_input(e: InputEvent) -> void:
 func show_state(v: Vehicle, lane: Dictionary) -> void:
 	_mirror.texture = v.hidden_right_mirror()
 	_mirror.visible = _mirror.texture != null
+	_wheels.show_angle(v.steer * v.spec.lock, v.kind == "car")
 	var c := v.controls
 	var car := v.kind == "car"
 	var blink := c.blink_lit(v.clock)

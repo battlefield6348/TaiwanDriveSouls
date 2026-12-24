@@ -140,5 +140,5 @@ func apply(snap: Dictionary) -> void:
 		MeshUtil.set_lamp(_lamps[state[0]], state[1])
 	_wheel.rotation.z = snap.steer * Vehicle.SPECS.car.wheel_turns   # 左轉（steer > 0）從駕駛看是逆時針
 	var kmh: float = absf(snap.speed) * 3.6
-	_needle.rotation.z = deg_to_rad(120) - kmh / 140.0 * deg_to_rad(240)
+	_needle.rotation.z = deg_to_rad(120) - kmh / 200.0 * deg_to_rad(240)
 	_speed_label.text = "%d" % roundi(kmh)
