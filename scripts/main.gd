@@ -26,6 +26,8 @@ var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
 var quality: Quality
 var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
+var _incidents: Array = []
+var _incident_notice: Label
 var _chooser: CanvasLayer
 var _preview: Camera3D
 var _ended := false
@@ -98,6 +100,9 @@ func restart() -> void:
 	recorder = StateRecorder.new()
 	violations = []
 	_crash_t = -1.0
+	_incidents.clear()
+	if is_instance_valid(_incident_notice):
+		_incident_notice.queue_free()
 	_ended = false
 	await get_tree().process_frame
 	if signals.poles.any(func(p): return p.down):
@@ -246,6 +251,11 @@ func _unhandled_input(e: InputEvent) -> void:
 			spawn("car")
 		elif e.physical_keycode == KEY_2:
 			spawn("scooter")
+	elif e.physical_keycode == KEY_P and not _ended and vehicle.stopped():
+		for incident in _incidents:
+			if incident.state == "pending" and vehicle.position.distance_to(incident.pos) <= 30.0:
+				incident.state = "waiting"
+				incident.remaining = 12.0
 	elif e.physical_keycode == KEY_ENTER and not _ended and vehicle.stopped():
 		finish()
 
@@ -332,10 +342,13 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 		if Engine.get_physics_frames() % 2 == 0:   # 重播用的 NPC 位置隔幀存，省記憶體
 			npc = [traffic.snapshot(), crowd.snapshot(), traffic.poses()]
 	recorder.push(cur, signals.clock, npc)
+	_update_incidents(cur, maxf(0.0, cur.t - prev.t))
 	if _crash_t >= 0.0:
-		if cur.t >= _crash_t + CRASH_HOLD:
+		if not vehicle.input_enabled and cur.t >= _crash_t + CRASH_HOLD:
 			finish()
-		return
+			return
+		if vehicle.input_enabled and cur.t >= _crash_t + 2.0:
+			_crash_t = -1.0
 	for v in engine.step(prev, cur):
 		v.witness = _pick_witness(v)
 		violations.append(v)
@@ -403,7 +416,9 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") ->
 		var from: Vector2 = car.pos if not car.is_empty() else Geom.v2(cur.pos) + Geom.forward_of(cur.yaw).orthogonal() * -0.1
 		_fall_off(cur, from, car.dir * car.speed * 0.3 if id == "struck" else push * 0.2)
 		vehicle.speed = 0.0
-	vehicle.input_enabled = false
+	vehicle.input_enabled = vehicle.kind == "car" and id != "river"
+	if vehicle.input_enabled:
+		_incidents.append({"pos": cur.pos, "state": "pending", "remaining": 0.0})
 	var views := [{"type": "own", "label": "自己的行車紀錄器"}]
 	if not car.is_empty():
 		traffic.knock(car, push, Geom.v2(cur.pos))
@@ -437,7 +452,9 @@ func _rear_ended(cur: Dictionary, me: Dictionary, rear: Dictionary) -> void:
 	traffic.knock(rear, Vector2.ZERO, me.pos)
 	_fall_off(cur, rear.pos, rear.dir * rear.speed * 0.3)
 	vehicle.speed = 0.0
-	vehicle.input_enabled = false
+	vehicle.input_enabled = vehicle.kind == "car"
+	if vehicle.input_enabled:
+		_incidents.append({"pos": cur.pos, "state": "pending", "remaining": 0.0})
 	if not _stop_reason(me):
 		_report_stop(cur, rear)
 	var views := [{"type": "own_rear", "label": "自己的行車紀錄器（後鏡頭）"},
@@ -483,6 +500,39 @@ func _pick_witness(v: Dictionary) -> Dictionary:
 		if not w.is_empty():
 			return w
 	return {"type": "follow", "label": "後方車輛的行車紀錄器"}
+
+
+## 簡化事故處理：現場停車報警，等待到場及處理；完成後繼續本局。
+func _update_incidents(cur: Dictionary, dt: float) -> void:
+	var message := ""
+	for incident in _incidents:
+		if incident.state == "resolved" or incident.state == "fled":
+			continue
+		var distance: float = cur.pos.distance_to(incident.pos)
+		if distance > 80.0:
+			incident.state = "fled"
+			violations.append({"id": "hit_and_run", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
+				"witness": {"type": "own", "label": "事故後駛離紀錄"}})
+			message = "已記錄事故後駛離現場；可繼續駕駛"
+		elif incident.state == "pending":
+			message = "發生事故：在現場附近停妥，按 P 報警；未處理駛離會記錄逃逸"
+		else:
+			if distance <= 30.0 and vehicle.stopped():
+				incident.remaining -= dt
+			if incident.remaining <= 0.0:
+				incident.state = "resolved"
+				message = "警方已完成事故處理，可以繼續駕駛"
+			elif distance > 30.0 or not vehicle.stopped():
+				message = "請回到事故附近停妥，等待警方處理"
+			else:
+				message = ("已報警，等待警方到場：%d 秒" % ceili(incident.remaining - 6.0)) if incident.remaining > 6.0 else ("警方正在處理事故：%d 秒" % ceili(incident.remaining))
+	if not message.is_empty():
+		if not is_instance_valid(_incident_notice):
+			_incident_notice = Label.new()
+			_incident_notice.position = Vector2(24, 210)
+			_incident_notice.add_theme_font_size_override("font_size", 20)
+			hud.add_child(_incident_notice)
+		_incident_notice.text = message
 
 
 func finish() -> void:

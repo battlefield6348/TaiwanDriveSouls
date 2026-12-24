@@ -85,6 +85,13 @@
    "report_chance": 0.2,
    "explain": "霧燈只能在雨天或霧天等視線不清時使用，晴天開霧燈會造成其他用路人眩光。"
   },
+  "hit_and_run": {
+   "name": "事故後未處理駛離現場（遊戲判定）",
+   "law": "遊戲事件，非法律責任認定",
+   "vehicles": ["car", "scooter"],
+   "fine": {}, "points": 0, "reportable": false, "camera": false, "report_chance": 0,
+   "explain": "事故尚未完成報警及現場處理即離開事故點 80 公尺，記錄一次駛離事件。距離與等待時間皆為遊戲參數，非法律標準。"
+  },
   "crash": {
    "name": "肇事（碰撞車輛或行人）",
    "law": "處罰條例 §62（肇事處置）；致人傷亡另涉刑責",
@@ -94,7 +101,7 @@
    "reportable": false,
    "camera": false,
    "report_chance": 0,
-   "explain": "發生碰撞，5 秒後結算，重播自己與對方的行車紀錄器。實際肇事須停車處置並報警，致人受傷另有刑事責任。"
+   "explain": "汽車碰撞後可繼續操控，在事故附近停妥按 P 報警，等待警方處理完成後可繼續駕駛。機車倒地與墜河仍會結算。"
   },
   "stop_sign": {
    "name": "停車再開未停車",
