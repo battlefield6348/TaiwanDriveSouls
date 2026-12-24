@@ -3,6 +3,7 @@ extends Node3D
 ## 各路口號誌：燈號完全由「時鐘＋路口時制＋偏移」決定，
 ## 所以證據紀錄只需存時鐘，重播時設定 override_clock 即可還原所有燈號。
 ## 台灣常見橫式燈頭：綠色燈箱、每顆燈一格、上有遮簷，由左至右紅、黃、綠；左轉不會遇到對向綠燈的方向，綠燈用箭頭。
+## 有左轉時相的路口（head.left）：圓形紅燈和箭頭綠燈並亮（§206-2），先直行、右轉，走完才換左轉。
 
 const COLORS := {"R": Color(1, 0.12, 0.1), "Y": Color(1, 0.7, 0.05), "G": Color(0.02, 1, 0.22)}
 const POLE := Color(0.62, 0.64, 0.64)
@@ -20,6 +21,7 @@ var override_clock = null    # 重播時為錄下的時鐘
 var _sig := {}               # 路口 id -> {cycle, offset, total}
 var _groups := {}            # 群組 "J1:A" -> [路口 id, "A"]
 var _lamps := {}             # 群組 -> {R/Y/G: material}
+var _split := {}             # 有左轉時相的燈頭：直行群組 -> {left, R/Y/G/L: material}
 var _shown := {}             # 群組 -> 目前顯示的燈號
 var _signs := SurfaceTool.new()   # 燈桿與懸臂上的標誌牌（頂點色）
 var _counters: Array = []    # 倒數計時顯示器：{label, group, ped}
@@ -272,6 +274,12 @@ func _process(delta: float) -> void:
 	if sec != _last_second:
 		_last_second = sec
 		_update_counters()
+	for g in _split:
+		var on := split_lit(state(g), state(_split[g].left))
+		if _shown.get(_split[g].left) != on:
+			_shown[_split[g].left] = on
+			for c in ["R", "Y", "G", "L"]:
+				MeshUtil.set_lamp(_split[g][c], c in on)
 	for g in _lamps:
 		var lit := state(g)
 		if _shown.get(g) == lit:
@@ -281,6 +289,13 @@ func _process(delta: float) -> void:
 			MeshUtil.set_lamp(_lamps[g][c], c == lit)
 
 
+## 有左轉時相的燈頭亮哪些燈（L：左轉箭頭，G：其他箭頭）
+static func split_lit(ahead: String, left: String) -> String:
+	if "Y" in [ahead, left]:
+		return "Y"
+	return "R" + ("G" if ahead == "G" else "") + ("L" if left == "G" else "")
+
+
 ## opposed：對向同時綠燈，左轉要讓直行，不能給左轉箭頭
 func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 	var group: String = h.group
@@ -288,6 +303,13 @@ func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 		_lamps[group] = {}
 		for c in COLORS:
 			_lamps[group][c] = MeshUtil.lamp_mat(COLORS[c])
+	var mats: Dictionary = _lamps[group]
+	if h.has("left"):
+		if not _split.has(group):
+			_split[group] = {"left": h.left, "L": MeshUtil.lamp_mat(COLORS.G)}
+			for c in COLORS:
+				_split[group][c] = MeshUtil.lamp_mat(COLORS[c])
+		mats = _split[group]
 	_begin_pole()
 	var basis := Basis(Vector3.UP, h.yaw)
 	var pole := Vector3(h.pole[0], 0, h.pole[1])
@@ -308,9 +330,9 @@ func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 		_lamp_cell(at)
 		var turn := "lsr".find(lamps[i])
 		if turn >= 0:
-			_led_arrow(at, turn, _lamps[group].G)
+			_led_arrow(at, turn, mats.L if turn == 0 and h.has("left") else mats.G)
 		else:
-			MeshUtil.lens(self, 0.3, 0.04, at * Vector3(0, 0, 0.23), basis, _lamps[group][lamps[i]]).visibility_range_end = LAMP_RANGE
+			MeshUtil.lens(self, 0.3, 0.04, at * Vector3(0, 0, 0.23), basis, mats[lamps[i]]).visibility_range_end = LAMP_RANGE
 	_add_counter(h.group, Transform3D(basis, head + basis * Vector3(left - 0.72, 5.6, 0)), 0.8, false)
 	_end_pole(pole, 0.3)
 
@@ -319,7 +341,7 @@ func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 func _arrows_of(h: Dictionary, opposed: bool) -> String:
 	var all := "".join(_turns_of(h).map(func(l): return l[2]))
 	var turns := "".join(["L", "S", "R"].filter(func(t): return t in all))
-	return "" if opposed and "L" in turns and turns != "L" else turns
+	return "" if opposed and "L" in turns and turns != "L" and not h.has("left") else turns
 
 
 ## 一格燈箱：切角的綠色方盒、黑色鏡面座、上半圈遮簷
@@ -492,7 +514,7 @@ func _add_clutter(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> 
 func _turns_of(h: Dictionary) -> Array:
 	var f := Vector2(-sin(h.yaw), -cos(h.yaw))   # 行車方向
 	var at := Vector2(h.head[0], h.head[1])
-	var found: Array = _lane_turns.filter(func(l): return l[0] == h.group and (at - l[3]).dot(f) > 0.0 and absf((at - l[3]).cross(f)) < 12.0 and at.distance_to(l[3]) < 70.0)
+	var found: Array = _lane_turns.filter(func(l): return l[0] in [h.group, h.get("left")] and (at - l[3]).dot(f) > 0.0 and absf((at - l[3]).cross(f)) < 12.0 and at.distance_to(l[3]) < 70.0)
 	found.sort_custom(func(a, b): return a[1] < b[1])
 	return found
 

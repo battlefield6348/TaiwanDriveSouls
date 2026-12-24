@@ -53,6 +53,7 @@ func _initialize() -> void:
 	test_river()
 	test_npc_collision(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
+	test_left_phase(BIG_MAP)
 	test_speed_feel()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
@@ -507,6 +508,47 @@ func test_npc_dashcam(path: String) -> void:
 	sig.free()
 
 
+## 左轉時相：直行走完才亮左轉箭頭，不和任何方向同時綠燈；左轉車等自己的燈
+func test_left_phase(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var n_left := 0
+	for s in m.data.signals:
+		for h in s.heads:
+			if not h.has("left"):
+				continue
+			n_left += 1
+			var key: String = h.left.get_slice(":", 1)
+			var main := key.left(1)
+			var i: int = range(s.cycle.size()).filter(func(k): return s.cycle[k][key] == "G")[0]
+			check(s.cycle.filter(func(c): return c[key] == "G").all(func(c): return c.values().count("G") == 1), "%s 左轉綠燈時其他方向應全紅" % s.id)
+			check(s.cycle[i - 3][main] == "G" and s.cycle[i - 2][main] == "Y", "%s 左轉燈應接在同方向直行之後" % s.id)
+	check(n_left > 100, "幹道路口應有左轉時相（%d 個方向）" % n_left)
+	check(SignalSystem.split_lit("G", "R") == "RG" and SignalSystem.split_lit("R", "G") == "RL" and SignalSystem.split_lit("Y", "R") == "Y", "燈頭應先亮直行箭頭、再亮左轉箭頭")
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var lane: int = range(t._lane.size()).filter(func(i): return t._lane[i].group.ends_with("L") and t._lane[i].turns == "L" and t._lane[i].len > 25.0 and not t._next[i].is_empty())[0]
+	var g: String = t._lane[lane].group
+	while sig.state(g.left(-1)) != "G":
+		sig.clock += 0.1
+	t._spawn(lane, t._lane[lane].len - 12.0, false)
+	var car: Dictionary = t.npcs[0]
+	var me := {"pos": car.pos + Vector2(0, 60), "dir": Vector2(0, 1), "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 50.0}
+	var went := ""
+	for k in 60 * 60:
+		sig.clock += 1.0 / 60
+		t.npcs = [car]
+		t.step(1.0 / 60, me, PackedVector2Array())
+		if car.link:
+			went = sig.state(g)
+			break
+	check(went in ["G", "Y"], "左轉車應等左轉燈亮才走（%s）" % went)
+	t.free()
+	sig.free()
+
+
 ## 速度感：市區幾乎不變，180 明顯
 func test_speed_feel() -> void:
 	var v := Vehicle.new()
@@ -766,6 +808,7 @@ func test_city_map(path: String) -> void:
 	for s in m.data.signals:
 		for h in s.heads:
 			groups[h.group] = true
+			groups[h.get("left", h.group)] = true
 	var orphan := m.stop_lines.filter(func(s): return not groups.has(s.group) and s.ctrl == "")
 	check(orphan.is_empty(), "每條停止線都應對應到號誌群組或無號誌管制（孤兒 %d 條）" % orphan.size())
 	# 無號誌路口的每種管制每張圖至少一處

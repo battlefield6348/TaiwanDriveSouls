@@ -336,11 +336,14 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                 spans = [("scooter", L - stop_s, x0, w), ("car", L - car_s, x0, w)] if box else [("all", L - stop_s, left, w)]
                 if box and x0 > left:
                     spans.append(("all", L - stop_s, left, x0))
+                # 左轉專用道的停止線自成一段，左轉燈另外管（見 protect_left）
+                cut_x = 0.0 if bay else next((i for i, t in enumerate(turns or []) if t != "L"), 0) * lw
+                spans = [(k, s, *x) for k, s, lo, hi in spans for x in ([(lo, cut_x), (cut_x, hi)] if lo < cut_x < hi else [(lo, hi)])]
                 for kind, s, lo, hi in spans:
                     p, d = point_at(path, s)
                     rt = right_of(d)
                     a, b2 = add(p, mul(rt, gap + lo + 0.1)), add(p, mul(rt, gap + hi))
-                    stops.append({"id": f"{eid}_{kind}{'_ns' if kind == 'all' and box else ''}", "kind": kind, "group": "",
+                    stops.append({"id": f"{eid}_{kind}{'_ns' if kind == 'all' and box else ''}{'_left' if hi <= cut_x else ''}", "kind": kind, "group": "",
                                   "a": r2(a), "b": r2(b2), "dir": [round(d[0], 4), round(d[1], 4)]})
                     out["paints"].append(_paint(mul(add(a, b2), 0.5), hi - lo - 0.1, 0.2 if kind == "car" else 0.4, d))   # 停等區後緣線寬 20cm
                 if box:
@@ -419,7 +422,8 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                           "cross": cross,
                           "pole": r2(pole),
                           "head": r2(add(base, mul(right_of(d), a["gap"] + a["w"] / 2)))})
-        cycle = make_cycle(apps, rng)
+        lefts = protect_left(jid, apps, heads)
+        cycle = make_cycle(apps, rng, lefts)
         off = rng.randrange(int(sum(c["t"] for c in cycle)))
         out["signals"].append({"id": jid, "cycle": cycle, "offset": off, "heads": heads})
         main_axis[n] = axes
@@ -547,7 +551,7 @@ def wait_boxes(out, paved, n, center, apps, radius, back):
         ex = max(exits, key=lambda l: l["i"])
         k = len(out["waits"])
         out["waits"].append({"pts": [r2(q) for q in corners], "pos": r2(P), "dir": [round(dB[0], 4), round(dB[1], 4)],
-                             "group": b["lanes"][0]["group"], "exit": ex["id"]})
+                             "group": b["lanes"][-1]["group"], "exit": ex["id"]})
         for ln in a["lanes"]:
             ln["wait"] = k
         for st in a["stops"]:
@@ -1090,8 +1094,40 @@ def phase_of(d, axes):
     return "ABCDEF"[len(axes) - 1]
 
 
-def make_cycle(apps, rng):
-    """每個時相：綠燈（依進入車道數加長）→ 黃燈 3 秒 → 全紅 2 秒。至少有 A、B 兩組，行人跟著走。"""
+LEFT_G = 8          # 左轉箭頭綠燈秒數
+RED_MAX = 43        # 直行最長紅燈（不含自己的全紅 2 秒）
+
+
+def green_cap(k, m):
+    """k 個直行時相、m 個左轉時相，直行綠燈最多幾秒，紅燈才不會超過 RED_MAX。"""
+    return min(25, int((RED_MAX - m * (LEFT_G + 5)) / (k - 1) - 5))
+
+
+def protect_left(jid, apps, heads):
+    """車流量大的路口（兩車道以上、有左轉專用道，對向又有直行車）左轉另外用箭頭燈（§206-2），等直行走完才亮。
+    左轉車道與那一段停止線改掛「時相＋L」群組。回傳有左轉時相的直行時相；紅燈會太長就不加，車道多的優先。"""
+    want = {}
+    for a, h in zip(apps, heads):
+        left = [l for l in a["lanes"] + ([a["bay"]] if a["bay"] else []) if l.get("turns") == "L"]
+        facing = any(b["phase"] == a["phase"] and dot2(a["dir"], b["dir"]) < -0.7 and any(set(l.get("turns", "")) & {"S", "R"} for l in b["lanes"])
+                     for b in apps)
+        if len(a["lanes"]) >= 2 and left and facing and any(l.get("turns") != "L" for l in a["lanes"]):
+            want.setdefault(a["phase"], []).append((a, h, left))
+    k = len({a["phase"] for a in apps} | {"A", "B"})
+    out = []
+    for g in sorted(want, key=lambda g: (-max(a["w"] for a, _, _ in want[g]), g)):
+        if green_cap(k, len(out) + 1) < 8:
+            break
+        out.append(g)
+        for a, h, left in want[g]:
+            for x in left + [s for s in a["stops"] if s["id"].endswith("_left")]:
+                x["group"] = f"{jid}:{g}L"
+            h["left"] = f"{jid}:{g}L"
+    return out
+
+
+def make_cycle(apps, rng, lefts=()):
+    """每個時相：綠燈（依進入車道數加長）→ 黃燈 3 秒 → 全紅 2 秒，有左轉時相的再接左轉箭頭。至少有 A、B 兩組，行人跟著走。"""
     lanes = defaultdict(float)
     for a in apps:
         g = a["phase"]
@@ -1099,13 +1135,15 @@ def make_cycle(apps, rng):
     phases = sorted(set(lanes) | {"A", "B"})
     out = []
     for g in phases:
-        red = {h: "R" for h in phases}
+        red = {h: "R" for h in phases + [x + "L" for x in sorted(lefts)]}
         # 遊戲節奏：綠燈 8 秒＋每車道 3 秒（上限 25 秒），兩時相路口紅燈約 20～30 秒（實際號誌週期常見 90～150 秒）
         # 紅燈最長約 45 秒：等其他 k-1 個時相（各綠燈＋黃 3＋全紅 2）輪完，每相綠燈至少 8 秒
-        cap = max(8, min(25, int(43 / (len(phases) - 1) - 5)))
+        cap = max(8, green_cap(len(phases), len(lefts)))
         out.append({"t": min(cap, int(8 + 3 * lanes.get(g, 0) + rng.randrange(4))), **red, g: "G"})
         out.append({"t": 3, **red, g: "Y"})
         out.append({"t": 2, **red})
+        if g in lefts:
+            out += [{"t": LEFT_G, **red, g + "L": "G"}, {"t": 3, **red, g + "L": "Y"}, {"t": 2, **red}]
     return out
 
 
