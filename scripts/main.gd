@@ -28,6 +28,7 @@ var quality: Quality
 var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _incidents: Array = []
 var _incident_notice: Label
+var _notice_until := 0.0
 var _chooser: CanvasLayer
 var _preview: Camera3D
 var _ended := false
@@ -101,6 +102,7 @@ func restart() -> void:
 	violations = []
 	_crash_t = -1.0
 	_incidents.clear()
+	_notice_until = 0.0
 	if is_instance_valid(_incident_notice):
 		_incident_notice.queue_free()
 	_ended = false
@@ -251,7 +253,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			spawn("car")
 		elif e.physical_keycode == KEY_2:
 			spawn("scooter")
-	elif e.physical_keycode == KEY_P and not _ended and vehicle.stopped():
+	elif e.physical_keycode == KEY_L and not _ended and vehicle.stopped():
 		for incident in _incidents:
 			if incident.state == "pending" and vehicle.position.distance_to(incident.pos) <= 30.0:
 				incident.state = "waiting"
@@ -354,8 +356,9 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 		violations.append(v)
 	# 違規後再錄 POST 秒才定稿證據片段
 	for v in violations:
-		if not v.has("clip") and cur.t >= v.t + StateRecorder.POST:
-			v.clip = recorder.clip_around(v.t)
+		var post := CRASH_HOLD if v.id in CRASHES else StateRecorder.POST
+		if not v.has("clip") and cur.t >= v.t + post:
+			v.clip = recorder.clip_around(v.t, post)
 
 
 ## 撞上號誌桿：慢速被擋下；快的結算為車禍，汽車會撞斷，機車只撞得斷細的行人號誌桿
@@ -505,6 +508,7 @@ func _pick_witness(v: Dictionary) -> Dictionary:
 ## 簡化事故處理：現場停車報警，等待到場及處理；完成後繼續本局。
 func _update_incidents(cur: Dictionary, dt: float) -> void:
 	var message := ""
+	var active_message := ""
 	for incident in _incidents:
 		if incident.state == "resolved" or incident.state == "fled":
 			continue
@@ -515,7 +519,8 @@ func _update_incidents(cur: Dictionary, dt: float) -> void:
 				"witness": {"type": "own", "label": "事故後駛離紀錄"}})
 			message = "已記錄事故後駛離現場；可繼續駕駛"
 		elif incident.state == "pending":
-			message = "發生事故：在現場附近停妥，按 P 報警；未處理駛離會記錄逃逸"
+			message = "事故現場距離 %d 公尺｜停妥按 L 報警｜未處理駛離會記錄逃逸" % roundi(distance)
+			active_message = message
 		else:
 			if distance <= 30.0 and vehicle.stopped():
 				incident.remaining -= dt
@@ -526,13 +531,24 @@ func _update_incidents(cur: Dictionary, dt: float) -> void:
 				message = "請回到事故附近停妥，等待警方處理"
 			else:
 				message = ("已報警，等待警方到場：%d 秒" % ceili(incident.remaining - 6.0)) if incident.remaining > 6.0 else ("警方正在處理事故：%d 秒" % ceili(incident.remaining))
+			if incident.state == "waiting":
+				active_message = message
+	if not active_message.is_empty():
+		message = active_message
 	if not message.is_empty():
+		_notice_until = cur.t + 5.0
 		if not is_instance_valid(_incident_notice):
 			_incident_notice = Label.new()
-			_incident_notice.position = Vector2(24, 210)
+			_incident_notice.position = Vector2(24, 340)
+			_incident_notice.size.x = 650
+			_incident_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			_incident_notice.add_theme_font_size_override("font_size", 20)
+			_incident_notice.add_theme_constant_override("outline_size", 6)
+			_incident_notice.add_theme_color_override("font_outline_color", Color.BLACK)
 			hud.add_child(_incident_notice)
 		_incident_notice.text = message
+	if is_instance_valid(_incident_notice):
+		_incident_notice.visible = cur.t < _notice_until
 
 
 func finish() -> void:
