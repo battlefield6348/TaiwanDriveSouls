@@ -340,7 +340,7 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	var dt: float = cur.t - prev.t
 	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),
 		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2), "speed": cur.speed, "y": cur.pos.y}
-	crowd.step(dt, me.pos)
+	crowd.step(dt, me.pos, traffic.positions() + PackedVector2Array([me.pos]))
 	traffic.step(dt, me, crowd.positions())
 	if _crash_t >= 0.0:
 		return

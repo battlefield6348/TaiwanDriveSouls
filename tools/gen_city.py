@@ -52,6 +52,7 @@ GRID = 20.0                    # 路緣計算用的空間格大小
 SEED = 13                      # 換種子會換一批街道；換完要跑 check_map.py
 
 MAJOR = {"motorway", "trunk", "primary", "secondary"}
+ALLEY = {"residential", "living_street"}   # 巷弄：沒有人行道與路緣石，房子貼著路邊
 SIGNAL_HW = MAJOR | {"tertiary"}
 DRIVABLE = {"motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link", "secondary", "secondary_link",
             "tertiary", "tertiary_link", "unclassified", "residential", "living_street"}
@@ -188,7 +189,8 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random, no_ban=frozens
         motorway = e["hw"].startswith("motorway")
         L = poly_len(pts)
         out["roads"].append({"pts": [r2(p) for p in pts],
-                             "wl": round(edge_widths(e)[0], 2), "wr": round(edge_widths(e)[1], 2)})
+                             "wl": round(edge_widths(e)[0], 2), "wr": round(edge_widths(e)[1], 2),
+                             **({"alley": True} if e["hw"] in ALLEY and not e["kind"] else {})})
         two_way = e["b_lanes"] > 0
         bay_ends = [n for n, path in ((e["a"], pts[::-1]), (e["b"], pts)) if e["median"] and not motorway and n in signal_of
                     and {"L", "S"} <= exits(touching[n], e, n, d_stop(path, idx, n))]
@@ -982,7 +984,7 @@ def make_curbs(edges, roads, junctions, trims):
     蓋在其他道路或路口範圍內的部分切掉，再把路口轉角兩側的路緣用曲線接起來。
     trims：每條路兩端沿路要空出的長度（與停止線同位置）。只用路口圓盤切的話，寬路的路緣
     會一路延伸到轉角，圓角只剩 3m 左右，右轉車道的車一定會擦撞。
-    kind：沒有人行道的路旁設施，ditch 水溝、mountain 山路（之後分成山壁與護欄）、barrier 國道的水泥護欄。"""
+    alley：巷弄沒有人行道，值是路中央到路邊的寬度。kind：沒有人行道的路旁設施，ditch 水溝、mountain 山路（之後分成山壁與護欄）、barrier 國道的水泥護欄。"""
     segs, grid, jgrid = [], defaultdict(list), defaultdict(list)
     for ri, r in enumerate(roads):
         pts = r["pts"]
@@ -1030,7 +1032,8 @@ def make_curbs(edges, roads, junctions, trims):
                     run.append(p)
                     continue
                 if len(run) >= 2 and poly_len(run) >= 2.0:
-                    curbs.append({"pts": _simplify(run), "major": major, **({"kind": kind} if kind else {})})
+                    curbs.append({"pts": _simplify(run), "major": major, **({"kind": kind} if kind else {}),
+                                  **({"alley": max(r["wl"], r["wr"])} if r.get("alley") else {})})
                 run = []
 
     # 路口轉角：駛入路口的路緣末端，接到右手邊最近的駛出路緣起點
@@ -1048,9 +1051,9 @@ def make_curbs(edges, roads, junctions, trims):
                 ps = s["pts"][0]
                 v = sub(ps, pe)
                 if v[0] * right_of(de)[0] + v[1] * right_of(de)[1] > 0.5 and length(v) < 2 * reach:
-                    pairs.append((length(v), id(e), id(s), "kind" in e and "kind" in s, pe, de, ps, norm(sub(s["pts"][1], s["pts"][0]))))
+                    pairs.append((length(v), id(e), id(s), ("kind" in e and "kind" in s, "alley" in e and "alley" in s), pe, de, ps, norm(sub(s["pts"][1], s["pts"][0]))))
         used = set()
-        for dist, ie, is_, rural, pe, de, ps, ds in sorted(pairs, key=lambda x: x[0]):
+        for dist, ie, is_, (rural, alley), pe, de, ps, ds in sorted(pairs, key=lambda x: x[0]):
             if ie in used or is_ in used:
                 continue
             ctrl = _corner_ctrl(pe, de, ps, ds)
@@ -1060,7 +1063,7 @@ def make_curbs(edges, roads, junctions, trims):
             if any(covered(p, -1, discs=False) for p in arc[1:-1]):
                 continue
             used.update((ie, is_))
-            corners.append({"pts": arc, "major": False, "corner": True, "ctrl": r2(ctrl), **({"kind": "ditch"} if rural else {})})
+            corners.append({"pts": arc, "major": False, "corner": True, "ctrl": r2(ctrl), **({"kind": "ditch"} if rural else {}), **({"alley": 0} if alley else {})})
     return [{**c, "pts": [r2(p) for p in c["pts"]]} for c in curbs + corners]
 
 
@@ -1122,7 +1125,7 @@ def make_cycle(apps, rng):
 # ---------- 房子 ----------
 
 def place_buildings(m: dict, rng: random.Random, city_side) -> list:
-    """沿每段路緣在人行道後方蓋白色方塊：離路緣 4.5m 起，寬 8～22m、深 9～18m，多數 3～5 層、少數高樓。
+    """沿每段路緣在人行道後方蓋白色方塊：離路緣 4.5m（巷弄 1.5m）起，寬 8～22m、深 9～18m，多數 3～5 層、少數高樓。
     離所有路面與路口至少 3.5m、彼此不重疊、不蓋在河岸那側。"""
     cell = 40.0
     segs = defaultdict(set)    # 空間格 -> {(a, b, 半寬)}，已含格外 25m 內的路，查詢只看自己那格
@@ -1130,7 +1133,7 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
         hw = max(r["wl"], r["wr"])
         for a, b in zip(r["pts"], r["pts"][1:]):
             for c in _cells(a, b, hw + 25):
-                segs[(c[0] * GRID // cell, c[1] * GRID // cell)].add((tuple(a[:2]), tuple(b[:2]), hw))
+                segs[(c[0] * GRID // cell, c[1] * GRID // cell)].add((tuple(a[:2]), tuple(b[:2]), hw + (1.0 if r.get("alley") else 3.5)))
     discs = [(j["pos"], j["r"]) for j in m["junctions"]]
     disc_grid = defaultdict(list)
     for pos, r in discs:
@@ -1148,7 +1151,7 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
 
     def clear(p):
         for a, b, hw in segs.get(key(p), ()):
-            if seg_dist(p, a, b) < hw + 3.5:
+            if seg_dist(p, a, b) < hw:
                 return False
         return all(length(sub(p, pos)) > r + 3.5 for pos, r in near(disc_grid, p))
 
@@ -1174,10 +1177,10 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
             dep = rng.uniform(9, 12 if farm else 18)
             p, d = point_at(pts, min(s + w / 2, total))
             rt = right_of(d)   # 人行道在路緣右側
-            c = add(p, mul(rt, (8.0 if farm else 4.5) + dep / 2))
+            c = add(p, mul(rt, (8.0 if farm else 1.5 if "alley" in curb else 4.5) + dep / 2))
             hw, hd = w / 2, dep / 2
             corners = [add(add(c, mul(d, sx * hw)), mul(rt, sz * hd)) for sx in (-1, 1) for sz in (-1, 1)]
-            probe = corners + [c] + [add(c, mul(d, sx * hw)) for sx in (-1, 1)]
+            probe = [add(add(c, mul(d, hw * x / 4)), mul(rt, hd * z / 4)) for x in range(-4, 5) for z in range(-4, 5)]
             if city_side(c) and all(clear(q) for q in probe) and not overlaps(c, d, hw + 0.5, hd + 0.5):
                 h = rng.uniform(30, 60) if rng.random() < 0.15 else rng.choice((3, 4, 4, 5, 5)) * 3.2 + rng.uniform(0, 1)
                 if farm:

@@ -64,7 +64,7 @@ static func load_json(path: String) -> LaneMap:
 	for w in parsed.get("waits", []):
 		m.waits.append(Geom.to_pts(w.pts))
 	for c in parsed.curbs:
-		if c.has("kind"):   # 水溝、護欄、山壁擋車，壓不過去
+		if c.has("kind") or c.has("alley"):   # 水溝、護欄、山壁擋車，壓不過去；巷弄沒有路緣與人行道
 			continue
 		var pts := Geom.to_pts(c.pts)
 		m.curbs.append({"pts": pts, "island": c.get("island", false)})

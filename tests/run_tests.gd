@@ -45,6 +45,7 @@ func _initialize() -> void:
 	test_slow_lanes(BIG_MAP)
 	test_stop_reason(BIG_MAP)
 	test_highway(BIG_MAP)
+	test_alleys()
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -1374,3 +1375,34 @@ func test_traffic(path: String) -> void:
 		if not best.is_empty() and bd < 12.0 and best.group == x.walk:
 			same += 1
 	check(same == 0, "行人綠燈時，被穿越道路的車流不可同時綠燈（%d 處衝突）" % same)
+
+
+## 巷弄：沒有人行道，行人走在路面上、車來往房子那側讓；車子可以跨到對向車道
+func test_alleys() -> void:
+	var m := LaneMap.load_json("res://maps/taiwan.json")
+	check(m.data.curbs.any(func(c): return c.has("alley")), "地圖有巷弄")
+	check(not m.data.curbs.any(func(c): return c.has("alley") and c.major), "主要幹道保留人行道")
+	var sig := SignalSystem.new()
+	sig.setup([])
+	var crowd := Crowd.new()
+	crowd.setup(m, sig)
+	crowd._refresh = 100.0
+	var c: Dictionary = crowd._curbs.filter(func(x): return x.has("sway") and x.sway > 0.4)[0]
+	crowd._spawn_walker(c)
+	var n: Dictionary = crowd.peds[0]
+	n.s = n.len / 2
+	crowd.step(0.1, n.pos)
+	var road: float = Geom.dist_to_polyline(c.pts, n.pos)
+	check(road > 0.3 and road < 1.5, "行人走在巷弄路面上，離路邊 %.2f" % road)
+	n.speed = 0.0
+	for i in 30:
+		crowd.step(0.1, n.pos, PackedVector2Array([n.pos]))
+	check(n.dodge > 1.4, "車子靠近時往路邊讓")
+	crowd.free()
+	sig.free()
+	var t := Traffic.new()
+	t.setup(m, SignalSystem.new())
+	var wide: Array = t._lane.filter(func(l): return l.alley and l.pair)
+	check(not wide.is_empty() and wide.all(func(l): return l.lim.x < -2.0), "雙向巷弄可以跨越中線")
+	check(t._lane.all(func(l): return l.alley or l.lim.x > -2.0), "其他道路不跨越中線")
+	t.free()

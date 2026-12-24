@@ -22,6 +22,7 @@ const PAIR_GAP := 0.12   # 雙線、虛實線兩線中心距的一半
 const Y_ROAD := 0.01
 const Y_PAINT := 0.025
 const Y_LINE := 0.03
+const ALLEY_SIDE := 1.6     # 巷弄路邊到房子的寬度（gen_city.py 的房子離路邊 1.5m）
 const MAX_PIECE := 25.0   # 長線段切短，才不會整段落在遠處的塊裡被剔除
 
 
@@ -194,6 +195,7 @@ static func _asphalt_mat() -> StandardMaterial3D:
 static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 	var tiles := TiledMesh.new()
 	var walls := PackedVector3Array()
+	var asphalt := TiledMesh.new()
 	for index in curbs.size():
 		if index > 0 and index % 1024 == 0:
 			await progress.call("建置人行道", 4, float(index) / curbs.size())
@@ -205,6 +207,9 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 				Landscape._wall(walls, a, Landscape._v3(c.pts[i + 1]), 0.0, WALL_H)
 			continue
 		var inner := _densify(Geom.to_pts(c.pts))
+		if c.has("alley"):   # 巷弄沒有人行道，柏油一路鋪到房子前
+			_strip(asphalt, _offset(inner, -0.1), _offset(inner, ALLEY_SIDE), Y_ROAD)   # 疊 0.1m 才沒有接縫
+			continue
 		var outer := _offset(inner, CURB_W)
 		_strip(tiles, inner, outer, CURB_H)
 		if c.get("island", false):   # 中央分隔島：封閉外緣，島面與路緣同高
@@ -219,6 +224,7 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable) -> void:
 			var n := Vector3(outer[i].x - inner[i].x, 0, outer[i].y - inner[i].y).normalized() * -1
 			MeshUtil.add_quad(tiles.at(inner[i]), a, b, b + Vector3.UP * CURB_H, a + Vector3.UP * CURB_H, n)
 	tiles.commit(root, _flat_mat(CURB))
+	asphalt.commit(root, _asphalt_mat())
 	Landscape.add_walls(root, walls)
 
 
@@ -235,7 +241,7 @@ static func _props(root: Node3D, data: Dictionary) -> void:
 	var trees := {}
 	var lights := {}
 	for c in data.curbs:
-		if c.get("corner", false) or c.get("island", false) or c.has("kind"):
+		if c.get("corner", false) or c.get("island", false) or c.has("kind") or c.has("alley"):
 			continue
 		var pts := Geom.to_pts(c.pts)
 		for hit in _along(pts, 11.0, 4.0) if not c.get("bridge", false) else []:   # 橋上不種樹

@@ -1,6 +1,6 @@
 class_name Crowd
 extends Node3D
-## 行人：人行道上來回散步；號誌路口的行人等行人綠燈才過斑馬線，走到一半變燈會走完。
+## 行人：人行道上來回散步，巷弄沒有人行道就走在路面上；號誌路口的行人等行人綠燈才過斑馬線，走到一半變燈會走完。
 ## 只在玩家附近。身體各部位（頭、頭髮、軀幹、手、腳）各用一個 MultiMesh，每人換色、擺手擺腳。
 
 const YIELD_DIST := 3.0     # 警政署取締認定基準：與行人距離一個車道寬（約 3 公尺）
@@ -10,6 +10,7 @@ const SPAWN_MIN := 40.0
 const WALKERS := 40
 const CROSSERS := 20
 const SIDEWALK := 2.6      # 離路緣多遠走（行道樹在 1.4m、路燈在 0.6m）
+const DODGE := 1.5         # 巷弄裡有車靠近時往房子那側讓多少
 const SKIN := [Color(0.96, 0.8, 0.66), Color(0.87, 0.68, 0.52), Color(0.7, 0.52, 0.38)]
 const HAIR := [Color(0.08, 0.07, 0.07), Color(0.2, 0.14, 0.1), Color(0.75, 0.75, 0.75)]
 const SHIRTS := [Color(0.9, 0.9, 0.88), Color(0.2, 0.3, 0.55), Color(0.75, 0.25, 0.22), Color(0.3, 0.55, 0.4),
@@ -39,6 +40,9 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		var pts := Geom.to_pts(c.pts)
 		if pts.size() >= 2 and pts[0].distance_to(pts[-1]) > 20.0:
 			_curbs.append({"pts": pts, "mid": pts[pts.size() / 2]})
+			if c.has("alley"):   # 巷弄沒有人行道，走在路面上；窄的單行巷貼著路邊
+				_curbs[-1].path = MapBuilder._offset(pts, -0.9 if c.alley > 2.0 else -0.1)
+				_curbs[-1].sway = 0.5 if c.alley > 2.0 else 0.2
 	for x in data.get("crosswalks", []):
 		var a := Vector2(x.a[0], x.a[1])
 		var b := Vector2(x.b[0], x.b[1])
@@ -137,6 +141,7 @@ func _spawn_walker(c: Dictionary) -> void:
 	n.len = path.get_baked_length()
 	n.s = randf() * n.len
 	n.sign = 1.0 if randf() < 0.5 else -1.0
+	n.sway = c.get("sway", 0.0)   # 在巷子裡走不直
 	n.pos = path.sample_baked(n.s)
 	peds.append(n)
 
@@ -174,7 +179,8 @@ func _spawn_crosser(x: Dictionary) -> bool:
 	return true
 
 
-func step(dt: float, player_pos: Vector2) -> void:
+## cars：附近車輛的位置，巷弄裡的行人會往路邊讓
+func step(dt: float, player_pos: Vector2, cars := PackedVector2Array()) -> void:
 	_refresh -= dt
 	if _refresh <= 0.0:
 		_refresh = 2.0
@@ -203,6 +209,16 @@ func step(dt: float, player_pos: Vector2) -> void:
 			if ahead.length() > 0.01:
 				n.dir = ahead.normalized()
 			n.pos = p
+			if n.get("sway", 0.0) > 0.0:
+				var inward: Vector2 = n.dir.orthogonal() * n.sign
+				var near := false
+				for c in cars:
+					var v := c - p
+					if v.length_squared() < 100.0 and v.dot(inward) < 4.0:
+						near = true
+						break
+				n.dodge = move_toward(n.get("dodge", 0.0), DODGE if near else 0.0, 1.2 * dt)
+				n.pos += inward * (n.sway * sin(n.s * 0.2 + n.scale * 40.0) * (1.0 - n.dodge / DODGE) - n.dodge)
 		elif not n.moving:
 			n.moving = _signals.can_cross(n.xw.walk, n.pos.distance_to(n.target) / n.speed)
 		else:

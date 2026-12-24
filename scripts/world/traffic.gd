@@ -127,6 +127,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 			"limit": float(d.get("limit", 50)), "no_scooter": bool(d.get("no_scooter", false)), "right": i, "motorway": String(d.hw).begins_with("motorway"),
 			"turns": String(d.get("turns", "")), "ctrl": String(d.get("ctrl", "")), "wait": int(d.get("wait", -1)),
 			"part": String(d.get("part", "")), "hw": String(d.hw),
+			"pair": not bool(d.get("oneway", false)), "alley": String(d.hw) in ["residential", "living_street"],
 			"rural": not m.lanes[i].city and not String(d.hw).begins_with("motorway"),
 			"bay": -1, "from": 0.0,   # 偏心式左轉車道的索引，以及在本車道哪裡分出去
 			"pts": pts, "ys": ys, "y0": ys[0] if not ys.is_empty() else 0.0, "y1": ys[-1] if not ys.is_empty() else 0.0,
@@ -168,6 +169,8 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		# 機車在車道內能靠到多左、多右：隔壁是同向車道就能騎在車道線上，否則不越過中線、不碰路緣
 		var narrow: bool = l.hw == "unclassified"
 		l.lim = Vector2(-1.65 if _beside(l, -1) >= 0 else (-0.4 if narrow else -1.0), 1.65 if _beside(l, 1) >= 0 else (0.8 if narrow else 1.2))
+		if l.alley:   # 巷弄：可以跨到對向車道繞過行人；單行巷只有一條車道寬
+			l.lim = Vector2(-2.7, 1.2) if l.pair else Vector2(-0.9, 0.7)
 		l.car_side = CAR_SIDE if l.i == l.n - 1 and not l.motorway and not narrow else 0.0
 	for i in _lane.size():
 		_next.append(_options(i, by_start))
@@ -263,9 +266,16 @@ func _put_on(n: Dictionary, k: int) -> void:
 		_habits(n, l.rural)
 	if not n.scooter:
 		n.side0 = 0.0 if n.bus else l.car_side
+	if l.alley:
+		n.habit = _alley_habit(l)
 	if n.bus:
 		n.stop = l.stop
 		n.dwell = randf_range(DWELL.x, DWELL.y)
+
+
+## 巷弄裡喜歡靠路中央開
+static func _alley_habit(l: Dictionary) -> float:
+	return randf_range(maxf(l.lim.x, -1.5), 0.0)
 
 
 ## 守不守規矩看地方：郊區開得快、少打燈、常搶黃燈，有人不停車再開、看沒車就闖紅燈；進出市區時重抽一次
@@ -433,7 +443,9 @@ func _spawn(lane: int, s: float, scooter: bool, bus := false) -> void:
 	var kind: int = _bus_kind if bus else _scooter_kinds.pick_random() if scooter else _car_pick[int(l.rural or l.motorway)].pick_random()
 	var weave := scooter and randf() < WEAVE_P
 	var side: float = minf(0.9, l.lim.y) if scooter else (0.0 if bus else l.car_side)
-	if weave:
+	if l.alley:
+		side = _alley_habit(l)
+	elif weave:
 		side = randf_range(l.lim.x, l.lim.y)
 	var n := {"kind": kind, "paint": null if scooter else _kinds[kind].paints.pick_random(), "scooter": scooter, "bus": bus, "stop": l.stop if bus else -1.0, "dwell": randf_range(DWELL.x, DWELL.y), "behind_bus": 0.0, "by_bus": false, "half": _kinds[kind].half, "side": side,
 		"lane": lane, "curve": l.ride if scooter else l.curve, "len": l.ride_len if scooter else l.len, "s": s, "link": false, "turn": 0, "next": -1, "next_turn": 0,
@@ -567,7 +579,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		n.scan -= dt
 		if n.scan <= 0.0:
 			n.scan = SCAN
-			if n.scooter:
+			if n.scooter or _lane[n.lane].alley and not n.link:
 				_pick_side(n, i, obs)
 			n.want = _target_speed(n, i, obs)
 		n.ghost = maxf(0.0, n.ghost - dt)
@@ -597,7 +609,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		_pass_bus(n, dt)
 		_wander(n, dt)
 		# 機車橫移要靠前進帶動，停著時只能慢慢挪
-		var rate := clampf(n.speed * 0.35, 0.3, 1.5) if n.scooter else SHIFT_SPEED
+		var rate := clampf(n.speed * 0.35, 0.3, 1.5) if n.scooter or _lane[n.lane].alley else SHIFT_SPEED
 		var to := move_toward(n.side, n.side0, rate * dt)
 		var tilt: float = clampf(atan2(to - n.side, n.speed * dt), -0.08, 0.08) if n.speed > 2.0 else 0.0
 		n.lean = move_toward(n.lean, tilt, 1.5 * dt)
@@ -647,6 +659,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			want = minf(want, _stop_speed(n.stop - n.s))
 	var dir: Vector2 = n.dir.rotated(-n.lean)   # 橫移時車頭斜著，看的還是沿路的前方
 	var reach := maxf(LOOK, n.speed * n.speed / (2.0 * BRAKE) + 10.0)
+	var alley: bool = _lane[n.lane].alley and not n.link
 	n.by_player = false
 	n.by_bus = false
 	for j in obs.size():
@@ -669,7 +682,8 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			if not beside and lead > 0.0:
 				want = minf(want, _stop_speed(lead - n.half.y - other.half.y - 0.8))
 			continue
-		if other != null and n.ghost > 0.0 and other.link:   # 互卡時只忽略路口內的車，不穿過排隊的車
+		var facing: bool = alley and other != null and other.dir.dot(n.dir) < -0.3   # 巷弄裡迎面會車
+		if other != null and n.ghost > 0.0 and (other.link or facing):   # 互卡時只忽略路口內的車，不穿過排隊的車
 			continue
 		var path := _path_gap(n, other) if other != null and not other.link and not beside else -1.0
 		if path > 0.0:
@@ -719,7 +733,7 @@ func _target_speed(n: Dictionary, me: int, obs: Array) -> float:
 			want = v
 			n.by_player = false
 			n.by_bus = other != null and _at_stop(other)
-			n.jam = other != null and (n.link or other.link)   # 路口內互卡才算，紅燈前排隊不算
+			n.jam = other != null and (n.link or other.link or facing)   # 路口內互卡才算，紅燈前排隊不算
 	return want
 
 
@@ -730,13 +744,16 @@ static func _offset(n: Dictionary, other, rel: Vector2, dir: Vector2) -> Vector2
 	return Vector2(rel.dot(Vector2(-dir.y, dir.x)), rel.dot(dir))
 
 
-## 機車想靠在車道的哪個位置：平常照習慣左右飄，前面被擋就找最空的車縫鑽。
+## 機車（巷弄裡汽車也是）想靠在車道的哪個位置：平常照習慣左右飄，前面被擋就找最空的車縫鑽。
 ## 旁邊有車時一次最多靠過去空隙的一半，兩台同時往中間靠也不會碰到
 func _pick_side(n: Dictionary, me: int, obs: Array) -> void:
 	var dir: Vector2 = n.dir.rotated(-n.lean)
 	var lim: Vector2 = _lane[n.next if n.link else n.lane].lim
 	if n.link and n.turn == 1 or not n.link and n.next_turn == 1 and n.len - n.s < 3.0:
 		lim.y = minf(lim.y, 0.3)   # 右轉不切進轉角的人行道
+	var alley: bool = _lane[n.lane].alley and not n.link
+	if alley and _lane[n.lane].pair and n.len - n.s < 15.0:   # 到路口前回到自己這一側
+		lim.x = -0.4
 	var cur: float = n.side
 	var lo := -INF
 	var hi := INF
@@ -753,7 +770,7 @@ func _pick_side(n: Dictionary, me: int, obs: Array) -> void:
 		var off := _offset(n, o[2], rel, dir)
 		var along := off.y
 		var side := cur + off.x
-		var w: float = n.half.x + o[1].x + (PLAYER_ELBOW if player else ELBOW)
+		var w: float = n.half.x + o[1].x + (ELBOW if o[2] != null and (n.scooter or o[2].scooter) else PLAYER_ELBOW)   # 對玩家、行人與汽車之間留多一點
 		var gap: float = absf(along) - n.half.y - o[1].y
 		var v := 0.0
 		if player:
@@ -761,7 +778,8 @@ func _pick_side(n: Dictionary, me: int, obs: Array) -> void:
 		elif o[2] != null:
 			v = o[2].speed * o[2].dir.dot(dir)
 		# 並排、切到前車後面會煞不住、切到後車前面會被追撞，這三種都不能靠過去（對玩家留更多）
-		var need: float = n.speed * 0.3 + n.speed * n.speed / (2.0 * HARD_BRAKE) if along > 0.0 \
+		var closing: float = n.speed + (maxf(0.0, -v) if alley else 0.0)   # 對向來車會靠近
+		var need: float = closing * 0.3 + closing * closing / (2.0 * HARD_BRAKE) if along > 0.0 \
 			else maxf(0.0, v - n.speed) * 1.5 + v * 0.3 + (2.0 if player else 1.0)
 		if gap < maxf(0.3, need):
 			var room := maxf(0.0, absf(side - cur) - w)
@@ -772,12 +790,12 @@ func _pick_side(n: Dictionary, me: int, obs: Array) -> void:
 			if gap < 0.3 and room < 0.5:
 				n.squeeze = minf(n.squeeze, maxf(0.0, v) + SQUEEZE_V)
 		if along > 0.0 and gap >= 0.3:
-			ahead.append([side, w, gap, gap + 3.0 * maxf(0.0, v)])
+			ahead.append([side, w, gap, gap + 3.0 * (v if alley else maxf(0.0, v))])
 	if n.link:   # 路口內不鑽，只避開下一條車道的邊緣；待轉的停到自己的位置
 		n.side0 = clampf(WAIT_SLOTS[n.slot] if n.two == 2 else clampf(cur, lim.x, lim.y), lo, hi)
 		return
 	var spots: Array = [clampf(n.habit, lim.x, lim.y)]
-	if n.weave:
+	if n.weave or alley:
 		spots.append(clampf(cur, lim.x, lim.y))
 		for q in ahead:
 			for x in [q[0] - q[1] - 0.02, q[0] + q[1] + 0.02]:
@@ -805,7 +823,7 @@ func _wander(n: Dictionary, dt: float) -> void:
 		n.drift -= dt
 		if n.drift <= 0.0:
 			n.drift = randf_range(2.0, 6.0)
-			n.habit = randf_range(l.lim.x, l.lim.y)
+			n.habit = _alley_habit(l) if l.alley else randf_range(l.lim.x, l.lim.y)
 	n.wander -= dt
 	if n.wander > 0.0 or n.link or n.bay or l.motorway or n.speed < 3.0 or n.len - n.s < 40.0:
 		return
@@ -1260,6 +1278,14 @@ func poses() -> PackedFloat32Array:
 
 
 ## 重播用：目前畫面上所有 NPC 車（車身各車型、再接兩種輪子，最後一筆是車燈）的位置
+## 所有車的位置
+func positions() -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for n in npcs:
+		out.append(n.pos)
+	return out
+
+
 func snapshot() -> Array:
 	return (_kinds + _tires + [_lamps]).map(func(k): return [k.mm.visible_instance_count, k.buf.duplicate()])
 
