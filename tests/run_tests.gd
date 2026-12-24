@@ -52,6 +52,7 @@ func _initialize() -> void:
 	test_alleys()
 	test_river()
 	test_npc_collision(BIG_MAP)
+	test_npc_dashcam(BIG_MAP)
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -467,6 +468,42 @@ func test_river() -> void:
 			for k in int(c.get_baked_length() / 5.0):
 				over += int(m.height_at(c.sample_baked(k * 5.0), 0.0) < 0.0)
 	check(over == 0, "平地道路過河處都應在橋上（%d 點會掉下去）" % over)
+
+
+## NPC 的行車紀錄器：鏡頭在車頭最前面，不會拍到自己的車廂；被別的車擋住或正在轉彎的不當檢舉者
+func test_npc_dashcam(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	t.setup(m, sig)
+	var lane: int = range(t._lane.size()).filter(func(i): return t._lane[i].alley and t._lane[i].len > 60.0)[0]
+	for x in [[false, false], [true, false], [false, true]]:   # 汽車、機車、公車
+		t.npcs.clear()
+		t._spawn(lane, 20.0, x[0], x[1])
+		var n: Dictionary = t.npcs[0]
+		var pose := ReplayView._pose_of([null, null, t.poses()], n.id)
+		check(pose.size() == 5 and is_equal_approx(pose[3], n.half.y), "鏡頭應在車頭最前面")
+		check(pose[4] > 1.45, "鏡頭應高過轎車車頂")
+	t.npcs.clear()
+	for s in [12.0, 24.0]:
+		t._spawn(lane, s, false)
+	var back: Dictionary = t.npcs[0]
+	var mid: Dictionary = t.npcs[1]
+	mid.pos = back.pos + back.dir * 12.0
+	mid.dir = back.dir
+	var eye: Vector2 = back.pos + back.dir * back.half.y
+	check(t._hidden_by_car(eye, back.pos + back.dir * 25.0, back.y, back.id), "中間隔一台車應算被擋住")
+	mid.pos += back.dir.orthogonal() * 4.0
+	check(not t._hidden_by_car(eye, back.pos + back.dir * 25.0, back.y, back.id), "隔壁車道的車不算擋住")
+	back.link = true
+	back.turn = 1
+	check(Traffic._turning(back), "正在右轉的車不當檢舉者")
+	back.turn = 0
+	check(not Traffic._turning(back), "直行過路口的車可以當檢舉者")
+	t.free()
+	sig.free()
 
 
 ## NPC 互撞：慢慢碰到停住、不穿過去；快的是車禍，機車倒地、騎士摔離機車，過一陣子清走

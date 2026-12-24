@@ -41,7 +41,7 @@ const YIELD_SPEED := 4.0   # 讓路線前減到這個速度
 const FLASH_SPEED := 8.0   # 閃黃燈減速通過
 const CROSS_LOOK := 25.0   # 支線道起步前看路口多遠內有沒有車
 const GIVE_UP := 8.0       # 等太久就硬切（避免整個路口卡死）
-const POSE := 5            # poses() 每台車幾個數字
+const POSE := 7            # poses() 每台車幾個數字
 const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
 const STUCK := 8.0         # 在路口內互相禮讓超過這麼久就先走（碰到了還是會停）
 const CRASH_V := 4.5       # NPC 互撞時接近的速度（m/s）到這裡算車禍，更慢只是碰到停住
@@ -1356,8 +1356,7 @@ func knock(n: Dictionary, push: Vector2, from: Vector2) -> void:
 		n.kind = _kinds[n.kind].bare
 
 
-## 誰的行車紀錄器拍得到 pos：優先找鏡頭前方 ±40°、50m 內最近的車，沒有就找 60m 內最近的車
-## 挑一台拍得到玩家的 NPC 車：50m 內、玩家在鏡頭 ±40° 內、中間沒有房子擋住。
+## 挑一台拍得到玩家的 NPC 車：50m 內、玩家在鏡頭 ±40° 內、中間沒有房子或其他車擋住，接下來也不轉彎。
 ## 玩家越靠近畫面中央、距離越接近 15m 越優先；都拍不到就回傳 {}。
 ## skip：射線要略過的碰撞體（玩家自己的車）
 func witness_for(pos: Vector2, exclude := -1, skip: Array = [], y := 0.0) -> Dictionary:
@@ -1367,18 +1366,19 @@ func witness_for(pos: Vector2, exclude := -1, skip: Array = [], y := 0.0) -> Dic
 	var best: Dictionary = {}
 	var best_score := INF
 	for n in npcs:
-		if n.id == exclude or n.crashed or absf(n.y - y) > LaneMap.LEVEL:
+		if n.id == exclude or n.crashed or absf(n.y - y) > LaneMap.LEVEL or _turning(n):
 			continue
-		var rel: Vector2 = pos - n.pos
+		var eye: Vector2 = n.pos + n.dir * n.half.y
+		var rel: Vector2 = pos - eye
 		var d := rel.length()
 		if d < 4.0 or d > 50.0:
 			continue
 		var off := absf(rel.angle_to(n.dir))
 		if off > deg_to_rad(40):
 			continue
-		var ray := PhysicsRayQueryParameters3D.create(Vector3(n.pos.x, n.y + 1.4, n.pos.y), Vector3(pos.x, y + 1.4, pos.y))
+		var ray := PhysicsRayQueryParameters3D.create(Vector3(eye.x, n.y + _eye(n), eye.y), Vector3(pos.x, y + 1.4, pos.y))
 		ray.exclude = ignore
-		if not space.intersect_ray(ray).is_empty():
+		if not space.intersect_ray(ray).is_empty() or _hidden_by_car(eye, pos, y, n.id):
 			continue
 		var score := off / deg_to_rad(40) + absf(d - 15.0) / 35.0
 		if score < best_score:
@@ -1393,11 +1393,28 @@ func name_of(n: Dictionary) -> String:
 	return _kinds[n.kind].name
 
 
-## 重播用：每台 NPC 的 [id, x, z, 朝向, 高度]，行車紀錄器視角靠 id 找到拍攝的車
+## 行車紀錄器離地多高：公車裝在大擋風玻璃上，其他車略高過轎車車頂，貼著前車也拍得到
+static func _eye(n: Dictionary) -> float:
+	return 2.2 if n.bus else 1.6
+
+
+## 接下來幾秒會轉彎：鏡頭會甩開，拍不到整段
+static func _turning(n: Dictionary) -> bool:
+	return n.turn != 0 if n.link else n.next_turn != 0 and n.len - n.s < n.speed * StateRecorder.POST + 3.0
+
+
+## 從 a 看 b，中間有沒有被其他汽車、公車擋住
+func _hidden_by_car(a: Vector2, b: Vector2, y: float, skip: int) -> bool:
+	var half := Vector2(0.3, a.distance_to(b) / 2)
+	return npcs.any(func(o): return o.id != skip and not o.scooter and absf(o.y - y) < LaneMap.LEVEL \
+		and Geom.obb_overlap((a + b) / 2, a.direction_to(b), half, o.pos, o.dir, o.half))
+
+
+## 重播用：每台 NPC 的 [id, x, z, 朝向, 高度, 半車長, 鏡頭高度]，行車紀錄器視角靠 id 找到拍攝的車
 func poses() -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	for n in npcs:
-		out.append_array([n.id, n.pos.x, n.pos.y, atan2(-n.dir.x, -n.dir.y), n.y])
+		out.append_array([n.id, n.pos.x, n.pos.y, atan2(-n.dir.x, -n.dir.y), n.y, n.half.y, _eye(n)])
 	return out
 
 

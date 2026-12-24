@@ -114,7 +114,7 @@ func _show(offset: float) -> void:
 			if pose.is_empty():
 				_follow(v)
 			else:
-				_dashcam(pose[0], pose[1], pose[2] + 1.4)
+				_dashcam(pose[0], pose[1], pose[2] + pose[4], pose[3])
 		_:
 			_follow(v)
 	_overlay.queue_redraw()
@@ -201,10 +201,10 @@ func _add_plate() -> void:
 	_ghost.add_child(text)
 
 
-## 行車紀錄器裝在擋風玻璃上緣，朝車頭方向拍
-func _dashcam(pos: Vector2, yaw: float, height: float) -> void:
+## 行車紀錄器朝車頭方向拍；ahead：離車身中心多遠。NPC 的裝在車頭最前面，各種車都不會拍到自己的車廂
+func _dashcam(pos: Vector2, yaw: float, height: float, ahead := 0.6) -> void:
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
-	_cam.global_position = Vector3(pos.x, height, pos.y) + fwd * 0.6
+	_cam.global_position = Vector3(pos.x, height, pos.y) + fwd * ahead
 	_cam.look_at(_cam.global_position + fwd * 20.0 + Vector3.DOWN * 1.5)
 
 
@@ -215,12 +215,12 @@ func _follow(v: Dictionary) -> void:
 	_cam.look_at(v.pos + Vector3(-sin(v.yaw), 0, -cos(v.yaw)) * 10.0 + Vector3.UP * 0.8)
 
 
-## 從錄下的 NPC 位置 [id, x, z, yaw, y, ...] 找出某台車：[位置, 朝向, 高度]
+## 從錄下的 NPC 位置 [id, x, z, yaw, y, ...] 找出某台車：[位置, 朝向, 高度, 半車長, 鏡頭高度]
 static func _pose_of(npc, id: int) -> Array:
 	if npc == null or npc.size() < 3:
 		return []
 	var p: PackedFloat32Array = npc[2]
 	for i in range(0, p.size(), Traffic.POSE):
 		if int(p[i]) == id:
-			return [Vector2(p[i + 1], p[i + 2]), p[i + 3], p[i + 4]]
+			return [Vector2(p[i + 1], p[i + 2]), p[i + 3], p[i + 4], p[i + 5], p[i + 6]]
 	return []
