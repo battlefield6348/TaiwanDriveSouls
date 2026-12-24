@@ -942,8 +942,8 @@ func test_highway(path: String) -> void:
 	sig.setup(m.data.signals)
 	var t := Traffic.new()
 	t.setup(m, sig)
-	var me := {"pos": m.lanes[t._ids["he0m1f_l1"]].center[0], "dir": Vector2.RIGHT, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
-	t.fill(me.pos)
+	var me := {"pos": m.lanes[t._ids["he0m1f_l1"]].center[0], "dir": Vector2.RIGHT, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 10.0}
+	t.fill(me.pos, me.y)
 	var fast := 0.0
 	var high := 0
 	for f in 1200:
@@ -1019,7 +1019,9 @@ func test_traffic(path: String) -> void:
 	var s := m.pick_spawn("-28,-13")
 	var me := {"pos": Geom.v2(s.pos), "dir": Geom.forward_of(s.yaw), "half": Vector2(0.9, 2.25)}
 	t.fill(me.pos)
-	check(t.npcs.size() >= 40, "開局應在玩家周圍放滿 NPC（得到 %d）" % t.npcs.size())
+	check(t.npcs.size() >= 60, "開局應在玩家周圍放滿 NPC（得到 %d）" % t.npcs.size())
+	var scooters := t.npcs.filter(func(n): return n.scooter).size()
+	check(scooters >= 3 * (t.npcs.size() - scooters), "平面道路的機車應是汽車的好幾倍（%d／%d）" % [scooters, t.npcs.size()])
 	var red_runs := 0
 	var overlaps := 0
 	var odo := 0.0

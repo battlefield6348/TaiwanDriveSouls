@@ -6,10 +6,13 @@ extends Node3D
 ## 被玩家擋在後面會閃大燈、按喇叭，旁邊同向車道有空檔就打方向燈換道繞過；
 ## 跟玩家跟太近的車看到玩家煞車要反應時間，玩家急煞可能被追撞。
 
-const RANGE := 260.0       # 離玩家超過就回收
+const RANGE := 150.0       # 離玩家超過就回收；集中在附近，路上才擠
+const HIGHWAY_RANGE := 260.0   # 玩家在國道上時：車速快，太近會看到車憑空出現或消失
 const SPAWN_MIN := 80.0    # 行駛中補車不在眼前憑空出現
-const MAX_CARS := 36
-const MAX_SCOOTERS := 28
+const CITY := Vector2i(16, 64)      # 平面道路的車數上限：汽車、機車（約 1:4）
+const HIGHWAY := Vector2i(36, 28)   # 玩家在國道上時；機車只在橋下的平面道路
+const MAX_CARS := 36       # 兩種情況的較大值，配置 MultiMesh 用
+const MAX_SCOOTERS := 64
 const THIN := 120.0
 const MODEL_NAMES := {"sedan": "轎車", "taxi": "計程車", "suv": "休旅車", "hatchback-sports": "小客車",
 	"suv-luxury": "休旅車", "van": "廂型車", "delivery": "貨車", "truck": "小貨車"}
@@ -58,6 +61,8 @@ var _ids := {}             # 車道 id -> 索引
 var _links := {}           # "a>b" -> 路口內的連接曲線
 var _nearby: Array = []    # 玩家附近的車道索引
 var _refresh := 0.0
+var _range := RANGE
+var _limit := CITY         # 目前的車數上限
 var _kinds: Array = []     # 車型：{mm, buf, half, scooter, name}
 var _next_id := 0
 var _by_slot := {}         # "路段方向:車道序" -> 車道索引，換道找隔壁車道用
@@ -238,15 +243,20 @@ static func link_points(p0: Vector2, d0: Vector2, p1: Vector2, d1: Vector2) -> A
 
 
 ## 開局時一口氣在玩家周圍放滿車
-func fill(player_pos: Vector2) -> void:
-	_refresh_nearby(player_pos)
+func fill(player_pos: Vector2, y := 0.0) -> void:
+	_refresh_nearby(player_pos, y)
 	_spawn_some(player_pos, 15.0, 600)
 	_draw()
 
 
-func _refresh_nearby(p: Vector2) -> void:
+func _refresh_nearby(p: Vector2, y: float) -> void:
+	var on := _map.lane_at(p, y)
+	if not on.is_empty():   # 在路肩或路口內查不到車道，維持原狀
+		var highway: bool = String(on.get("hw", "")).begins_with("motorway")
+		_range = HIGHWAY_RANGE if highway else RANGE
+		_limit = HIGHWAY if highway else CITY
 	_nearby.clear()
-	for l in _map.near("lanes", p - Vector2.ONE * RANGE, p + Vector2.ONE * RANGE):
+	for l in _map.near("lanes", p - Vector2.ONE * _range, p + Vector2.ONE * _range):
 		_nearby.append(_ids[l.id])
 
 
@@ -257,22 +267,22 @@ func _spawn_some(p: Vector2, min_dist: float, attempts: int) -> void:
 	for n in npcs:
 		cars += 0 if n.scooter else 1
 	var scooters := npcs.size() - cars
-	var max_cars := int(MAX_CARS * density)
-	var max_scooters := int(MAX_SCOOTERS * density)
+	var max_cars := int(_limit.x * density)
+	var max_scooters := int(_limit.y * density)
 	for a in attempts:
 		if cars >= max_cars and scooters >= max_scooters:
 			return
 		var scooter := cars >= max_cars or (scooters < max_scooters and randf() < 0.45)
 		var li: int = _nearby.pick_random()
 		var l: Dictionary = _lane[li]
-		if scooter and (l.i != l.n - 1 or l.no_scooter):   # 機車靠右行駛，不進禁行機車車道
+		if scooter and (l.i < 0 or l.no_scooter):   # 機車不進禁行機車車道（含國道、匝道）與左轉車道
 			continue
 		var s: float = randf() * l.len
 		var pos: Vector2 = l.curve.sample_baked(s)
 		var d := pos.distance_to(p)
-		if d < min_dist or d > RANGE - 20:
+		if d < min_dist or d > _range - 20:
 			continue
-		if npcs.any(func(o): return o.pos.distance_to(pos) < 12.0):
+		if npcs.any(func(o): return o.pos.distance_to(pos) < (5.0 if scooter and o.scooter else 12.0)):
 			continue
 		_spawn(li, s, scooter)
 		if scooter:
@@ -315,7 +325,7 @@ func _choose(n: Dictionary, right := false) -> void:
 		elif here.part == "fast" and "R" in _lane[here.right].turns and randf() < TO_SLOW_P:
 			n.merge = 1
 	n.two = 0
-	n.bay = _lane[n.lane].bay >= 0 and randf() < BAY_P
+	n.bay = not n.scooter and _lane[n.lane].bay >= 0 and randf() < BAY_P
 	var w: int = _lane[n.lane].wait
 	if n.scooter and w >= 0 and _waits[w].exit >= 0 and randf() < TWO_STAGE_P:
 		# 兩段式左轉：1＝往待轉區、2＝在待轉區候轉、3＝橫向綠燈後駛出
@@ -368,7 +378,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	_refresh -= dt
 	if _refresh <= 0.0:
 		_refresh = 1.0
-		_refresh_nearby(player.pos)
+		_refresh_nearby(player.pos, player.get("y", 0.0))
 	_spawn_some(player.pos, SPAWN_MIN, 4)
 	# 障礙物：[位置, 半寬半長, NPC 本身或 null, 高度]；前 npcs.size() 筆與 npcs 同順序
 	var obs: Array = []
@@ -379,10 +389,10 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	obs.append([player.pos, player.half, null, py])
 	for p in peds:
 		obs.append([p, Vector2(0.3, 0.3), null, 0.0])
-	var cap := int((MAX_CARS + MAX_SCOOTERS) * density) + 2
+	var cap := int((_limit.x + _limit.y) * density) + 2
 	for i in range(npcs.size() - 1, -1, -1):
 		var n: Dictionary = npcs[i]
-		if n.pos.distance_to(player.pos) > (THIN if npcs.size() > cap else RANGE):
+		if n.pos.distance_to(player.pos) > (THIN if npcs.size() > cap else _range):
 			npcs.remove_at(i)
 			continue
 		if n.crashed:   # 被撞：往撞擊方向滑行減速，機車倒地

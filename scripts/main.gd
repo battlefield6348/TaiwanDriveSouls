@@ -262,7 +262,7 @@ func spawn(kind: String) -> void:
 		traffic = Traffic.new()
 		add_child(traffic)
 		traffic.setup(map, signals)
-		traffic.fill(Geom.v2(vehicle.global_position))
+		traffic.fill(Geom.v2(vehicle.global_position), vehicle.global_position.y)
 		engine.major_coming = traffic.major_coming
 	await _show_stage("準備駕駛視角", int(_progress.max_value))
 	get_viewport().disable_3d = false
