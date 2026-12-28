@@ -310,11 +310,11 @@ func _update(part: int) -> void:
 	_update_counters(part)
 
 
-## 有左轉時相的燈頭亮哪些燈（L：左轉箭頭，G：其他箭頭）
+## 有左轉時相的燈頭亮哪些燈（L：左轉箭頭，G：其他箭頭）。直行箭頭亮時不亮紅圓燈，紅圓燈只搭配左轉箭頭
 static func split_lit(ahead: String, left: String) -> String:
 	if "Y" in [ahead, left]:
 		return "Y"
-	return "R" + ("G" if ahead == "G" else "") + ("L" if left == "G" else "")
+	return ("G" if ahead == "G" else "R") + ("L" if left == "G" else "")
 
 
 ## opposed：對向同時綠燈，左轉要讓直行，不能給左轉箭頭

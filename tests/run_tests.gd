@@ -549,7 +549,7 @@ func test_left_phase(path: String) -> void:
 			check(s.cycle.filter(func(c): return c[key] == "G").all(func(c): return c.values().count("G") == 1), "%s 左轉綠燈時其他方向應全紅" % s.id)
 			check(s.cycle[i - 3][main] == "G" and s.cycle[i - 2][main] == "Y", "%s 左轉燈應接在同方向直行之後" % s.id)
 	check(n_left > 100, "幹道路口應有左轉時相（%d 個方向）" % n_left)
-	check(SignalSystem.split_lit("G", "R") == "RG" and SignalSystem.split_lit("R", "G") == "RL" and SignalSystem.split_lit("Y", "R") == "Y", "燈頭應先亮直行箭頭、再亮左轉箭頭")
+	check(SignalSystem.split_lit("G", "R") == "G" and SignalSystem.split_lit("R", "R") == "R" and SignalSystem.split_lit("R", "G") == "RL" and SignalSystem.split_lit("Y", "R") == "Y", "燈頭應先亮直行箭頭、再亮左轉箭頭")
 	var t := Traffic.new()
 	t.setup(m, sig)
 	var lane: int = range(t._lane.size()).filter(func(i): return t._lane[i].group.ends_with("L") and t._lane[i].turns == "L" and t._lane[i].len > 25.0 and not t._next[i].is_empty())[0]
