@@ -7,12 +7,13 @@ const VERY_LOW := 25.0   # 低於這個幀數一次降兩級
 const SUN := 0.6           # 太陽亮度；相容渲染器較亮，預設 1.0 會讓淺色地面過曝
 const SUN_FLAT := 1.2      # 沒有陰影的光疊加方式不同會偏暗，實測要加倍才跟有陰影時一樣亮
 const PATIENCE := 3      # 連續幾秒跟不上才降
+## 先減車流、後照鏡與視距，最後才降解析度：卡多半是處理器忙不過來，降解析度只會變糊
 ## scale：3D 解析度比例（介面文字不受影響）；gap：每幾幀更新一面後照鏡；view：看得多遠（公尺）；density：車流與行人比例
 const LEVELS := [
 	{"scale": 1.0, "shadow": true, "gap": 1, "view": 500.0, "density": 1.0},
-	{"scale": 0.8, "shadow": true, "gap": 1, "view": 400.0, "density": 0.8},
-	{"scale": 0.65, "shadow": false, "gap": 2, "view": 300.0, "density": 0.6},
-	{"scale": 0.5, "shadow": false, "gap": 3, "view": 200.0, "density": 0.4},
+	{"scale": 1.0, "shadow": true, "gap": 2, "view": 400.0, "density": 0.75},
+	{"scale": 0.9, "shadow": false, "gap": 2, "view": 300.0, "density": 0.55},
+	{"scale": 0.7, "shadow": false, "gap": 3, "view": 200.0, "density": 0.4},
 ]
 
 var level := 0
