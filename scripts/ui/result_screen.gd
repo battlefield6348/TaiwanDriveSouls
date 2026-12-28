@@ -50,6 +50,14 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 	root.add_child(left)
 	left.add_child(_text("[color=#74e5ce][b]駕駛結算[/b][/color]", 34))
 	left.add_child(_text(_summary(), 20))
+	var scroll := ScrollContainer.new()   # 違規很多時清單可捲動，會跟著 ↑↓ 選到的那筆
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	left.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
 	var buttons: Array[Button] = []
 	for i in violations.size():
 		var v: Dictionary = violations[i]
@@ -58,9 +66,9 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 20)
 		b.focus_entered.connect(_select.bind(i))
-		left.add_child(b)
+		list.add_child(b)
 		buttons.append(b)
-	left.add_child(_text("[color=#afc3d1]↑↓ 選擇違規　R 重新開始[/color]", 18))
+	left.add_child(_text("[color=#afc3d1]↑↓ 或滾輪瀏覽違規　R 重新開始[/color]", 18))
 
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
