@@ -11,6 +11,10 @@ const WALKERS := 40
 const CROSSERS := 20
 const SIDEWALK := 2.6      # 離路緣多遠走（行道樹在 1.4m、路燈在 0.6m）
 const THROWN := 24          # 另外留給摔車騎士的名額
+const RED_P := 0.12          # 過馬路的人裡闖紅燈、走得特別慢、低頭滑手機的比例
+const FRAIL_P := 0.1
+const PHONE_P := 0.15
+const DART_GAP := 25.0      # 幾秒出現一次從車陣中穿越馬路的人（平均）
 const DODGE := 1.5         # 巷弄裡有車靠近時往房子那側讓多少
 const SKIN := [Color(0.96, 0.8, 0.66), Color(0.87, 0.68, 0.52), Color(0.7, 0.52, 0.38)]
 const HAIR := [Color(0.08, 0.07, 0.07), Color(0.2, 0.14, 0.1), Color(0.75, 0.75, 0.75)]
@@ -19,6 +23,7 @@ const SHIRTS := [Color(0.9, 0.9, 0.88), Color(0.2, 0.3, 0.55), Color(0.75, 0.25,
 const PANTS := [Color(0.15, 0.18, 0.28), Color(0.12, 0.12, 0.13), Color(0.55, 0.5, 0.42), Color(0.35, 0.35, 0.38)]
 
 var _dirty := false
+var odd := false     # 開啟怪行為：闖紅燈、慢慢走、滑手機、從車陣中穿越（main 開啟，測試預設關）
 var density := 1.0   # 行人比例（自動畫質調整）
 var peds: Array = []
 var traffic: Traffic   # 有給就會避開車身，不走進車子裡
@@ -177,12 +182,74 @@ func _spawn_crosser(x: Dictionary) -> bool:
 	n.exit_path = _exit_path(n.target, n.dir)
 	if n.exit_path.point_count == 0:
 		return false
+	if odd:
+		var r := randf()
+		if r < RED_P:
+			n.red = true
+		elif r < RED_P + FRAIL_P:   # 一個綠燈走不完
+			n.speed = 0.4
+			n.hair = HAIR[2]
+			n.frail = true
+		elif r < RED_P + FRAIL_P + PHONE_P:   # 走到一半停下來看手機
+			n.phone = 2.5
 	peds.append(n)
 	return true
 
 
+## 站在路上的人（吵架、等垃圾車），secs 秒後離開
+func stand(pos: Vector2, dir: Vector2, secs: float) -> void:
+	var n := _new_ped(pos)
+	n.dir = dir
+	n.moving = false
+	n.stay = secs
+	peds.append(n)
+
+
+## 不走斑馬線，直接從路邊穿過車道 lane 上 s 處的馬路；中間有分隔島就不走
+func dart(lane: Dictionary, s: float) -> bool:
+	var c := _map._curve(lane)
+	var p := c.sample_baked(s)
+	var left := p.direction_to(c.sample_baked(s + 1.0)).orthogonal()
+	var over := 0.0
+	while over < 30.0 and _map.near("lanes", p + left * over, p + left * over, 0.0).any(func(l): return Geom.dist_to_polyline(l.center, p + left * over) < 1.8):
+		over += 1.0
+	var a := p - left * 2.4
+	var b := p + left * (over + 1.0)
+	if over >= 30.0 or _map.height_at(p + left * (over + 0.6), 0.0) > 0.0 and _map.near("lanes", b + left * 3.0, b + left * 3.0, 0.0).size() > 0:
+		return false
+	var n := _new_ped(a)
+	n.path = Curve2D.new()
+	n.path.bake_interval = 1.0
+	n.path.add_point(a)
+	n.path.add_point(b)
+	n.len = n.path.get_baked_length()
+	n.s = 0.0
+	n.sign = 1.0
+	n.once = true
+	n.speed = 1.5
+	peds.append(n)
+	return true
+
+
+## 玩家前方夠遠的地方，偶爾有人穿越
+func _maybe_dart(dt: float, me: Dictionary) -> void:
+	if me.get("y", 0.0) > 1.0 or me.speed < 3.0 or randf() > dt / DART_GAP:
+		return
+	var at: Vector2 = me.pos + me.dir * (me.speed * 2.5 + me.speed * me.speed / 16.0 + 12.0)
+	for l in _map.near("lanes", at, at, 0.0):
+		if l.city and l.ys.is_empty() and l.n > 0 and Geom.dist_to_polyline(l.center, at) < 6.0:
+			var c := _map._curve(l)
+			var s := c.get_closest_offset(at)
+			if s > 25.0 and s < c.get_baked_length() - 25.0 and _map.near("lanes", at, at, 0.0).all(func(o): return o.j0 != l.j0 or o.j1 != l.j1 or Geom.dist_to_polyline(o.center, c.sample_baked(s) - c.sample_baked(s).direction_to(c.sample_baked(s + 1.0)).orthogonal() * 3.3) > 1.2):
+				dart(l, s)
+				return
+
+
 ## cars：附近車輛的位置，巷弄裡的行人會往路邊讓
-func step(dt: float, player_pos: Vector2, cars := PackedVector2Array()) -> void:
+## me：玩家 {pos, dir, speed, y}，怪行為要抓時機才需要
+func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}) -> void:
+	if odd and not me.is_empty():
+		_maybe_dart(dt, me)
 	_refresh -= dt
 	if _refresh <= 0.0:
 		_refresh = 2.0
@@ -201,6 +268,11 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array()) -> void:
 			if n.down > Traffic.CLEAR.y or n.down > Traffic.CLEAR.x and n.pos.distance_to(player_pos) > 60.0:
 				peds.remove_at(i)
 			continue
+		if n.has("stay"):
+			n.stay -= dt
+			if n.stay <= 0.0:
+				peds.remove_at(i)
+			continue
 		if traffic and n.moving:
 			if (Engine.get_physics_frames() + i) % 5 == 0:   # 分批檢查，每人每秒 12 次
 				n.hold = traffic.in_the_way(n.pos, n.dir)
@@ -216,7 +288,7 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array()) -> void:
 		if n.has("path"):
 			n.s += n.sign * n.speed * dt
 			if n.s < 0.0 or n.s > n.len:
-				if n.xw != null:
+				if n.xw != null or n.has("once"):
 					peds.remove_at(i)
 					continue
 				n.sign = -n.sign
@@ -237,7 +309,13 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array()) -> void:
 				n.dodge = move_toward(n.get("dodge", 0.0), DODGE if near else 0.0, 1.2 * dt)
 				n.pos += inward * (n.sway * sin(n.s * 0.2 + n.scale * 40.0) * (1.0 - n.dodge / DODGE) - n.dodge)
 		elif not n.moving:
-			n.moving = _signals.can_cross(n.xw.walk, n.pos.distance_to(n.target) / n.speed)
+			# 闖紅燈的人只看玩家離得夠不夠遠；走得慢的人綠燈亮了就走，走到變燈
+			if n.has("red"):
+				n.moving = n.pos.distance_to(player_pos) > 30.0 or me.get("speed", 0.0) < 1.0
+			else:
+				n.moving = _signals.can_cross(n.xw.walk, 1.0 if n.has("frail") else n.pos.distance_to(n.target) / n.speed)
+		elif n.get("phone", 0.0) > 0.0 and n.pos.distance_to(n.target) < n.xw.a.distance_to(n.xw.b) * 0.5:
+			n.phone -= dt
 		else:
 			n.pos = n.pos.move_toward(n.target, n.speed * dt)
 			if n.pos == n.target:
