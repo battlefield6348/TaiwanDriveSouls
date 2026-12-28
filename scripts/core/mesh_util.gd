@@ -69,16 +69,19 @@ static func add_box(st: SurfaceTool, size: Vector3, xf: Transform3D) -> void:
 		[Vector3(0, -1, 0), [Vector3(-h.x, -h.y, -h.z), Vector3(h.x, -h.y, -h.z), Vector3(h.x, -h.y, h.z), Vector3(-h.x, -h.y, h.z)]],
 	]
 	for f in faces:
-		var n: Vector3 = xf.basis * f[0]
-		var q: Array = f[1].map(func(v): return xf * v)
-		add_quad(st, q[0], q[1], q[2], q[3], n)
+		var q: Array = f[1]
+		add_quad(st, xf * q[0], xf * q[1], xf * q[2], xf * q[3], xf.basis * f[0])
 
 
 ## 逆時針（從法向量那面看）四邊形 a-b-c-d
 static func add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3) -> void:
-	for v in [a, c, b, a, d, c]:
-		st.set_normal(n)
-		st.add_vertex(v)
+	st.set_normal(n)   # 設一次，後面的頂點沿用
+	st.add_vertex(a)
+	st.add_vertex(c)
+	st.add_vertex(b)
+	st.add_vertex(a)
+	st.add_vertex(d)
+	st.add_vertex(c)
 
 
 ## 地面上的平面四邊形（俯視 Vector2 座標、高度 y）；頂點順序不拘，自動朝上

@@ -23,12 +23,15 @@ var _groups := {}            # 群組 "J1:A" -> [路口 id, "A"]
 var _lamps := {}             # 群組 -> {R/Y/G: material}
 var _split := {}             # 有左轉時相的燈頭：直行群組 -> {left, R/Y/G/L: material}
 var _shown := {}             # 群組 -> 目前顯示的燈號
-var _signs := SurfaceTool.new()   # 燈桿與懸臂上的標誌牌（頂點色）
+var _signs: SurfaceTool       # 目前這一塊的標誌牌：燈桿與懸臂上（頂點色）
+var _tiles := {}             # Vector2i -> [燈桿, 標誌牌] 的 SurfaceTool；分塊才能剔除看不到的路口
 var _counters: Array = []    # 倒數計時顯示器：{label, group, ped}
 var _ped := {}               # 行人號誌群組 -> {R: material, G: material, st: {R/G: SurfaceTool}}
 var _ped_shown := {}
-var _last_second := -1
-var _last_tick := -1
+const SLICES := 6            # 號誌分幾份輪流更新
+var _order: Array = []       # [行人群組, 左轉時相群組, 車用群組]
+var _slice := 0
+var _last_now := -INF
 const SIGN_BLUE := Color("12449b")
 const SIGN_RANGE := 90.0     # 雜牌的字看得到的距離，比路名牌近，省繪製次數
 const PLACES := [["區公所", "District Office"], ["衛生所", "Health Center"], ["火車站", "Railway Station"], ["市立醫院", "City Hospital"],
@@ -40,7 +43,7 @@ const POLE_CELL := 10.0
 const FALL_SEC := 1.2        # 被撞斷的桿子幾秒倒到地上
 const FALL_ANGLE := deg_to_rad(84)
 var _arrow_mesh: ArrayMesh   # LED 點排成的箭頭，朝上
-var _lane_turns: Array = []  # [號誌群組, 第幾車道, 指向, 停止線位置, 同向車道數]
+var _lane_turns := {}        # 號誌群組 -> [[號誌群組, 第幾車道, 指向, 停止線位置, 同向車道數], ...]
 var poles: Array = []        # 每支燈桿：{pos, half, thin, parts: {SurfaceTool: [起始頂點, 頂點數]}, nodes: 燈面與文字, down}
 var _pole_grid := {}         # Vector2i -> [poles 的索引]
 var _used := {}              # SurfaceTool -> 已放進去的頂點數
@@ -57,10 +60,7 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 	for l in lanes:
 		if l.get("group", "") != "" and l.get("turns", "") != "":
 			var c: Array = l.center[-1]
-			_lane_turns.append([l.group, l.i, l.turns, Vector2(c[0], c[1]), l.n])
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_signs.begin(Mesh.PRIMITIVE_TRIANGLES)
+			_lane_turns.get_or_add(l.group, []).append([l.group, l.i, l.turns, Vector2(c[0], c[1]), l.n])
 	for s in signals:
 		var total := 0.0
 		for c in s.cycle:
@@ -71,15 +71,15 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 			if key != "t":
 				_groups[s.id + ":" + key] = [s.id, key]
 		for h in s.heads:
-			_add_head(st, h, s.heads.any(func(o): return o.group == h.group and cos(o.yaw - h.yaw) < -0.3))
+			_add_head(_tile(h.head[0], h.head[1]), h, s.heads.any(func(o): return o.group == h.group and cos(o.yaw - h.yaw) < -0.3))
 	for x in crosswalks:
 		if _groups.has(x.walk):
 			var a := Vector2(x.a[0], x.a[1])
 			var b := Vector2(x.b[0], x.b[1])
-			_add_ped_head(st, x.walk, a, b)
-			_add_ped_head(st, x.walk, b, a)
+			_add_ped_head(_tile(a.x, a.y), x.walk, a, b)
+			_add_ped_head(_tile(b.x, b.y), x.walk, b, a)
 	for f in flashers:
-		_add_flasher(st, f)
+		_add_flasher(_tile(f.pole[0], f.pole[1]), f)
 	for group in _ped:
 		for c in ["R", "G"]:
 			var figure := MeshInstance3D.new()
@@ -89,17 +89,28 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 			figure.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(figure)
 			_mesh_of[_ped[group].st[c]] = figure
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = MeshUtil.mat(POLE)
-	add_child(mi)
-	_mesh_of[st] = mi
-	var signs := MeshInstance3D.new()
-	signs.mesh = _signs.commit()
-	signs.material_override = MeshUtil.vertex_color_mat()
-	signs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(signs)
-	_mesh_of[_signs] = signs
+	var pole_mat := MeshUtil.mat(POLE)
+	var sign_mat := MeshUtil.vertex_color_mat()
+	for pair in _tiles.values():
+		for k in 2:
+			var mi := MeshInstance3D.new()
+			mi.mesh = pair[k].commit()
+			mi.material_override = [pole_mat, sign_mat][k]
+			if k == 1:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+			_mesh_of[pair[k]] = mi
+
+
+## 這個位置所在分塊的燈桿 SurfaceTool，並把 _signs 換成同一塊的
+func _tile(x: float, z: float) -> SurfaceTool:
+	var key := Vector2i((Vector2(x, z) / TiledMesh.TILE).floor())
+	if not _tiles.has(key):
+		_tiles[key] = [SurfaceTool.new(), SurfaceTool.new()]
+		for st in _tiles[key]:
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_signs = _tiles[key][1]
+	return _tiles[key][0]
 
 
 func _box(st: SurfaceTool, size: Vector3, xf: Transform3D) -> void:
@@ -127,7 +138,8 @@ func _end_pole(pos: Vector3, width: float) -> void:
 	if not _pole_grid.has(cell):
 		_pole_grid[cell] = []
 	_pole_grid[cell].append(poles.size())
-	poles.append({"pos": p, "half": width / 2, "thin": width < 0.2, "parts": _parts, "nodes": get_children().slice(_first_node), "down": false})
+	var nodes := range(_first_node, get_child_count()).map(func(k): return get_child(k))
+	poles.append({"pos": p, "half": width / 2, "thin": width < 0.2, "parts": _parts, "nodes": nodes, "down": false})
 
 
 ## 車身（中心、車頭方向、半寬半長）碰到的燈桿索引，沒有回傳 -1；倒下的不算
@@ -262,31 +274,40 @@ func _process(delta: float) -> void:
 	if override_clock == null:
 		clock += delta
 	_pose_fallen()
-	var tick := int(now() * 10.0)   # 燈號每秒檢查 10 次就夠，不必每幀算完全市的路口
-	if tick == _last_tick:
-		return
-	_last_tick = tick
-	_update_peds()
-	var blink := fposmod(now(), 1.1) < 0.55   # 每分鐘約 55 次（§211-1：50–60 次）
-	for c in _flash:
-		MeshUtil.set_lamp(_flash[c], blink)
-	var sec := int(now() * 4.0)   # 每 0.25 秒更新一次顯示
-	if sec != _last_second:
-		_last_second = sec
-		_update_counters()
-	for g in _split:
+	if _order.is_empty():
+		_order = [_ped.keys(), _split.keys(), _lamps.keys()]
+	# 全城的號誌分成幾份輪流更新，一次算完會讓那一幀掉幀；時鐘跳動（剛開始、重播）時全部重算
+	var jump := absf(now() - _last_now) > 0.5
+	_last_now = now()
+	_slice = (_slice + 1) % SLICES
+	for k in SLICES if jump else 1:
+		_update((_slice + k) % SLICES)
+
+
+## 更新第 part 份號誌的燈號與倒數
+func _update(part: int) -> void:
+	for i in range(part, _order[0].size(), SLICES):
+		_update_ped(_order[0][i])
+	if part == 0:
+		var blink := fposmod(now(), 1.1) < 0.55   # 每分鐘約 55 次（§211-1：50–60 次）
+		for c in _flash:
+			MeshUtil.set_lamp(_flash[c], blink)
+	for i in range(part, _order[1].size(), SLICES):
+		var g: String = _order[1][i]
 		var on := split_lit(state(g), state(_split[g].left))
 		if _shown.get(_split[g].left) != on:
 			_shown[_split[g].left] = on
 			for c in ["R", "Y", "G", "L"]:
 				MeshUtil.set_lamp(_split[g][c], c in on)
-	for g in _lamps:
+	for i in range(part, _order[2].size(), SLICES):
+		var g: String = _order[2][i]
 		var lit := state(g)
 		if _shown.get(g) == lit:
 			continue
 		_shown[g] = lit
 		for c in _lamps[g]:
 			MeshUtil.set_lamp(_lamps[g][c], c == lit)
+	_update_counters(part)
 
 
 ## 有左轉時相的燈頭亮哪些燈（L：左轉箭頭，G：其他箭頭）
@@ -514,7 +535,8 @@ func _add_clutter(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> 
 func _turns_of(h: Dictionary) -> Array:
 	var f := Vector2(-sin(h.yaw), -cos(h.yaw))   # 行車方向
 	var at := Vector2(h.head[0], h.head[1])
-	var found: Array = _lane_turns.filter(func(l): return l[0] in [h.group, h.get("left")] and (at - l[3]).dot(f) > 0.0 and absf((at - l[3]).cross(f)) < 12.0 and at.distance_to(l[3]) < 70.0)
+	var all: Array = _lane_turns.get(h.group, []) + _lane_turns.get(h.get("left"), [])
+	var found := all.filter(func(l): return (at - l[3]).dot(f) > 0.0 and absf((at - l[3]).cross(f)) < 12.0 and at.distance_to(l[3]) < 70.0)
 	found.sort_custom(func(a, b): return a[1] < b[1])
 	return found
 
@@ -605,11 +627,12 @@ func _add_counter(group: String, xf: Transform3D, size: float, ped: bool) -> voi
 	_counters.append({"label": label, "group": group, "ped": ped})
 
 
-func _update_counters() -> void:
+func _update_counters(part: int) -> void:
 	var cam := get_viewport().get_camera_3d()
 	var eye := cam.global_position if cam else Vector3.ZERO
 	var cache := {}
-	for c in _counters:
+	for i in range(part, _counters.size(), SLICES):
+		var c: Dictionary = _counters[i]
 		var label: Label3D = c.label
 		if cam and label.global_position.distance_to(eye) > LABEL_RANGE:
 			continue
@@ -662,15 +685,13 @@ func _figure(st: SurfaceTool, xf: Transform3D, walking: bool) -> void:
 		_box(st, Vector3(0.03, 0.12, 0.02), leg)
 
 
-func _update_peds() -> void:
-	for group in _ped:
-		var cd := countdown(group)
-		var lit := "R"
-		if cd[0] == "G":
-			lit = "G" if cd[1] > 5.0 or fmod(now(), 0.8) < 0.5 else ""
-		if _ped_shown.get(group) == lit:
-			continue
-		_ped_shown[group] = lit
-		MeshUtil.set_lamp(_ped[group].R, lit == "R")
-		MeshUtil.set_lamp(_ped[group].G, lit == "G")
-
+func _update_ped(group: String) -> void:
+	var cd := countdown(group)
+	var lit := "R"
+	if cd[0] == "G":
+		lit = "G" if cd[1] > 5.0 or fmod(now(), 0.8) < 0.5 else ""
+	if _ped_shown.get(group) == lit:
+		return
+	_ped_shown[group] = lit
+	MeshUtil.set_lamp(_ped[group].R, lit == "R")
+	MeshUtil.set_lamp(_ped[group].G, lit == "G")

@@ -1664,7 +1664,7 @@ func test_arrow_lamps() -> void:
 	var sig := SignalSystem.new()
 	var h := {"group": "J1:A", "yaw": 0.0, "head": [0, -10], "pole": [5, -10]}
 	for c in [["LSR", true, ""], ["LS", false, "LS"], ["LR", false, "LR"], ["L", true, "L"], ["SR", true, "SR"], ["", false, ""]]:
-		sig._lane_turns = [["J1:A", 0, c[0], Vector2(0, 5), 1]]
+		sig._lane_turns = {"J1:A": [["J1:A", 0, c[0], Vector2(0, 5), 1]]}
 		check(sig._arrows_of(h, c[1]) == c[2], "指向 %s、對向綠燈 %s 應畫「%s」" % c)
 	sig.free()
 
