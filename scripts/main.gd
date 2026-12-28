@@ -7,7 +7,7 @@ extends Node3D
 const MAPS := ["res://maps/taiwan.json", "res://maps/test_intersection.json"]
 const TEST_MAP := 1   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
-const CRASHES := ["crash", "rear_end", "struck", "hit_signal", "river"]
+const CRASHES := ["crash", "rear_end", "struck", "hit_signal", "river", "hit_object", "hit_animal", "fall"]
 const POLE_BREAK := 20.0 / 3.6   # 撞上號誌桿的車速到這裡才算車禍（汽車會撞斷），更慢只是被擋下
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
 
@@ -24,6 +24,7 @@ var violations: Array = []   # {id, t, pos, yaw, witness, clip}
 var hud: Hud
 var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
+var oddities: Oddities   # 台灣怪狀：路上的東西；NPC 的怪行為在 Traffic.quirks
 var quality: Quality
 var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _incidents: Array = []
@@ -90,13 +91,14 @@ func _add_signals() -> void:
 
 ## 重新開始：地圖留著不重建，只清掉這一局的車、車流、行人與結算畫面；號誌桿被撞斷過才重做號誌
 func restart() -> void:
-	for n in [_screen, vehicle, traffic, crowd]:
+	for n in [_screen, vehicle, traffic, crowd, oddities]:
 		if n:
 			n.queue_free()
 	_screen = null
 	vehicle = null
 	traffic = null
 	crowd = null
+	oddities = null
 	engine = null
 	recorder = StateRecorder.new()
 	violations = []
@@ -303,6 +305,11 @@ func spawn(kind: String) -> void:
 		traffic.setup(map, signals)
 		traffic.crowd = crowd
 		crowd.traffic = traffic
+		oddities = Oddities.new()
+		add_child(oddities)
+		oddities.setup(map, traffic, Geom.v2(vehicle.global_position))
+		Quirks.new(traffic, oddities).add_backouts()
+		crowd.odd = true
 		traffic.fill(Geom.v2(vehicle.global_position), vehicle.global_position.y)
 		engine.major_coming = traffic.major_coming
 	await _show_stage("準備駕駛視角", int(_progress.max_value))
@@ -334,6 +341,8 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 			if map.crosses_curb(Geom.v2(prev.pos) + Geom.forward_of(prev.yaw) * axle, Geom.v2(cur.pos) + Geom.forward_of(cur.yaw) * axle):
 				vehicle.jolt(0.15 + absf(cur.speed) / 40.0)
 	_check_pole(prev, cur)
+	if oddities:
+		_check_oddities(prev, cur)
 	if _crash_t < 0.0 and cur.pos.y < -0.5:
 		_crash(cur, {}, {}, "river")
 	var npc = null
@@ -342,7 +351,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 		if _ended:
 			return
 		if Engine.get_physics_frames() % 2 == 0:   # 重播用的 NPC 位置隔幀存，省記憶體
-			npc = [traffic.snapshot(), crowd.snapshot(), traffic.poses()]
+			npc = [traffic.snapshot(), crowd.snapshot(), traffic.poses(), oddities.snapshot()]
 	recorder.push(cur, signals.clock, npc)
 	_update_incidents(cur, maxf(0.0, cur.t - prev.t))
 	if _crash_t >= 0.0:
@@ -370,20 +379,38 @@ func _check_pole(prev: Dictionary, cur: Dictionary) -> void:
 	if i < 0 or (signals.poles[i].pos - Geom.v2(cur.pos)).dot(dir) < 0.0:   # 正在離開桿子
 		return
 	if maxf(absf(prev.speed), absf(cur.speed)) < POLE_BREAK:   # 桿子後面就是房子時，這一步可能已經先被牆擋慢
-		vehicle.global_position = prev.pos
-		vehicle.speed = 0.0
-		vehicle.jolt(absf(cur.speed) / 10.0)
+		_bump(prev, cur)
 		return
 	if vehicle.kind == "car" or signals.poles[i].thin:
 		signals.break_pole(i, dir)
 	_crash(cur, {}, {}, "hit_signal")
 
 
+## 慢速頂到固定物：退回上一步停住
+func _bump(prev: Dictionary, cur: Dictionary) -> void:
+	vehicle.global_position = prev.pos
+	vehicle.speed = 0.0
+	vehicle.jolt(absf(cur.speed) / 10.0)
+
+
+## 路上的東西：輕的撞飛、重的算車禍，機車壓到坑洞或稻穀可能摔車
+func _check_oddities(prev: Dictionary, cur: Dictionary) -> void:
+	var id := oddities.touch(vehicle, prev, cur, POLE_BREAK)
+	if id == "bump":
+		_bump(prev, cur)
+	elif id != "" and _crash_t < 0.0:
+		_crash(cur, {}, {}, id)
+
+
 func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	var dt: float = cur.t - prev.t
 	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),
 		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2), "speed": cur.speed, "y": cur.pos.y}
-	crowd.step(dt, me.pos, traffic.positions() + PackedVector2Array([me.pos]))
+	crowd.step(dt, me.pos, traffic.positions() + PackedVector2Array([me.pos]), me)
+	oddities.step(dt, me, vehicle.controls.horn, vehicle.kind == "scooter")
+	if vehicle.controls.horn:
+		traffic.quirks.honked()
+	traffic.quirks.step(dt)
 	traffic.step(dt, me, crowd.positions())
 	if _crash_t >= 0.0:
 		return
@@ -485,6 +512,8 @@ func _stop_reason(me: Dictionary) -> bool:
 				and (signals.state(l.group) != "G" or l.ctrl in ["stop", "flash_red", "yield"]):
 			return true
 	var blockers: Array = traffic.npcs.filter(func(n): return absf(n.y - y) < LaneMap.LEVEL).map(func(n): return n.pos)
+	if oddities:
+		blockers.append_array(oddities.positions())
 	if y < LaneMap.LEVEL:
 		blockers.append_array(Array(crowd.positions()))
 	for p in blockers:

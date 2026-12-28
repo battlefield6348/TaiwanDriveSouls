@@ -93,6 +93,7 @@ func _show(offset: float) -> void:
 	if npc != null and _world.get("traffic") != null:
 		_world.traffic.show_snapshot(npc[0])
 		_world.crowd.show_snapshot(npc[1])
+		_world.oddities.show_snapshot(npc[3])
 	var v: Dictionary = f.veh
 	_ghost.global_position = v.pos
 	_ghost.rotation = Vector3(v.get("pitch", 0.0), v.yaw, v.get("roll", 0.0))
