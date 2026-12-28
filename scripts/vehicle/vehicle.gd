@@ -51,6 +51,7 @@ var tip := 0.0          # 機車倒向哪一側（1 左、-1 右），0＝沒倒
 var rider := {}         # 摔出去的自己（Crowd 裡的那個人），視角跟著人走
 var _roll := 0.0
 var _rev_armed := false
+var grip := 1.0    # 路面抓地力比例，壓到稻穀這類滑的東西時變小
 var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底）
 var _mirrors: Array = []   # {vp, cam, marker}
 var _mirrors_on := true
@@ -214,7 +215,7 @@ func _physics_process(dt: float) -> void:
 	if brake and _rev_armed and can_drive and spec.rev_max > 0 and speed <= 0.3:
 		speed = maxf(speed - spec.accel * 0.5 * dt, -spec.rev_max)
 	elif brake:
-		speed = move_toward(speed, 0, spec.brake * dt)
+		speed = move_toward(speed, 0, spec.brake * grip * dt)
 	elif gas and can_drive:
 		speed = minf(speed + gas_accel(speed, spec) * dt, spec.max) if speed >= -0.3 else move_toward(speed, 0, spec.brake * dt)
 	else:
@@ -222,7 +223,8 @@ func _physics_process(dt: float) -> void:
 	if controls.parked:
 		speed = move_toward(speed, 0, spec.brake * dt)
 	_brake_light = brake and speed >= -0.05
-	var yaw_delta := yaw_rate(steer, speed, spec) * dt
+	var slide := GRIP * grip / maxf(absf(speed), 0.1)
+	var yaw_delta := clampf(yaw_rate(steer, speed, spec), -slide, slide) * dt
 	rotation.y += yaw_delta
 	controls.update(dt, yaw_delta, steer)
 	velocity = Vector3(-sin(rotation.y), 0, -cos(rotation.y)) * speed

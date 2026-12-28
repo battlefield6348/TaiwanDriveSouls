@@ -172,6 +172,50 @@
    "verified": false,
    "explain": "待轉區是給機車兩段式轉彎候轉用的，汽車不得停在框內。"
   },
+  "hit_object": {
+    "name": "肇事（撞上路上障礙物）",
+    "law": "處罰條例 §62 第1項（肇事未依規定處置）",
+    "vehicles": [
+      "car",
+      "scooter"
+    ],
+    "fine": {},
+    "points": 0,
+    "reportable": false,
+    "camera": false,
+    "report_chance": 0,
+    "verified": false,
+    "explain": "撞上占用車道的攤位、護欄、電線桿、掉落物或落石，5 秒後結算。撞到固定物也要停車、報警處置。東西放在路上的人或管理機關可能也有責任，但駕駛仍須注意車前狀況，看到路被占住應先減速，確認安全再繞過。"
+  },
+  "hit_animal": {
+    "name": "肇事（撞上動物）",
+    "law": "處罰條例 §62 第1項（肇事未依規定處置）",
+    "vehicles": [
+      "car",
+      "scooter"
+    ],
+    "fine": {},
+    "points": 0,
+    "reportable": false,
+    "camera": false,
+    "report_chance": 0,
+    "verified": false,
+    "explain": "撞上衝出路面的動物，5 秒後結算。路邊有狗、山路有猴子時應先減速；突然竄出時踩煞車，不要急轉方向，以免衝進對向車道。"
+  },
+  "fall": {
+    "name": "自摔（路面坑洞或散落物）",
+    "law": "處罰條例 §62 第1項（肇事未依規定處置）",
+    "vehicles": [
+      "scooter"
+    ],
+    "fine": {},
+    "points": 0,
+    "reportable": false,
+    "camera": false,
+    "report_chance": 0,
+    "verified": false,
+    "explain": "機車高速壓過坑洞，或在曬稻穀的路面上煞車、轉向而打滑摔車，5 秒後結算。路面不平或有散落物時，先減速、保持車身直立慢慢通過。"
+  },
   "hit_signal": {
    "name": "肇事（撞上號誌桿）",
    "law": "處罰條例 §62 第1項（肇事未依規定處置）；修復費用依民法 §184 求償",

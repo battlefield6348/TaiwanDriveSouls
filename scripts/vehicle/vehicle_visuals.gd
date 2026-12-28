@@ -150,8 +150,6 @@ static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
 
 ## 低底盤公車，2.5×11m，車頭朝 -z，車門在右側。輪子另外畫
 static func bake_bus() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var white := Color(0.88, 0.89, 0.87)
 	var green := Color(0.05, 0.42, 0.3)
 	var glass := Color(0.08, 0.11, 0.14)
@@ -180,11 +178,18 @@ static func bake_bus() -> ArrayMesh:
 		parts.append([dark, Vector3(1.25, 1.34, z), Vector3(0.04, 2.0, 1.3)])
 		for dz: float in [-0.31, 0.31]:
 			parts.append([Color(0.3, 0.38, 0.43), Vector3(1.275, 1.36, z + dz), Vector3(0.02, 1.8, 0.52)])
+	return boxes(parts)
+
+
+## 用一堆方塊拼成一個網格：[[顏色, 中心, 大小, 旋轉（可省略）], ...]；給了 mesh 就加在它上面
+static func boxes(parts: Array, mesh := ArrayMesh.new()) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for p in parts:
 		st.set_color(p[0])
-		MeshUtil.add_box(st, p[2], Transform3D(Basis(), p[1]))
-	var mesh := st.commit()
-	mesh.surface_set_material(0, MeshUtil.vertex_color_mat())
+		MeshUtil.add_box(st, p[2], Transform3D(p[3] if p.size() > 3 else Basis(), p[1]))
+	st.commit(mesh)
+	mesh.surface_set_material(mesh.get_surface_count() - 1, MeshUtil.vertex_color_mat())
 	return mesh
 
 
