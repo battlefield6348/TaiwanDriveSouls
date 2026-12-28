@@ -33,12 +33,7 @@ var _order: Array = []       # [行人群組, 左轉時相群組, 車用群組]
 var _slice := 0
 var _last_now := -INF
 const SIGN_BLUE := Color("12449b")
-const SIGN_RANGE := 90.0     # 雜牌的字看得到的距離，比路名牌近，省繪製次數
-const PLACES := [["區公所", "District Office"], ["衛生所", "Health Center"], ["火車站", "Railway Station"], ["市立醫院", "City Hospital"],
-	["國民小學", "Elementary School"], ["高級中學", "High School"], ["戶政事務所", "Household Office"], ["文化中心", "Cultural Center"],
-	["市立圖書館", "City Library"], ["觀光夜市", "Night Market"], ["運動公園", "Sports Park"], ["轉運站", "Bus Terminal"]]
-const SHOPS := [["美語", Color("f2c61a"), Color("1b3f91")], ["床的世界", Color("d23a5e"), Color.WHITE], ["當舖", Color("c62222"), Color("ffe14a")],
-	["牙醫", Color("f4f4f0"), Color("1c7a4c")], ["補習班", Color("f08a1c"), Color.WHITE], ["房屋", Color("2a7d46"), Color("ffe14a")]]
+const SIGN_RANGE := 90.0     # 直式路名的字看得到的距離，比路名牌近，省繪製次數
 const POLE_CELL := 10.0
 const FALL_SEC := 1.2        # 被撞斷的桿子幾秒倒到地上
 const FALL_ANGLE := deg_to_rad(84)
@@ -352,7 +347,7 @@ func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 	var arm_basis := Basis(Vector3.UP, atan2(arm.x, arm.z))
 	_box(st, Vector3(0.18, 0.18, arm_len), Transform3D(arm_basis, (pole + head) / 2 + Vector3(0, 6.3, 0) - arm.normalized() * 0.8))
 	_add_signs(h, basis, pole, head)
-	_add_clutter(h, basis, pole, head)
+	_add_guides(h, basis, pole, head)
 	var lamps := ["R", "Y"]
 	var turns := _arrows_of(h, opposed)
 	lamps.append_array(Array(turns.to_lower().split("")) if turns != "" else ["G"])
@@ -493,53 +488,17 @@ func _disc(c: Vector3, basis: Basis, r: float, color: Color) -> void:
 			_signs.add_vertex(c + basis * Vector3(sin(a) * r, cos(a) * r, 0))
 
 
-## 台灣路口常見的雜牌：同一支桿子掛滿車道指示、方向指示、直式路名、公車與學校標誌、商家旗幟，有的還多一組燈頭。
-## 每支桿子的組合由位置決定，每次都一樣；市區外（路名是縣道、山路）只有零星幾面。公所、學校等地名是裝飾，地圖上沒有
-func _add_clutter(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> void:
+## 可以照著開的牌子：依實際車道指向的車道指示牌、橫向道路的直式路名。有沒有掛由位置決定，每次都一樣
+func _add_guides(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([h.pole[0], h.pole[1]])
 	var cross: String = h.get("cross", "")
 	var busy := not (cross.begins_with("縣道") or cross.begins_with("山路") or cross == "")
-	var f := basis.z
-	var toward := (head - pole).normalized()   # 沿懸臂往路中央
-	var span := pole.distance_to(head)
-	# 燈頭上方：依實際車道指向畫的藍底車道指示牌
 	var turns := _turns_of(h).filter(func(l): return l[1] >= 0 and l[4] >= 2).map(func(l): return l[2])
 	if turns.size() >= 2 and rng.randf() < (0.8 if busy else 0.4):
-		_lane_board(turns, Transform3D(basis, head + Vector3(0, 7.0, 0) + f * 0.1))   # 燈頭正上方
-	# 懸臂上緣疊方向指示牌，燈桿側開始往上堆
-	var layers := rng.randi_range(3, 5) if busy else rng.randi_range(0, 1)
-	var picks := PLACES.duplicate()
-	for k in layers:
-		var place: Array = picks.pop_at(rng.randi() % picks.size())
-		_guide(place, rng.randi() % 3, SIGN_BLUE if rng.randf() < 0.65 else SIGN_GREEN, Transform3D(basis.rotated(Vector3.UP, rng.randf_range(-0.06, 0.06)),
-			pole + toward * minf(2.0, span * 0.5) + Vector3(0, 7.0 + k * 0.72, 0) + f * rng.randf_range(0.12, 0.2)))
-	if layers > 0:   # 桿子往上接，撐住懸臂上方的牌子
-		_box_on(_signs, POLE, Vector3(0.16, layers * 0.72 + 0.5, 0.16), Transform3D(basis, pole + Vector3(0, 6.6 + layers * 0.36, 0)))
-	if not busy:
-		return
-	# 桿身兩側：直式路名、公車站、當心兒童、商家旗幟，高低角度都不太整齊
-	var y := 3.3
-	for kind in ["road", "bus", "shop", "school"]:
-		if rng.randf() > {"road": 0.85, "bus": 0.6, "shop": 0.8, "school": 0.5}[kind]:
-			continue
-		var side: float = {"road": 1.0, "bus": -1.0, "shop": -1.0, "school": 1.0}[kind]   # 分兩側才不會疊在一起
-		var tilt := basis.rotated(Vector3.UP, rng.randf_range(-0.2, 0.2))
-		var at := Transform3D(tilt, pole + basis.x * side * 0.72 + Vector3(0, y + rng.randf_range(-0.2, 0.2), 0) + f * 0.05)
-		match kind:
-			"road":
-				_vertical(cross, SIGN_GREEN, Color.WHITE, at)
-			"shop":
-				var shop: Array = SHOPS[rng.randi() % SHOPS.size()]
-				_vertical(shop[0], shop[1], shop[2], at)
-			"bus":
-				var b := at.translated(Vector3(0, -1.25, 0))
-				_board(SIGN_BLUE, Vector2(0.6, 0.6), b)
-				_sign_text("公車", b, 0.24, Color.WHITE)
-			"school":
-				var c := at.translated(Vector3(0, -1.25, 0))
-				_board(Color("d9e021"), Vector2(0.62, 0.62), c)
-				_sign_text("學校", c, 0.24, Color.BLACK)
+		_lane_board(turns, Transform3D(basis, head + Vector3(0, 7.0, 0) + basis.z * 0.1))   # 燈頭正上方
+	if busy and rng.randf() < 0.85:
+		_vertical(cross, SIGN_GREEN, Color.WHITE, Transform3D(basis, pole + basis.x * 0.72 + Vector3(0, 3.3, 0) + basis.z * 0.05))
 
 
 ## 停止線在這支號誌的來車側、同一群組的車道（_lane_turns 的項目），由左到右
@@ -576,15 +535,6 @@ func _arrow(turn: int, xf: Transform3D, size: float) -> void:
 	_signs.set_normal(a.basis.z)
 	for p in [Vector3(0, size * 0.5, 0.005), Vector3(size * 0.32, size * 0.05, 0.005), Vector3(-size * 0.32, size * 0.05, 0.005)]:
 		_signs.add_vertex(a * p)
-
-
-## 方向指示：箭頭＋中英文地名
-func _guide(place: Array, turn: int, color: Color, xf: Transform3D) -> void:
-	var w := 3.0
-	_board(color, Vector2(w, 0.7), xf)
-	_arrow(turn, xf.translated_local(Vector3(-w / 2 + 0.38, 0, 0)), 0.5)
-	_sign_text(place[0], xf.translated_local(Vector3(0.3, 0.12, 0)), 0.34, Color.WHITE)
-	_sign_text(place[1], xf.translated_local(Vector3(0.3, -0.2, 0)), 0.17, Color.WHITE)
 
 
 ## 車道指示：藍底，每條車道一組白箭頭，車道間白線
