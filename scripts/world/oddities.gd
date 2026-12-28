@@ -14,15 +14,15 @@ const KINDS := {
 	"flags": {"half": Vector2(0.05, 2.8), "how": "view"},
 	"mattress": {"half": Vector2(0.75, 0.95), "how": "solid"}, "pallet": {"half": Vector2(0.55, 0.6), "how": "solid"}, "tire": {"half": Vector2(0.4, 0.5), "how": "light"},
 	"rock": {"half": Vector2(0.4, 0.4), "how": "solid"},
-	"pothole": {"half": Vector2(0.35, 0.35), "how": "flat"}, "manhole": {"half": Vector2(0.35, 0.35), "how": "flat"},
-	"rice": {"half": Vector2(0.8, 9.0), "how": "flat"}, "ghost": {"half": Vector2(1.4, 14.0), "how": "view"},
+	"pothole": {"half": Vector2(0.35, 0.35), "how": "flat"},
+	"rice": {"half": Vector2(0.8, 9.0), "how": "flat"},
 	"dog": {"half": Vector2(0.15, 0.4), "how": "beast"}, "monkey": {"half": Vector2(0.2, 0.2), "how": "beast"},
 }
 ## 每種路段會出現什麼，數字是相對比例；[間距（公尺）, {種類: 比例}]
 const MIX := {
-	"wide": [100.0, {"double": 3, "load": 2, "row": 3, "shop": 2, "door": 2, "place": 2, "vendor": 2, "work": 2, "argue": 1, "manhole": 2, "pothole": 2, "ghost": 1, "flags": 1}],
-	"narrow": [100.0, {"row": 2, "shop": 3, "door": 3, "wait": 2, "place": 3, "vendor": 2, "tent": 1, "pole": 2, "manhole": 2, "pothole": 2, "flags": 1}],
-	"closed": [100.0, {"edge": 3, "manhole": 2, "pothole": 2, "ghost": 2, "flags": 1}],   # 旁邊不能借道：只放占一點邊的
+	"wide": [100.0, {"double": 3, "load": 2, "row": 3, "shop": 2, "door": 2, "place": 2, "vendor": 2, "work": 2, "argue": 1, "pothole": 2, "flags": 1}],
+	"narrow": [100.0, {"row": 2, "shop": 3, "door": 3, "wait": 2, "place": 3, "vendor": 2, "tent": 1, "pole": 2, "pothole": 2, "flags": 1}],
+	"closed": [100.0, {"edge": 3, "pothole": 2, "flags": 1}],   # 旁邊不能借道：只放占一點邊的
 	"rural": [250.0, {"rice": 3, "pothole": 3, "pole": 2, "vendor": 1, "dogs": 3, "row": 1}],
 	"hill": [200.0, {"rock": 4, "monkeys": 3, "pothole": 2}],
 	"motorway": [4000.0, {"mattress": 2, "tire": 4, "pallet": 2}],
@@ -166,7 +166,6 @@ func put(what: String, i: int, s: float) -> void:
 			for k in 5:
 				item("cone", i, s - 9.0 + k * 2.2, 1.3 - k * 0.6)
 			item("barrier", i, s + 2.5, 0.5, true)
-			item("manhole", i, s + 5.0, 0.2)
 			item("barrier", i, s + 8.0, 0.5, true)
 		"pole":
 			item("pole", i, s, 1.4, true)
@@ -175,14 +174,10 @@ func put(what: String, i: int, s: float) -> void:
 		"pothole":
 			item("pothole", i, s, [-0.7, 0.7].pick_random())
 			item("cone", i, s - 0.9, 1.35)
-		"manhole":
-			item("manhole", i, s, [-0.7, 0.0, 0.7].pick_random())
 		"rice":
 			item("rice", i, s, 0.85)
 			for z: float in [-9.5, 9.5]:
 				item("cone", i, s + z, 1.4)
-		"ghost":
-			item("ghost", i, s, 0.0)
 		"rock":
 			item("rock", i, s, 1.2, true)
 			item("rock", i, s + 4.0, 1.45, true)
@@ -332,12 +327,10 @@ func touch(v: Vehicle, prev: Dictionary, cur: Dictionary, crash_v: float) -> Str
 					if bike and speed > SLIP_V and (cur.brake or absf(cur.steer) > 0.25):
 						out = "fall"
 				elif fresh:
-					var deep: bool = o.kind == "pothole"
-					v.jolt((0.3 if deep else 0.12) + speed / (30.0 if deep else 60.0))
-					if deep:
-						v.speed *= 0.85
-						if bike and speed > FALL_V:
-							out = "fall"
+					v.jolt(0.3 + speed / 30.0)
+					v.speed *= 0.85
+					if bike and speed > FALL_V:
+						out = "fall"
 			"solid", "beast":
 				if (o.pos - c).dot(f) * cur.speed < 0.0 or absf(cur.speed) < 0.05:   # 正在離開，或停著時自己靠過來
 					continue

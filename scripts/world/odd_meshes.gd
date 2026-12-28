@@ -73,17 +73,10 @@ static func item(kind: String) -> ArrayMesh:
 		"pothole":
 			for k in 4:
 				p.append([Color(0.07, 0.065, 0.06), Vector3(0, 0.03, 0), Vector3(0.95, 0.02 + k * 0.002, 0.62), Basis(Vector3.UP, k * PI / 4)])
-		"manhole":   # 挖補過的補丁，中間的人孔蓋低一截
-			p = [[Color(0.13, 0.13, 0.14), Vector3(0, 0.03, 0), Vector3(1.7, 0.02, 2.6)]]
-			for k in 4:
-				p.append([Color(0.36, 0.33, 0.3), Vector3(0, 0.035, 0), Vector3(0.75, 0.02 + k * 0.002, 0.31), Basis(Vector3.UP, k * PI / 4)])
 		"rice":
 			p = [[Color(0.6, 0.45, 0.17), Vector3(0, 0.035, 0), Vector3(1.6, 0.03, 18.0)]]
 			for k in 9:
 				p.append([Color(0.52, 0.38, 0.13), Vector3(0, 0.05, -8.0 + k * 2.0), Vector3(1.6, 0.02, 0.25)])
-		"ghost":   # 沒刮乾淨的舊車道線，斜著穿過新的車道
-			for k in 5:
-				p.append([Color(0.6, 0.6, 0.6), Vector3(-1.2 + k * 0.6, 0.03, -12.0 + k * 6.0), Vector3(0.12, 0.012, 4.0), Basis(Vector3.UP, 0.1)])
 		"dog":
 			var fur := Color(0.5, 0.36, 0.22)
 			p = [[fur, Vector3(0, 0.45, 0), Vector3(0.2, 0.24, 0.62)], [fur, Vector3(0, 0.66, -0.38), Vector3(0.18, 0.2, 0.26)], [DARK, Vector3(0, 0.62, -0.54), Vector3(0.09, 0.09, 0.1)],
