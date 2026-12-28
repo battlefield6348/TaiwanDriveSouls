@@ -56,6 +56,11 @@ func _initialize() -> void:
 	test_npc_dashcam(BIG_MAP)
 	test_left_phase(BIG_MAP)
 	test_speed_feel()
+	test_oddity_places(BIG_MAP)
+	test_oddity_passing(BIG_MAP)
+	test_oddity_touch(BIG_MAP)
+	test_quirks(BIG_MAP)
+	test_specials(BIG_MAP)
 	print("tests done, failures = %d" % _fail)
 	quit(1 if _fail > 0 else 0)
 
@@ -1661,3 +1666,394 @@ func test_arrow_lamps() -> void:
 		sig._lane_turns = [["J1:A", 0, c[0], Vector2(0, 5), 1]]
 		check(sig._arrows_of(h, c[1]) == c[2], "指向 %s、對向綠燈 %s 應畫「%s」" % c)
 	sig.free()
+
+
+## 怪狀測試用的世界：沒有任何隨機擺放的東西，也不自動補車
+func _odd_world(m: LaneMap) -> Dictionary:
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	var crowd := Crowd.new()
+	t.setup(m, sig)
+	crowd.setup(m, sig)
+	t.crowd = crowd
+	t.density = 0.0
+	var odd := Oddities.new()
+	odd.setup(m, t, Vector2.ZERO)
+	var placed := [odd.items.duplicate(), odd.spots.duplicate()]
+	odd.items.clear()
+	odd.spots.clear()
+	return {"m": m, "sig": sig, "t": t, "crowd": crowd, "odd": odd, "q": Quirks.new(t, odd), "placed": placed}
+
+
+func _free_world(w: Dictionary) -> void:
+	w.t.quirks = null
+	for k in ["odd", "t", "crowd", "sig"]:
+		w[k].free()
+
+
+## 找一條屬於 where 的長直車道，回傳 [車道, 中段的位置]
+func _odd_lane(w: Dictionary, where: String, length := 140.0) -> Array:
+	for i in w.t._ids.size():
+		var l: Dictionary = w.t._lane[i]
+		if l.len > length and w.odd.area(i, l.len / 2) == where and range(3).all(func(k): return w.odd._straight(i, l.len / 2 - 20.0 + k * 20.0)):
+			return [i, l.len / 2]
+	return []
+
+
+## 走 secs 秒；me 沒給就把玩家放在旁邊看不到的地方
+func _odd_run(w: Dictionary, secs: float, me: Dictionary, each := Callable()) -> void:
+	for f in int(secs * 60):
+		w.sig.clock += 1.0 / 60
+		w.odd.step(1.0 / 60, me, false, false)
+		w.t.step(1.0 / 60, me, PackedVector2Array())
+		if each.is_valid() and each.call():
+			return
+
+
+func _aside(at: Vector2, dir: Vector2) -> Dictionary:
+	return {"pos": at + dir.orthogonal() * -45.0, "dir": dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+
+
+## 隨機擺放：市區密度約每 100 公尺一處；擋住整條車道的東西旁邊一定可以合法借道，或等一下就會走
+func test_oddity_places(path: String) -> void:
+	seed(3)
+	var w := _odd_world(LaneMap.load_json(path))
+	var items: Array = w.placed[0]
+	var spots: Array = w.placed[1]
+	for kind in Oddities.KINDS:
+		if kind != "door":   # 車門是有人打開才出現
+			check(items.any(func(o): return o.kind == kind), "整張地圖都沒有放到「%s」" % kind)
+	check(spots.any(func(o): return o.s == 10.0), "應有路口轉角違停")
+	for mode in ["stay", "wait", "pullout", "door", "argue"]:
+		check(spots.any(func(o): return o.mode == mode), "整張地圖都沒有停車方式「%s」" % mode)
+	var trapped := 0
+	for s in spots:
+		if s.side < 0.9 and s.mode not in ["wait", "backout"] and not w.odd.passable(s.lane, s.s):
+			trapped += 1
+			print("過不去：", s)
+	for o in items.filter(func(x): return x.block and x.kind != "monkey"):
+		var on: Dictionary = w.m.lane_at(o.pos, o.y)
+		if on.is_empty() or on.hw == "motorway":
+			continue
+		var i: int = w.t._ids[on.id]
+		var s: float = w.t._lane[i].curve.get_closest_offset(o.pos)
+		var free: float = 1.65 + (o.pos - w.odd._at(i, s).pos).dot(w.odd._at(i, s).dir.orthogonal() * -1.0) - o.half.x
+		if free < 2.0 and not w.odd.passable(i, s):
+			trapped += 1
+			print("過不去：", o)
+	check(trapped == 0, "有 %d 處擋住整條車道又不能合法繞過" % trapped)
+	var near := 0
+	for o in items + spots:
+		near += int(o.pos.length() < 40.0)
+	check(near == 0, "出生點附近不應有怪狀（%d 處）" % near)
+	_free_world(w)
+
+
+## NPC 遇到各種占道的東西都要繞得過去，不能撞上，也不能停在後面不走
+func test_oddity_passing(path: String) -> void:
+	seed(5)
+	var w := _odd_world(LaneMap.load_json(path))
+	var t: Traffic = w.t
+	for c in [["wide", ["double", "load", "row", "place", "vendor", "work", "argue", "corner"], [0, 1, 2]], ["narrow", ["row", "wait", "place", "vendor", "tent", "pole", "corner"], [0, 1]],
+			["closed", ["edge"], [0, 1]], ["rural", ["vendor", "pole", "row"], [0, 1]], ["hill", ["rock"], [0, 1]], ["motorway", ["mattress", "pallet"], [0]]]:
+		var at := _odd_lane(w, c[0], 90.0 if c[0] == "hill" else 140.0)
+		check(not at.is_empty(), "找不到「%s」路段" % c[0])
+		if at.is_empty():
+			continue
+		for what in c[1]:
+			for who in c[2]:   # 0 汽車、1 機車、2 公車
+				t.npcs.clear()
+				w.odd.items.clear()
+				w.odd.spots.clear()
+				w.odd.put(what, at[0], 10.0 if what == "corner" else at[1])
+				var spot: Dictionary = w.odd._at(at[0], at[1])
+				var me := _aside(spot.pos, spot.dir)
+				me.y = spot.y
+				w.odd.look(me.pos)
+				t._player = me
+				w.q.fill()
+				var stay: Array = t.npcs.duplicate()
+				t._spawn(at[0], 1.0 if what == "corner" else maxf(at[1] - 55.0, 6.0), who == 1, who == 2)
+				var n: Dictionary = t.npcs[-1]
+				n.merge({"quirk": "", "weave": false, "wander": INF, "stop": -1.0}, true)
+				var goal: Vector2 = spot.pos + spot.dir * 22.0
+				var state := {"passed": false, "hit": 0}
+				_odd_run(w, 45.0, me, func():
+					for o in w.odd._near:
+						state.hit += int(o.block and Geom.obb_overlap(n.pos, n.dir, n.half - Vector2.ONE * 0.05, o.pos, o.dir, o.half))
+					for o in stay:
+						state.hit += int(o.parked > 0.0 and Geom.obb_overlap(n.pos, n.dir, n.half - Vector2.ONE * 0.05, o.pos, o.dir, o.half))
+					state.passed = (n.pos - goal).dot(spot.dir) > 0.0 or not t.npcs.has(n) or n.lane != at[0]
+					return state.passed)
+				var name := "%s／%s／%s" % [c[0], what, ["汽車", "機車", "公車"][who]]
+				check(state.passed, "%s：45 秒內沒有繞過去（還差 %.0f m，side %.1f，swing %d）" % [name, (goal - n.pos).dot(spot.dir), n.side, n.swing])
+				check(state.hit == 0, "%s：碰到障礙 %d 幀" % [name, state.hit])
+	# 兩線路上對向有來車時要等，不能硬切出去
+	var at := _odd_lane(w, "narrow")
+	t.npcs.clear()
+	w.odd.items.clear()
+	w.odd.put("tent", at[0], at[1])
+	var spot: Dictionary = w.odd._at(at[0], at[1])
+	w.odd.look(spot.pos)
+	var n := {"side": -0.4}
+	t._player = {"pos": w.odd._at(at[0], at[1] + 20.0, -3.3).pos, "dir": -spot.dir, "half": Vector2(0.9, 2.25), "speed": 11.0, "y": 0.0}
+	t._spawn(at[0], at[1] - 15.0, false)
+	n = t.npcs[-1]
+	t._player_obs = 1
+	var obs := [[n.pos, n.half, n, 0.0], [t._player.pos, t._player.half, null, 0.0]]
+	check(not w.q._strip_clear(n, 0, obs, -2.5, 20.0, 0.0), "對向有來車時不應借道")
+	t._player.pos = spot.pos + spot.dir * 220.0
+	obs[1][0] = t._player.pos
+	check(w.q._strip_clear(n, 0, obs, -2.5, 20.0, 0.0), "對向淨空時應可借道")
+	_free_world(w)
+
+
+## 玩家碰到路上東西的後果，以及狗、猴子、車門
+func test_oddity_touch(path: String) -> void:
+	seed(7)
+	var w := _odd_world(LaneMap.load_json(path))
+	var odd: Oddities = w.odd
+	var at := _odd_lane(w, "narrow")
+	for c in [["car", "cone", 12.0, ""], ["car", "vendor", 12.0, "hit_object"], ["car", "vendor", 3.0, "bump"], ["car", "flags", 12.0, ""], ["scooter", "pothole", 13.0, "fall"],
+			["scooter", "pothole", 8.0, ""], ["car", "pothole", 20.0, ""], ["scooter", "rice", 10.0, ""], ["scooter", "rice", 10.0, "fall", true], ["scooter", "rice", 5.0, "", true], ["car", "dog", 12.0, "hit_animal"]]:
+		odd.items.clear()
+		var o := odd.item(c[1], at[0], at[1], 0.0)
+		odd.look(o.pos)
+		var v := Vehicle.new()
+		v.setup(c[0])
+		v.speed = c[2]
+		var p: Vector2 = o.pos - o.dir * (o.half.y + v.spec.size.z / 2 - 0.1)
+		var snap := {"pos": Vector3(p.x, 0, p.y), "yaw": atan2(-o.dir.x, -o.dir.y), "speed": c[2], "brake": c.size() > 4, "steer": 0.0}
+		var got := odd.touch(v, snap, snap, 20.0 / 3.6)
+		check(got == c[3], "%s 以 %.0f m/s 碰到 %s 應為「%s」，得到「%s」" % [c[0], c[2], c[1], c[3], got])
+		if c[1] == "cone":
+			check(o.vel.length() > 3.0 and v._shake > 0.0, "三角錐應撞飛並震動")
+		if c[1] == "rice":
+			check(v.grip < 1.0, "稻穀上抓地力應變小")
+		v.free()
+	# 狗竄出時，正常反應的駕駛煞得住
+	for v0 in [8.0, 14.0]:
+		odd.items.clear()
+		var dog := odd.item("dog", at[0], at[1], 2.1)
+		var me := {"pos": dog.pos - dog.dir * 60.0 + dog.dir.orthogonal() * 2.1, "dir": dog.dir, "half": Vector2(0.9, 2.25), "speed": v0, "y": 0.0}
+		odd.look(me.pos)
+		var hit := false
+		var since := 0.0
+		for f in 900:
+			odd.step(1.0 / 60, me, false, false)
+			since += 1.0 / 60 if dog.state != "" else 0.0
+			if since > 1.0 and dog.state in ["dash", "pause"]:
+				me.speed = maxf(0.0, me.speed - 8.0 / 60)
+			me.pos += me.dir * me.speed / 60
+			hit = hit or Geom.obb_overlap(me.pos, me.dir, me.half, dog.pos, dog.dir, dog.half)
+		check(since > 0.0 and not hit, "%.0f m/s：狗應竄出，1 秒內煞車應避得開（竄出 %s，撞到 %s）" % [v0, since > 0.0, hit])
+	odd.items.clear()
+	var ape := odd.item("monkey", at[0], at[1], 0.3, true)
+	var far := {"pos": ape.pos - ape.dir * 25.0, "dir": ape.dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+	odd.look(far.pos)
+	for f in 120:
+		odd.step(1.0 / 60, far, false, false)
+	check(ape.state == "", "猴子離得遠不會走開")
+	for f in 240:
+		odd.step(1.0 / 60, far, true, false)
+	check(ape.state == "done" and not ape.block, "按喇叭猴子應走開")
+	_free_world(w)
+
+
+## 每種怪習慣都要真的做得出來
+func test_quirks(path: String) -> void:
+	seed(9)
+	var w := _odd_world(LaneMap.load_json(path))
+	var t: Traffic = w.t
+	var q: Quirks = w.q
+	var narrow := _odd_lane(w, "narrow")
+	var wide := _odd_lane(w, "wide")
+	var start := func(lane: int, s: float, quirk: String, scooter := false) -> Dictionary:
+		t.npcs.clear()
+		t._spawn(lane, s, scooter)
+		var n: Dictionary = t.npcs[-1]
+		n.merge({"quirk": quirk, "mood": 0.0, "weave": false, "wander": INF, "kind": t._scooter_kinds[0] if scooter else 0, "half": t._kinds[t._scooter_kinds[0] if scooter else 0].half}, true)
+		t._choose(n)
+		return n
+	# 迴轉：換到同一條路的對向車道
+	for scooter in [false, true]:
+		var n: Dictionary = start.call(narrow[0], 40.0, "uturn", scooter)
+		var edge: String = t._lane[narrow[0]].edge
+		var dir: Vector2 = n.dir
+		var st := {"ok": false}
+		_odd_run(w, 15.0, _aside(n.pos, n.dir), func():
+			st.ok = not n.link and n.lane != narrow[0] and t._lane[n.lane].edge == edge and n.dir.dot(dir) < -0.9
+			return st.ok)
+		check(st.ok, "%s應能迴轉到對向車道" % ("機車" if scooter else "汽車"))
+	# 滑手機：綠燈了還停著，按喇叭才走
+	var lit: int = range(t._ids.size()).filter(func(i): return t._lane[i].group != "" and t._lane[i].i == 0 and t._lane[i].len > 80.0)[0]
+	var n: Dictionary = start.call(lit, t._lane[lit].len - 4.0, "phone")
+	n.speed = 0.0
+	n.mood = 5.0
+	while w.sig.state(t._lane[lit].group) != "G":
+		w.sig.clock += 0.5
+	check(q.speed(n, 9.0) == 0.0, "滑手機的人綠燈不會馬上走")
+	t._player = {"pos": n.pos - n.dir * 7.0, "dir": n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+	q.honked()
+	check(q.speed(n, 9.0) == 9.0, "按喇叭後應起步")
+	n = start.call(lit, t._lane[lit].len - 12.0, "hesitate")
+	n.mood = 3.0
+	check(q.speed(n, 9.0) < 2.0, "快到路口應猶豫慢下來")
+	# 方向燈沒關、打錯邊
+	n = start.call(narrow[0], 40.0, "lamp")
+	q.act(n, 0.1)
+	check(n.blink > 0.0, "方向燈應一直亮著")
+	n = start.call(narrow[0], 40.0, "wrong_lamp")
+	n.signals = true
+	t._signal(n, 1, 1.0)
+	check(n.blink_dir == -1, "應打錯邊")
+	# 外側左轉、內側右轉
+	var cuts := {"cut_left": 0, "cut_right": 0}
+	for i in t._ids.size():
+		for c in cuts:
+			var l: Dictionary = t._lane[i]
+			if l.n > 1 and l.i == (l.n - 1 if c == "cut_left" else 0):
+				t.npcs.clear()
+				n = start.call(i, l.len / 2, c)
+				cuts[c] += int(n.next_turn == (-1 if c == "cut_left" else 1) and not t._next[i].any(func(o): return o.turn == n.next_turn))
+	check(cuts.cut_left > 2 and cuts.cut_right > 5, "應有車從錯的車道轉彎（%s）" % cuts)
+	# 紅燈右轉
+	var right: Array = range(t._ids.size()).filter(func(i): return t._lane[i].group != "" and t._lane[i].len > 60.0 and not t._lane[i].rural and t._next[i].any(func(o): return o.turn == 1))
+	n = start.call(right[0], t._lane[right[0]].len - 6.0, "red_right")
+	n.next_turn = 1
+	n.next = t._next[right[0]].filter(func(o): return o.turn == 1)[0].lane
+	while w.sig.state(t._lane[right[0]].group) != "R":
+		w.sig.clock += 0.5
+	t._player_obs = 1
+	t._player = _aside(n.pos, n.dir)
+	t._player.pos += n.dir.orthogonal() * -200.0
+	t._target_speed(n, 0, [[n.pos, n.half, n, 0.0], [t._player.pos, t._player.half, null, 0.0]])
+	check(n.go, "沒車時應紅燈右轉")
+	# 占用機車停等區：車頭超過汽車停止線
+	var box: int = range(t._ids.size()).filter(func(i): return t._lane[i].ride_len > t._lane[i].len + 2.0 and t._lane[i].group != "" and t._lane[i].len > 60.0)[0]
+	for quirk in ["", "in_box"]:
+		n = start.call(box, t._lane[box].len - 30.0, quirk)
+		w.sig.clock = 0.0
+		for state in ["Y", "R"]:   # 等到剛轉紅燈
+			while w.sig.state(t._lane[box].group) != state:
+				w.sig.clock += 0.5
+		_odd_run(w, 10.0, _aside(n.pos, n.dir))
+		var over: float = n.s + n.half.y - n.len
+		check(over > 1.0 if quirk == "in_box" else over < 0.1, "停等區：習慣「%s」車頭超過停止線 %.1f m" % [quirk, over])
+	# 網狀線、切西瓜
+	n = start.call(lit, 40.0, "cut_corner")
+	n.link = true
+	n.grid = 3.0
+	n.s = n.len * 0.5
+	check(q.speed(n, 9.0) == 0.0, "塞在網狀線裡應停住")
+	var left: Array = range(t._ids.size()).filter(func(i): return t._next[i].any(func(o): return o.turn == -1))
+	n = start.call(left[0], 10.0, "cut_corner")
+	n.next = t._next[left[0]].filter(func(o): return o.turn == -1)[0].lane
+	n.turn = -1
+	check(q.link(n).get_baked_length() < t._link(n.lane, n.next, false).get_baked_length() - 0.2, "切西瓜的路線應比較短")
+	# 靠邊停一下再走
+	n = start.call(wide[0], 30.0, "dart")
+	n.speed = 9.0
+	var st := {"halt": false, "gone": false}
+	_odd_run(w, 40.0, _aside(n.pos, n.dir), func():
+		st.halt = st.halt or n.speed < 0.2 and n.side > 0.7
+		st.gone = st.halt and n.speed > 3.0
+		return st.gone)
+	check(st.halt and st.gone, "應切到路邊停下再開走 %s" % st)
+	# 逼車：貼車、超過去、切回來急煞
+	var rage := {"max": 0, "slow": false}
+	n = start.call(wide[0], 20.0, "rage")
+	n.tailgate = true
+	var l: Dictionary = t._lane[wide[0]]
+	for f in 1500:
+		var ps := 30.0 + f * 7.0 / 60
+		if ps > l.len - 1.0:
+			break
+		var p: Dictionary = w.odd._at(wide[0], ps)
+		p.merge({"half": Vector2(0.9, 2.25), "speed": 7.0})
+		t.step(1.0 / 60, p, PackedVector2Array())
+		rage.max = maxi(rage.max, n.get("rage", 0))
+	check(rage.max >= 1, "逼車的人應換道超車（階段 %d）" % rage.max)
+	n.rage = 2
+	n.link = false
+	check(q.speed(n, 12.0) < 5.0, "切到前面後應急煞")
+	# 國道出口前硬切
+	var mid: int = range(t._ids.size()).filter(func(i): return t._lane[i].hw == "motorway" and t._lane[i].i == 1 and t._beside(t._lane[i], 1) >= 0 and t._next[t._beside(t._lane[i], 1)].size() > 1 and t._lane[i].len > 80.0)[0]
+	n = start.call(mid, t._lane[mid].len - 70.0, "exit")
+	_odd_run(w, 3.0, _aside(n.pos, n.dir), func(): return n.quirk == "")
+	check(n.quirk == "" and not t._lane[n.next].hw == "motorway" or t._lane[n.next].n == 1, "應從中線硬切到出口")
+	# 停在路邊的車：開車門、直接切出來、倒車出巷
+	for mode in ["door", "pullout", "backout"]:
+		t.npcs.clear()
+		w.odd.spots.clear()
+		w.odd.items.clear()
+		var lane: int = narrow[0]
+		if mode == "backout":
+			w.q.add_backouts()
+			check(not w.odd.spots.is_empty(), "應有倒車出巷的車")
+			lane = w.odd.spots[0].lane
+			w.odd.spots = [w.odd.spots[0]]
+		else:
+			w.odd._spot(lane, 80.0, 1.1, "", mode)
+		n = q.park(w.odd.spots[0])
+		var spot: Vector2 = n.pos
+		var d: Vector2 = n.dir
+		var seen := {"ok": false, "gap": 0.0}
+		for f in 600:
+			var gap := 60.0 - f * 8.0 / 60
+			t._player = {"pos": spot - d * gap - (Vector2(-d.y, d.x) if mode != "backout" else Vector2.ZERO), "dir": d, "half": Vector2(0.9, 2.25), "speed": 8.0, "y": 0.0}
+			q.tend(n, 1.0 / 60)
+			seen.ok = n.mode == "opened" if mode == "door" else (n.parked == 0.0 if mode == "pullout" else n.mood > 1.0)
+			if seen.ok:
+				seen.gap = gap
+				break
+		check(seen.ok and seen.gap > 12.0, "「%s」應在玩家還有 12m 以上時觸發（%.0f m）" % [mode, seen.gap])
+	check(w.odd.items.size() == 0 or w.odd.items[0].kind == "door", "開車門應多一扇門")
+	# 行人：闖紅燈、慢慢走、滑手機、從車陣中穿越
+	w.crowd.odd = true
+	check(w.crowd.dart(w.m.lanes[narrow[0]], 60.0), "應能從路中間穿越")
+	var ped: Dictionary = w.crowd.peds[-1]
+	var from: Vector2 = ped.pos
+	for f in 900:
+		w.crowd.step(1.0 / 60, from + Vector2(50, 0))
+		if not w.crowd.peds.has(ped):
+			break
+	check(not w.crowd.peds.has(ped) and ped.pos.distance_to(from) > 5.0, "穿越的人應走到對面離開")
+	var kinds := {"red": 0, "frail": 0, "phone": 0}
+	w.crowd._refresh_near(Geom.v2(w.m.pick_spawn("-28,-13").pos))
+	for k in 400:
+		for x in w.crowd._near_xwalks.slice(0, 3):
+			if w.crowd._spawn_crosser(x):
+				for key in kinds:
+					kinds[key] += int(w.crowd.peds[-1].has(key))
+	check(kinds.values().all(func(v): return v > 5), "過馬路的怪行為都應出現（%s）" % kinds)
+	_free_world(w)
+
+
+## 特殊車輛都找得到地方生成，而且走得動
+func test_specials(path: String) -> void:
+	seed(11)
+	var w := _odd_world(LaneMap.load_json(path))
+	var t: Traffic = w.t
+	for kind in Quirks.SPECIALS:
+		var where: String = Quirks.SPECIALS[kind][0]
+		var fit: Array = range(t._ids.size()).filter(func(i): return w.q.fits(i, where) and t._lane[i].len > 120.0)
+		check(not fit.is_empty(), "%s 沒有可以走的路" % kind)
+		if fit.is_empty():
+			continue
+		t.npcs.clear()
+		var n: Dictionary = w.q.launch(kind, fit[0], t._lane[fit[0]].len - 30.0 if kind.begins_with("rev") else 30.0)
+		var st := {"odo": 0.0, "top": 0.0, "halt": false}
+		_odd_run(w, 25.0, _aside(n.pos, n.dir), func():
+			st.odo += n.speed / 60
+			st.top = maxf(st.top, n.speed)
+			st.halt = st.halt or Traffic._at_stop(n)
+			return not t.npcs.has(n))
+		check(st.odo > (12.0 if Quirks.PACE.get(kind, 9.0) < 2.0 else 30.0), "%s 25 秒只走了 %.0f m" % [kind, st.odo])
+		check(st.top <= Quirks.PACE.get(kind, 40.0) + 0.5, "%s 太快（%.1f m/s）" % [kind, st.top])
+		if kind == "garbage":
+			check(st.halt, "垃圾車應沿路停下來收垃圾")
+			check(t.npcs.filter(func(o): return o.mode == "chase").size() == 2, "垃圾車後面應有兩台追垃圾的機車")
+			check(w.crowd.peds.any(func(o): return o.has("stay")), "垃圾車停下時應有人在路上等")
+	_free_world(w)
