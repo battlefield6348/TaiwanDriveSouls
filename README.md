@@ -41,6 +41,8 @@ node tools/web_bench.mjs q=0                       # 最高畫質，五個代表
 node tools/web_bench.mjs --dpr=2                   # Retina 螢幕，自動畫質
 node tools/web_bench.mjs touch=1 --size=844x390 --dpr=3 --cpu=4   # 模擬中階手機（處理器慢 4 倍）
 node tools/web_bench.mjs q=0 split=1               # 逐項不畫路面、號誌、NPC、後照鏡…，看各自的成本
+node tools/web_bench.mjs switch=1                  # 切換每一級畫質後最慢的一幀（看會不會卡）
+node tools/web_bench.mjs showroom=1 --shot=/tmp/car   # 把公車、機車、汽車排在空地上拍幾個角度，改模型時看
 ```
 
 遊戲網址加 `?bench=1` 會跳過選單、自動量測，結果寫到瀏覽器主控台（`BENCH` 開頭）；`--shot=前綴` 另存截圖。

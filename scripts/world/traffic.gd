@@ -197,7 +197,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 	for model in CAR_MODELS:
 		var scene: PackedScene = load("res://assets/vehicles/%s.glb" % model)
 		var mesh := VehicleVisuals.bake_car(scene, false)
-		var size := VehicleVisuals.bake_car(scene).get_aabb().size   # 半寬半長含輪子
+		var size := VehicleVisuals.bake_car(scene, true, false).get_aabb().size   # 半寬半長含輪子，不算車牌
 		for area in 2:
 			for k in CAR_MODELS[model][area]:
 				_car_pick[area].append(_kinds.size())
@@ -206,17 +206,18 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		_kinds[-1].name = MODEL_NAMES[model]
 		_kinds[-1].paints = [TAXI] if model == "taxi" else PAINTS
 	for c in SCOOTERS:
+		var trunk: bool = c == SCOOTERS[1]   # 黑色那款加置物箱
 		_scooter_kinds.append(_kinds.size())
-		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true, VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false, true))
+		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false, false, trunk), Vector2(0.35, 0.9), MAX_SCOOTERS, true, VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false, true, trunk))
 		_kinds[-1].name = "機車"
 		_kinds[-1].axles = VehicleVisuals.SCOOTER_AXLES
 		_kinds[-1].bare = _kinds.size()   # 倒地後換成沒有人的車，人交給 Crowd
 		_kinds[-1].rider = [c[1], c[2]]
-		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true, VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false, true))
+		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false, false, trunk), Vector2(0.35, 0.9), MAX_SCOOTERS, true, VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false, true, trunk))
 		_kinds[-1].name = "機車"
 		_kinds[-1].axles = VehicleVisuals.SCOOTER_AXLES
 	_bus_kind = _kinds.size()
-	_add_kind(VehicleVisuals.bake_bus(), Vector2(1.25, 5.5), MAX_BUSES, false)
+	_add_kind(VehicleVisuals.bake_bus(), Vector2(1.25, 5.5), MAX_BUSES, false, VehicleVisuals.bake_bus(true))
 	_kinds[-1].name = "公車"
 	_kinds[-1].paints = [Color.WHITE]
 	_kinds[-1].axles = VehicleVisuals.BUS_AXLES

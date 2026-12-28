@@ -48,6 +48,10 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	on = true
 	await main.menu_ready
+	if arg("showroom") != "":
+		await Showroom.run(main)
+		print("BENCH_DONE")
+		return
 	var spots := arg("spots").split(";", false) if arg("spots") != "" else PackedStringArray(SPOTS)
 	var q := arg("q")
 	print("BENCH_START ", JSON.stringify({"spots": spots, "q": q, "size": get_viewport().get_visible_rect().size,

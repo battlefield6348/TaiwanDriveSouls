@@ -14,6 +14,13 @@ const WHEEL_R := 0.34
 const SCOOTER_WHEEL_R := 0.22
 const SCOOTER_AXLES := [[Vector3(0, 0.22, -0.62), true], [Vector3(0, 0.22, 0.6), false]]   # [輪軸位置, 前輪]
 const BUS_AXLES := [[Vector3(-1.08, 0.48, -3.0), true], [Vector3(1.08, 0.48, -3.0), true], [Vector3(-1.08, 0.48, 2.7), false], [Vector3(1.08, 0.48, 2.7), false]]
+const LED_DIGITS := {
+	"0": [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+	"3": [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+	"7": [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+}
+const PLATE_WHITE := Vector2(0.03, 0.85)   # Kenney 色票裡的白、深灰
+const PLATE_INK := Vector2(0.15, 0.6)
 const PAINT := Color(0.88, 0.37, 0.27)   # 對照 Kenney 色票的車身紅
 const SKIRT := Color(0.42, 0.43, 0.51)
 const TRIM := Color(0.2, 0.2, 0.21)
@@ -113,8 +120,8 @@ static func car_axles(scene: PackedScene) -> Array:
 
 
 ## NPC 用：把 Kenney 車型（車身＋四輪）烘成單一網格，比例與玩家車相同，給 MultiMesh 一次畫完；
-## with_wheels 為 false 時不含輪子（輪子另外畫）。烤漆獨立成一面，顏色由 MultiMesh 逐車指定
-static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
+## with_wheels 為 false 時不含輪子（輪子另外畫）；plates 前後掛車牌。烤漆獨立成一面，顏色由 MultiMesh 逐車指定
+static func bake_car(scene: PackedScene, with_wheels := true, plates := true) -> ArrayMesh:
 	var model: Node3D = scene.instantiate()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -135,10 +142,49 @@ static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
 			st.append_from(n.mesh, i, turn * xf)
 			mat = n.mesh.surface_get_material(i)
 	model.free()
-	var mesh := _split_paint(st.commit_to_arrays(), mat)
+	var arr := st.commit_to_arrays()
+	if plates:
+		arr = _car_plates(arr)
+	var mesh := _split_paint(arr, mat)
 	if with_wheels or scene == SEDAN:   # 沒有零件還呼叫 finish 會蓋掉車身的材質
 		wheels.finish(mesh)
 	return mesh
+
+
+## 前後保桿中間掛車牌：找車身在車牌高度最前、最後的位置。車牌併進車身貼圖那一面，
+## 用色票裡的白與深灰（頂點色的面會被逐車的烤漆顏色染色，白牌會變成車身色）
+static func _car_plates(arr: Array) -> Array:
+	var y := 0.42
+	var zf := 0.0
+	var zr := 0.0
+	for v: Vector3 in arr[Mesh.ARRAY_VERTEX]:
+		if absf(v.x) < 0.2 and absf(v.y - y) < 0.1:
+			zf = minf(zf, v.z)
+			zr = maxf(zr, v.z)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for end in [[zf - 0.008, -1.0, y], [zr + 0.008, 1.0, y + 0.06]]:
+		var at := Vector3(0, end[2], end[0])
+		st.set_uv(PLATE_WHITE)
+		MeshUtil.add_box(st, Vector3(0.32, 0.15, 0.012), Transform3D(Basis(), at))
+		st.set_uv(PLATE_INK)
+		for i in 6:   # 前三個字、後三個字之間空一格
+			var x := (i - 2.5) * 0.045 + (0.012 if i > 2 else -0.012)
+			MeshUtil.add_box(st, Vector3(0.026, 0.08, 0.004), Transform3D(Basis(), at + Vector3(x, 0, 0.007 * end[1])))
+	st.index()
+	st.generate_tangents()
+	var add := st.commit_to_arrays()
+	var base: int = arr[Mesh.ARRAY_VERTEX].size()
+	for k in Mesh.ARRAY_MAX:
+		if arr[k] == null or k == Mesh.ARRAY_INDEX:
+			continue
+		if add[k] == null:
+			push_error("車牌缺少頂點資料 %d" % k)
+			continue
+		arr[k].append_array(add[k])
+	for i: int in add[Mesh.ARRAY_INDEX]:
+		arr[Mesh.ARRAY_INDEX].append(base + i)
+	return arr
 
 
 ## NPC 遠處用：車身連同不會轉的簡單輪子烘成一個網格，再簡化成約三分之一面數
@@ -154,37 +200,147 @@ static func _far_wheel(m: Profile, pos: Vector3, r: float, width: float) -> void
 	m.profile(Color("171920"), pos, [[-width,r*0.8,r*0.8,0],[-width,r,r,0],[width,r,r,0],[width,r*0.8,r*0.8,0]], 8, Basis(Vector3.FORWARD, PI/2))
 
 
-## 低底盤公車，2.5×11m，車頭朝 -z，車門在右側。輪子另外畫
-static func bake_bus() -> ArrayMesh:
-	var white := Color(0.88, 0.89, 0.87)
-	var green := Color(0.05, 0.42, 0.3)
-	var glass := Color(0.08, 0.11, 0.14)
-	var dark := Color(0.1, 0.1, 0.11)
-	var parts := [   # [顏色, 中心, 大小]
-		[green, Vector3(0, 0.8, 0), Vector3(2.5, 0.9, 11.0)],
-		[white, Vector3(0, 1.32, 0), Vector3(2.5, 0.14, 11.0)],
-		[glass, Vector3(0, 1.88, 0), Vector3(2.44, 0.98, 10.94)],
-		[white, Vector3(0, 2.62, 0), Vector3(2.5, 0.5, 11.0)],
-		[white, Vector3(0, 2.96, 1.5), Vector3(1.9, 0.2, 3.2)],   # 冷氣
-		[glass, Vector3(0, 1.72, -5.5), Vector3(2.3, 1.3, 0.04)],   # 擋風玻璃
-		[dark, Vector3(0, 2.62, -5.51), Vector3(1.9, 0.34, 0.04)],   # 路線顯示器
-		[AMBER, Vector3(0.12, 2.62, -5.54), Vector3(1.2, 0.14, 0.02)],
-		[AMBER, Vector3(-0.72, 2.62, -5.54), Vector3(0.24, 0.2, 0.02)],
-		[dark, Vector3(0, 0.42, 0), Vector3(2.52, 0.2, 11.04)],   # 保桿與側裙
-	]
-	for x: float in [-1.24, 1.24]:
-		for z: float in [-4.0, -2.2, -0.9, 0.7, 2.2, 3.8, 5.44]:   # 窗柱
-			parts.append([white, Vector3(x, 1.88, z), Vector3(0.03, 0.98, 0.12)])
-		for a in [-3.0, 2.7]:   # 輪拱
-			parts.append([dark, Vector3(x, 0.62, a), Vector3(0.04, 0.8, 1.15)])
-		parts.append([WHITE, Vector3(x * 0.75, 0.72, -5.51), Vector3(0.36, 0.18, 0.04)])
-		parts.append([RED, Vector3(x * 0.85, 0.95, 5.51), Vector3(0.2, 0.5, 0.04)])
-		parts.append([dark, Vector3(x * 1.08, 2.1, -5.6), Vector3(0.16, 0.42, 0.1)])   # 後照鏡
-	for z: float in [-4.75, -0.1]:   # 前門、中門
-		parts.append([dark, Vector3(1.25, 1.34, z), Vector3(0.04, 2.0, 1.3)])
-		for dz: float in [-0.31, 0.31]:
-			parts.append([Color(0.3, 0.38, 0.43), Vector3(1.275, 1.36, z + dz), Vector3(0.02, 1.8, 0.52)])
-	return boxes(parts)
+## 低底盤市區公車，2.5×11m，車頭朝 -z，車門在右側。圓角車身、輪拱、LED 路線牌、雙片車門、長臂後照鏡。
+## 輪子另外畫；far：遠處用，烘入不轉的輪子並簡化
+static func bake_bus(far := false) -> ArrayMesh:
+	var m := Profile.new()
+	var white := Color(0.9, 0.91, 0.89)
+	var green := Color(0.05, 0.45, 0.32)
+	var glass := Color(0.13, 0.18, 0.22)
+	var frame := Color(0.05, 0.05, 0.06)
+	var dark := Color(0.12, 0.12, 0.13)
+	var door_glass := Color(0.3, 0.4, 0.45)
+	var front := -5.5
+	var rear := 5.5
+	var r := 0.62   # 輪拱半徑（輪胎 0.48）
+	var wy: float = BUS_AXLES[0][0].y
+	var a0: float = BUS_AXLES[0][0].z
+	var a1: float = BUS_AXLES[2][0].z
+	# 下半車身：在輪拱處斷開，前後兩段的外角是圓的
+	for seg in [[front, a0 - r, 0.3, 0.0], [a0 + r, a1 - r, 0.0, 0.0], [a1 + r, rear, 0.0, 0.25]]:
+		m.slab(dark, _rrect(1.26, seg[0], seg[1], seg[2], seg[3]), 0.26, 0.42)
+		m.slab(green, _rrect(1.25, seg[0], seg[1], seg[2], seg[3]), 0.42, 1.2)
+	for a in [a0, a1]:
+		var arch := PackedVector2Array([Vector2(a - r, 1.2), Vector2(a + r, 1.2)])
+		var rim := PackedVector2Array()
+		for i in 13:
+			var t := PI * i / 12.0
+			arch.append(Vector2(a + cos(t) * r, wy + sin(t) * r))
+			rim.append(Vector2(a + cos(t) * (r + 0.07), wy + sin(t) * (r + 0.07)))
+		for i in range(12, -1, -1):
+			rim.append(Vector2(a + cos(PI * i / 12.0) * r, wy + sin(PI * i / 12.0) * r))
+		m.side(green, arch, -1.25, 1.25)
+		m.box(frame, Vector3(0, 0.6, a), Vector3(1.9, 1.0, r * 2))   # 輪拱裡面，免得從一側看穿到另一側
+		m.side(dark, rim, 1.25, 1.265)
+		m.side(dark, rim, -1.265, -1.25)
+	# 上半車身：整段圓角，車頂邊緣往內收
+	var body := _rrect(1.25, front, rear, 0.3, 0.25)
+	m.slab(white, body, 1.2, 1.32)
+	m.slab(glass, _rrect(1.235, front + 0.015, rear - 0.015, 0.29, 0.24), 1.32, 2.42)
+	m.slab(white, body, 2.42, 2.82)
+	m.slab(white, _rrect(1.21, front + 0.03, rear - 0.03, 0.32, 0.28), 2.82, 2.9)
+	m.slab(white, _rrect(1.12, front + 0.1, rear - 0.1, 0.36, 0.3), 2.9, 2.95)
+	m.slab(Color(0.78, 0.8, 0.8), _rrect(0.85, 0.3, 3.1, 0.25, 0.25), 2.95, 3.16)   # 冷氣
+	m.slab(Color(0.7, 0.72, 0.73), _rrect(0.75, 0.45, 2.95, 0.2, 0.2), 3.16, 3.2)
+	# 車窗：黑框與窗柱
+	for x in [-1.243, 1.243]:
+		for y in [1.35, 2.39]:
+			m.box(frame, Vector3(x, y, -0.05), Vector3(0.012, 0.06, 10.3))
+		for z in [-3.5, -2.2, -0.9, 0.9, 2.2, 3.5, 4.8]:
+			if x > 0 and z > -1.0 and z < 0.8:   # 中門那一格
+				continue
+			m.box(frame, Vector3(x, 1.87, z), Vector3(0.012, 1.06, 0.1))
+	# 車頭：擋風玻璃中柱、雨刷、路線牌、頭燈、保桿、車牌
+	m.box(frame, Vector3(0, 1.87, front + 0.004), Vector3(0.05, 1.08, 0.01))
+	for x in [-0.55, 0.45]:
+		m.box(dark, Vector3(x, 1.42, front - 0.005), Vector3(0.8, 0.025, 0.02), Basis(Vector3.FORWARD, 0.25))
+	m.box(frame, Vector3(0, 2.6, front - 0.012), Vector3(2.1, 0.3, 0.03))
+	_led(m, "307", Vector3(0.98, 2.6, front - 0.03), 0.032)
+	_led(m, "台北車站", Vector3(0.12, 2.6, front - 0.03), 0.026)
+	for x in [-1.0, 1.0]:
+		m.box(frame, Vector3(x * 0.86, 0.66, front - 0.01), Vector3(0.62, 0.24, 0.03))
+		m.box(WHITE, Vector3(x * 0.72, 0.66, front - 0.026), Vector3(0.18, 0.14, 0.01))
+		m.box(WHITE, Vector3(x * 0.95, 0.66, front - 0.026), Vector3(0.18, 0.14, 0.01))
+		m.box(AMBER, Vector3(x * 1.12, 0.66, front - 0.02), Vector3(0.08, 0.14, 0.02))
+		# 長臂後照鏡：從車頂前角伸出、往前垂下
+		var root := Vector3(x * 1.18, 2.72, front + 0.1)
+		var elbow := Vector3(x * 1.42, 2.78, front - 0.25)
+		var head := Vector3(x * 1.42, 2.25, front - 0.38)
+		m.tube(dark, root, elbow, 0.025, 0.025, 6)
+		m.tube(dark, elbow, head, 0.025, 0.025, 6)
+		m.box(dark, head + Vector3(0, -0.22, 0), Vector3(0.14, 0.42, 0.07))
+		m.box(Color(0.45, 0.55, 0.62), head + Vector3(0, -0.22, 0.04), Vector3(0.11, 0.37, 0.01))
+	m.box(dark, Vector3(0, 0.34, front - 0.04), Vector3(2.54, 0.2, 0.12))
+	m.box(Color(0.2, 0.22, 0.24), Vector3(0, 1.02, front - 0.008), Vector3(1.1, 0.06, 0.02))
+	_plate(m, Vector3(0, 0.56, front - 0.035), true)
+	# 右側：前門、中門、側面路線牌
+	for d in [[-4.45, 1.0], [-0.1, 1.2]]:
+		var z: float = d[0]
+		var w: float = d[1]
+		m.box(frame, Vector3(1.252, 1.36, z), Vector3(0.02, 2.1, w + 0.08))
+		for k in [-1.0, 1.0]:
+			m.box(door_glass, Vector3(1.262, 1.4, z + k * w / 4), Vector3(0.012, 1.86, w / 2 - 0.05))
+			m.box(dark, Vector3(1.265, 0.85, z + k * w / 4), Vector3(0.012, 0.04, w / 2 - 0.05))
+	m.box(frame, Vector3(1.246, 2.2, -3.0), Vector3(0.012, 0.26, 1.45))
+	_led(m, "307", Vector3(1.255, 2.2, -2.33), 0.026, Basis(Vector3.UP, -PI / 2))
+	_led(m, "台北車站", Vector3(1.255, 2.2, -3.0), 0.016, Basis(Vector3.UP, -PI / 2))
+	for x in [-1.0, 1.0]:   # 側面方向燈
+		for z in [-4.0, 1.3, 4.6]:
+			m.box(AMBER, Vector3(x * 1.258, 0.5, z), Vector3(0.012, 0.06, 0.14))
+	# 車尾：後窗下的引擎通風口、直立尾燈、路線、車牌
+	m.box(frame, Vector3(0, 2.6, rear + 0.012), Vector3(0.8, 0.26, 0.03))
+	_led(m, "307", Vector3(-0.37, 2.6, rear + 0.03), 0.03, Basis(Vector3.UP, PI))
+	for i in 6:
+		m.box(dark, Vector3(0, 0.62 + i * 0.09, rear + 0.008), Vector3(1.5, 0.035, 0.02))
+	for x in [-1.0, 1.0]:
+		m.box(RED, Vector3(x * 1.07, 0.92, rear + 0.01), Vector3(0.16, 0.5, 0.03))
+		m.box(AMBER, Vector3(x * 1.07, 0.6, rear + 0.01), Vector3(0.16, 0.12, 0.03))
+	m.box(dark, Vector3(0, 0.34, rear + 0.04), Vector3(2.54, 0.2, 0.12))
+	_plate(m, Vector3(0, 0.52, rear + 0.04), false)
+	if far:
+		for a in BUS_AXLES:
+			_far_wheel(m, a[0], WHEEL_R * 1.41, 0.113 * 1.41)
+		return MeshUtil.simplified(m.finish(), 0.5)
+	return m.finish()
+
+
+## 俯視圓角長方形（x, z），前後角各自的半徑
+static func _rrect(hw: float, z0: float, z1: float, rf: float, rb: float) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for c in [[hw - rb, z1 - rb, 0.0, rb], [-hw + rb, z1 - rb, PI / 2, rb], [-hw + rf, z0 + rf, PI, rf], [hw - rf, z0 + rf, PI * 1.5, rf]]:
+		if c[3] <= 0.0:
+			out.append(Vector2(c[0], c[1]))
+			continue
+		for i in 5:
+			var t: float = c[2] + PI / 2 * i / 4.0
+			out.append(Vector2(c[0] + cos(t) * c[3], c[1] + sin(t) * c[3]))
+	return out
+
+
+## LED 字幕：每個字是點陣中亮的格子（數字 5×7；中文字沒有字形，用固定的亂數 7×7 點陣假裝）。
+## at：第一個字左邊、垂直置中；basis：字面朝向（預設朝 -z 也就是車頭前方，讀的方向往 -x）
+static func _led(m: Profile, text: String, at: Vector3, dot: float, basis := Basis()) -> void:
+	var step := dot * 1.25
+	var u := 0.0
+	for ch in text:
+		var rows: Array = LED_DIGITS.get(ch, [])
+		var cols := 5 if not rows.is_empty() else 7
+		if rows.is_empty():
+			for r in 7:
+				rows.append(hash(ch + str(r)) & 0x7f | (0x7f if r == 3 else 0))
+		for r in 7:
+			for c in cols:
+				if rows[r] >> (cols - 1 - c) & 1:
+					m.box(AMBER, at + basis * Vector3(-(u + c * step), (3 - r) * step, 0), Vector3(dot, dot, 0.008), basis)
+		u += (cols + 1.5) * step
+
+
+## 車牌：台灣車牌白底黑字（32×15cm 汽車；公車的大一點）
+static func _plate(m: Profile, at: Vector3, front: bool, size := Vector2(0.38, 0.17)) -> void:
+	var dz := -0.006 if front else 0.006
+	m.box(Color(0.93, 0.93, 0.9), at, Vector3(size.x, size.y, 0.012))
+	for i in 6:
+		m.box(Color(0.08, 0.08, 0.1), at + Vector3((i - 2.5) * size.x * 0.14 + (0.02 if i > 2 else -0.02) * size.x, 0, dz), Vector3(size.x * 0.08, size.y * 0.55, 0.004))
 
 
 ## 用一堆方塊拼成一個網格：[[顏色, 中心, 大小, 旋轉（可省略）], ...]；給了 mesh 就加在它上面
@@ -219,9 +375,9 @@ static func _split_paint(arr: Array, mat: Material) -> ArrayMesh:
 	return mesh
 
 
-## 玩家、重播與 NPC 共用車殼。只有 NPC 烘入固定車燈。
-## far：遠處用，輪子烘在車上不轉，整體簡化成約三分之一面數
-static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := true, fixed_lights := true, with_wheels := true, far := false) -> ArrayMesh:
+## NPC 機車（台灣常見的 125cc 小型機車）。fixed_lights：烘入固定車燈。
+## far：遠處用，輪子烘在車上不轉，整體簡化成約三分之一面數；trunk：後面加置物箱
+static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := true, fixed_lights := true, with_wheels := true, far := false, trunk := false) -> ArrayMesh:
 	var m := Profile.new()
 	var dark := Color("202431")
 	var metal := Color("98a6b0")
@@ -232,11 +388,12 @@ static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := tru
 	elif far:
 		for a in SCOOTER_AXLES:
 			_far_wheel(m, a[0], SCOOTER_WHEEL_R, 0.063)
-	m.profile(paint, Vector3.ZERO, [[0.3,0.14,0.29,0.38],[0.51,0.24,0.37,0.44],[0.71,0.277,0.455,0.411],[0.8,0.2,0.37,0.39]], 14)
-	m.profile(dark, Vector3.ZERO, [[0.76,0.213,0.392,0.38],[0.82,0.224,0.397,0.38],[0.87,0.19,0.34,0.38]], 14)
+	m.profile(paint, Vector3.ZERO, [[0.3,0.14,0.29,0.38],[0.4,0.205,0.34,0.42],[0.51,0.24,0.37,0.44],[0.62,0.266,0.42,0.43],[0.71,0.277,0.455,0.411],[0.8,0.2,0.37,0.39]], 18)
+	m.profile(dark, Vector3.ZERO, [[0.76,0.213,0.392,0.38],[0.82,0.224,0.397,0.38],[0.86,0.21,0.37,0.38],[0.885,0.17,0.32,0.38]], 18)
+	m.profile(metal, Vector3.ZERO, [[0.775,0.218,0.395,0.38],[0.785,0.219,0.396,0.38]], 18)   # 座墊下的飾條
 	m.profile(paint, Vector3.ZERO, [[0.235,0.188,0.49,-0.115],[0.32,0.246,0.54,-0.1],[0.36,0.224,0.51,-0.1]])
 	m.oval(dark, Vector3(0,0.355,-0.15), Vector3(0.22,0.024,0.365))
-	m.profile(paint, Vector3.ZERO, [[0.29,0.19,0.09,-0.416],[0.59,0.239,0.135,-0.579],[0.87,0.272,0.116,-0.635],[1.01,0.249,0.11,-0.625],[1.08,0.124,0.08,-0.56]], 14)
+	m.profile(paint, Vector3.ZERO, [[0.29,0.19,0.09,-0.416],[0.44,0.218,0.115,-0.5],[0.59,0.239,0.135,-0.579],[0.73,0.258,0.128,-0.615],[0.87,0.272,0.116,-0.635],[1.01,0.249,0.11,-0.625],[1.08,0.124,0.08,-0.56]], 18)
 	m.oval(paint, Vector3(0,0.437,-0.625), Vector3(0.102,0.063,0.255))
 	m.oval(dark, Vector3(0,1.085,-0.555), Vector3(0.16,0.095,0.14))
 	m.oval(Color("518297"), Vector3(0,1.132,-0.495), Vector3(0.103,0.048,0.083))
@@ -251,6 +408,15 @@ static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := tru
 		m.oval(dark, Vector3(side*0.30,1.34,-0.533), Vector3(0.078,0.05,0.032))
 		if fixed_lights:
 			m.oval(AMBER, Vector3(side*0.191,0.94,-0.707), Vector3(0.044,0.039,0.032))
+		# 後面的把手、放腳處的止滑條
+		m.tube(metal, Vector3(side*0.2,0.84,0.42), Vector3(side*0.19,0.87,0.74), 0.016, 0.016, 6)
+		m.tube(rubber, Vector3(side*0.1,0.37,-0.4), Vector3(side*0.1,0.37,0.08), 0.008, 0.008, 4)
+	m.tube(metal, Vector3(-0.19,0.87,0.74), Vector3(0.19,0.87,0.74), 0.016, 0.016, 6)
+	m.oval(dark, Vector3(0,0.62,0.86), Vector3(0.16,0.07,0.035))   # 車牌架
+	_plate(m, Vector3(0,0.6,0.9), false, Vector2(0.21,0.11))
+	if trunk:   # 置物箱
+		m.profile(Color("2b2d33"), Vector3.ZERO, [[0.88,0.15,0.14,0.68],[0.92,0.19,0.18,0.68],[1.1,0.2,0.19,0.68],[1.17,0.17,0.16,0.68],[1.19,0.1,0.09,0.68]], 12)
+		m.box(RED, Vector3(0,1.0,0.873), Vector3(0.22,0.04,0.01))
 	if fixed_lights:
 		m.oval(WHITE, Vector3(0,0.989,-0.734), Vector3(0.129,0.066,0.032))
 		m.oval(RED, Vector3(0,0.715,0.845), Vector3(0.156,0.053,0.032))
