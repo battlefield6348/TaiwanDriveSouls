@@ -8,7 +8,6 @@ const TIRE := Color("e8eef2")
 const TURNED := Color("ffb347")
 
 var _angle := 0.0   # 正值＝往左（弧度）
-var _car := true
 
 
 func _init() -> void:
@@ -16,11 +15,10 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-func show_angle(angle: float, car: bool) -> void:
-	if is_equal_approx(angle, _angle) and car == _car:
+func show_angle(angle: float) -> void:
+	if is_equal_approx(angle, _angle):
 		return
 	_angle = angle
-	_car = car
 	queue_redraw()
 
 
@@ -36,12 +34,9 @@ func _draw() -> void:
 	var color := TIRE if text_of(_angle) == "回正" else TURNED
 	var c := Vector2(SIZE.x / 2, 64)
 	var axle := 32.0   # 前後軸離車中心
-	if _car:
-		draw_rect(Rect2(c - Vector2(19, 48), Vector2(38, 96)), BODY, false, 2.0)
-		draw_line(c + Vector2(-13, -16), c + Vector2(13, -16), BODY, 2.0)   # 擋風玻璃，看得出車頭
-	else:
-		draw_line(c + Vector2(0, -axle), c + Vector2(0, axle), BODY, 4.0)
-	for x: float in ([-23.0, 23.0] if _car else [0.0]):
+	draw_rect(Rect2(c - Vector2(19, 48), Vector2(38, 96)), BODY, false, 2.0)
+	draw_line(c + Vector2(-13, -16), c + Vector2(13, -16), BODY, 2.0)   # 擋風玻璃，看得出車頭
+	for x: float in [-23.0, 23.0]:
 		_tire(c + Vector2(x, axle), 0.0, TIRE)
 		_tire(c + Vector2(x, -axle), -_angle, color)
 	draw_string(get_theme_default_font(), Vector2(0, 144), text_of(_angle), HORIZONTAL_ALIGNMENT_CENTER, SIZE.x, 20, color)

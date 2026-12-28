@@ -53,7 +53,7 @@ func setup(roads: Array, vehicle: Node3D, flat_count: int, river: Array = []) ->
 	_arrow.polygon = PackedVector2Array([Vector2(12, 0), Vector2(-7.2, 8.4), Vector2(-7.2, -8.4)])
 	_arrow.color = CAR
 	add_child(_arrow)
-	_title.text = "全圖（北朝上）　M 關閉"
+	_title.text = "全圖（北朝上）　M 或「地圖」關閉"
 	_title.position = Vector2(20, 12)
 	_title.add_theme_font_size_override("font_size", 24)
 	add_child(_title)
@@ -69,6 +69,13 @@ func setup(roads: Array, vehicle: Node3D, flat_count: int, river: Array = []) ->
 	_layout()
 
 
+var top_left := false   # 觸控版面：小地圖放左上，右下是油門煞車
+
+
+func relayout() -> void:
+	_layout()
+
+
 func toggle_full() -> void:
 	full = not full
 	_layout()
@@ -80,6 +87,12 @@ func _layout() -> void:
 	queue_redraw()
 	if full:
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 40)
+	elif top_left:   # 狀態列下方
+		set_anchors_preset(Control.PRESET_TOP_LEFT)
+		offset_left = 20
+		offset_top = 196
+		offset_right = 20 + MINI_SIZE
+		offset_bottom = 196 + MINI_SIZE
 	else:
 		set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 		offset_left = -MINI_SIZE - 12

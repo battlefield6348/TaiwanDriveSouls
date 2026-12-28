@@ -4,11 +4,11 @@ extends CanvasLayer
 
 const HELP := """[b]按鍵[/b]（滑鼠：轉頭看）
 W 油門　S 煞車（停住後放開再按住＝倒車）　A/D 轉向
-I 發動/熄火　空白鍵 手煞車（機車：腳架）
+I 發動/熄火　空白鍵 手煞車
 Q/E 左/右方向燈　X 雙黃燈
 K 按住＝閃遠光；連按兩下＝固定/解除遠光
 F/G 前/後霧燈　H 喇叭　T 雨刷
-B 安全帶（機車：安全帽）　O 車門　P 後車廂　L 事故現場停妥報警
+B 安全帶　O 車門　P 後車廂　L 事故現場停妥報警
 M 全圖/小地圖　F3 顯示幀率　Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
 
 var _label: RichTextLabel
@@ -20,6 +20,7 @@ var _fps: Label
 var _wheels := WheelGauge.new()
 var quality := 0   # 自動畫質目前降了幾級
 var _mirror: TextureRect   # 右後照鏡在畫面外時的小畫面
+var _touch := false   # 目前是觸控版面：觸控鍵佔了左下、右下與右上，儀表改放左上
 
 
 static func panel_style() -> StyleBoxFlat:
@@ -86,6 +87,36 @@ func _ready() -> void:
 	add_child(_mirror)
 
 
+## 觸控版面：狀態列、輪胎角度、小地圖移到左上，右後照鏡小畫面移到右上觸控鍵列下方；鍵盤版面照原樣
+func _layout(touch: bool) -> void:
+	_touch = touch
+	_label.anchor_top = 0.0 if touch else 1.0
+	_label.anchor_bottom = _label.anchor_top
+	_label.offset_top = 20.0 if touch else -176.0
+	_label.offset_bottom = _label.offset_top + 158.0
+	_hint.offset_top = 210.0 if touch else 60.0
+	if touch:
+		_wheels.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		_wheels.offset_left = 556.0
+		_wheels.offset_top = 20.0
+		_mirror.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		_mirror.offset_top = 116.0
+	else:
+		_wheels.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		_wheels.offset_left = -MiniMap.MINI_SIZE - 24 - WheelGauge.SIZE.x
+		_wheels.offset_top = -18 - WheelGauge.SIZE.y
+		_mirror.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+		_mirror.offset_top = -MiniMap.MINI_SIZE - 24 - 167.0
+	_wheels.offset_right = _wheels.offset_left + WheelGauge.SIZE.x
+	_wheels.offset_bottom = _wheels.offset_top + WheelGauge.SIZE.y
+	_mirror.offset_left = -282.0
+	_mirror.offset_right = -12.0
+	_mirror.offset_bottom = _mirror.offset_top + 167.0
+	if _map:
+		_map.top_left = touch
+		_map.relayout()
+
+
 func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
 	var r := RichTextLabel.new()
 	r.bbcode_enabled = true
@@ -119,22 +150,22 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func show_state(v: Vehicle, lane: Dictionary) -> void:
+	if TouchControls.active != _touch:
+		_layout(TouchControls.active)
 	_mirror.texture = v.hidden_right_mirror()
 	_mirror.visible = _mirror.texture != null
-	_wheels.show_angle(v.steer * v.spec.lock, v.kind == "car")
+	_wheels.show_angle(v.steer * v.spec.lock)
 	var c := v.controls
-	var car := v.kind == "car"
 	var blink := c.blink_lit(v.clock)
 	var parts := []
 	parts.append(_ind("◀", "green", c.turn == -1 and blink or c.hazard and blink))
 	parts.append(_ind("▶", "green", c.turn == 1 and blink or c.hazard and blink))
 	parts.append(_ind("⚠雙黃燈", "orange", c.hazard))
 	parts.append(_ind("遠光", "deepskyblue", c.high_beam()))
-	if car:
-		parts.append(_ind("前霧", "green", c.fog_front))
-		parts.append(_ind("後霧", "orange", c.fog_rear))
+	parts.append(_ind("前霧", "green", c.fog_front))
+	parts.append(_ind("後霧", "orange", c.fog_rear))
 	parts.append("[color=white]引擎[/color]" if c.engine_on else "[color=#ff8176]引擎未發動[/color]")
-	parts.append(_ind("手煞車" if car else "腳架", "red", c.parked))
+	parts.append(_ind("手煞車", "red", c.parked))
 	if c.door_open:
 		parts.append("[color=#ff8176]車門開[/color]")
 	if c.trunk_open:
@@ -148,8 +179,9 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
 	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
 	var direction := "[color=#ffcc70]倒車[/color]" if v.speed < -0.05 else ""
-	var display := "[font_size=30][b]%d[/b][/font_size] km/h　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]F1 按鍵說明　Enter 停妥後結算[/color]" % [
-		roundi(absf(v.speed) * 3.6), direction, lane_txt, "  ".join(parts)]
+	var display := "[font_size=30][b]%d[/b][/font_size] km/h　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]%s[/color]" % [
+		roundi(absf(v.speed) * 3.6), direction, lane_txt, "  ".join(parts),
+		"停妥後按「結算」　空白處滑動轉頭看" if _touch else "F1 按鍵說明　Enter 停妥後結算"]
 	if _label.text != display:
 		_label.text = display
 
@@ -157,15 +189,14 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 ## 開場提示：依序帶玩家完成上路前的動作，只顯示下一步
 func _next_step(v: Vehicle) -> String:
 	var c := v.controls
-	var car := v.kind == "car"
 	if c.door_open:
 		return "按 O 關上車門"
 	if not c.engine_on:
-		return "按 I 發動引擎"
+		return "按「發動」發動引擎" if _touch else "按 I 發動引擎"
 	if c.parked:
-		return "按 空白鍵 放下手煞車" if car else "按 空白鍵 收起腳架"
+		return "按「手煞車」放下手煞車" if _touch else "按 空白鍵 放下手煞車"
 	if v.stopped():
-		return "按 W 前進（F1 看全部按鍵）"
+		return "按住「油門」前進" if _touch else "按 W 前進（F1 看全部按鍵）"
 	_started = true
 	return ""
 

@@ -160,7 +160,7 @@ func test_steering() -> void:
 		s = Vehicle.steer_step(s, 1.0, 0.0, 1.0 / 60, car)
 	check(is_equal_approx(s, 1.0), "按住應打到底")
 	check(Vehicle.steer_step(s, 0.0, 0.0, 1.0, car) == 1.0, "停住放開不應回正")
-	for kind in ["car", "scooter"]:
+	for kind in ["car"]:
 		var sp: Dictionary = Vehicle.SPECS[kind]
 		for v in [12.0, 16.7, 30.0]:
 			var fast := 0.0
@@ -277,17 +277,6 @@ func test_rules() -> void:
 			ids.append(v.id)
 		prev = cur
 	check(ids == ["stop_overhang"], "紅燈停在停等區應判越線，得到 %s" % [ids])
-	# 機車停在停等區合法
-	e = _engine()
-	stopped = {"speed": 0.0, "kind": "scooter", "half_len": 0.95}
-	ids = []
-	prev = _snap(Vector2(4.95, 15.0), 0.0, 0.0, stopped)
-	for i in range(1, 30):
-		var cur := _snap(Vector2(4.95, 15.0), 0.0, i * 0.05, stopped)
-		for v in e.step(prev, cur):
-			ids.append(v.id)
-		prev = cur
-	check(ids.is_empty(), "機車停在停等區應合法，得到 %s" % [ids])
 
 	# 停車再開：把南臂停止線當成「停」字路口。沒停直接開過 → 違規；先在線前停住再開 → 合法
 	_signal = "G"
@@ -336,36 +325,22 @@ func test_rules() -> void:
 	check(ids == ["cross_channel"], "開進槽化線應違規一次，得到 %s" % [ids])
 	e.map.hatches.clear()
 
-	# 兩段式左轉：南臂停止線當成三車道以上的路口。機車越線後直接左轉（朝西）→ 違規；
-	# 直行到右前方待轉區、在框內轉向再走 → 合法；汽車停在待轉區 → 違規
+	# 汽車停在機車待轉區 → 違規
 	var west := PI / 2 if Geom.forward_of(PI / 2).x < 0 else -PI / 2
-	var moto := {"kind": "scooter", "half_len": 0.95}
 	e = _engine()
-	for l in e.map.stop_lines:
-		l.two_stage = true
-	ids = _drive(e, Vector2(4.95, 20), Vector2(4.95, 4), 0.0, moto)
-	ids += _drive(e, Vector2(4.95, 4), Vector2(-10, 4), west, moto, 10.0, 60)
-	check(ids == ["scooter_direct_left"], "機車直接左轉應違規，得到 %s" % [ids])
-	e = _engine()
-	for l in e.map.stop_lines:
-		l.two_stage = true
 	e.map.waits.append(PackedVector2Array([Vector2(8, -6), Vector2(11, -6), Vector2(11, -3), Vector2(8, -3)]))
-	ids = _drive(e, Vector2(4.95, 20), Vector2(9.5, -4.5), 0.0, moto)
-	ids += _drive(e, Vector2(9.5, -4.5), Vector2(9.5, -4.5), west, moto.merged({"speed": 0.0}), 10.0, 20)
-	ids += _drive(e, Vector2(9.5, -4.5), Vector2(-20, -4.5), west, moto, 12.0, 60)
-	check(ids.is_empty(), "機車在待轉區轉向應合法，得到 %s" % [ids])
 	ids = _drive(e, Vector2(9.5, -4.5), Vector2(9.5, -4.5), west, {"speed": 0.0}, 100.0, 40)
 	check(ids == ["car_in_wait_box"], "汽車停在待轉區應違規，得到 %s" % [ids])
 	e.map.waits.clear()
 
-	# 晴天開霧燈：每次開啟只算一次；機車不適用
+	# 晴天開霧燈：每次開啟只算一次
 	_signal = "G"
 	e = _engine()
 	ids = _drive(e, Vector2(4.95, 140), Vector2(4.95, 130), 0.0, {"fog_front": true})
 	check(ids == ["fog_light_clear"], "行駛中開霧燈應違規一次，得到 %s" % [ids])
 
-	# 安全帶、安全帽：開車後才算，繫上前只記一次；沒動不算
-	for c in [[{"belt": false}, ["no_belt"]], [{"belt": false, "kind": "scooter"}, ["no_helmet"]], [{"belt": false, "speed": 0.0}, []], [{"belt": true}, []]]:
+	# 安全帶：開車後才算，繫上前只記一次；沒動不算
+	for c in [[{"belt": false}, ["no_belt"]], [{"belt": false, "speed": 0.0}, []], [{"belt": true}, []]]:
 		e = _engine()
 		ids = _drive(e, Vector2(4.95, 140), Vector2(4.95, 130), 0.0, c[0])
 		check(ids == c[1], "%s 應得 %s，得到 %s" % [c[0], c[1], ids])
@@ -405,7 +380,7 @@ func test_cockpit() -> void:
 	parent.free()
 
 
-## 單行道逆向、國道逆向與倒車、機車上國道、行駛路肩
+## 單行道逆向、國道逆向與倒車、行駛路肩
 func test_direction_rules() -> void:
 	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
 	var up := {"speed": 10.0}
@@ -413,7 +388,6 @@ func test_direction_rules() -> void:
 		["residential", true, up, []], ["residential", false, up, ["wrong_way"]],
 		["residential", true, {"speed": -3.0}, []], ["motorway", true, up, []],
 		["motorway", false, up, ["highway_wrong_way"]], ["motorway", true, {"speed": -3.0}, ["highway_wrong_way"]],
-		["motorway", true, {"kind": "scooter"}, ["highway_scooter"]],
 		["motorway", true, {"speed": 10.0, "belt": false}, ["no_belt_highway"]],
 	]
 	for c in cases:
@@ -439,7 +413,7 @@ func _lane_run(lane: Dictionary, extra: Dictionary) -> Array:
 
 
 func test_lane_rules() -> void:
-	for c in [[{"no_scooter": true}, {"kind": "scooter"}, ["scooter_ban_lane"]], [{"no_scooter": true}, {}, []], [{}, {"kind": "scooter"}, []],
+	for c in [[{"no_scooter": true}, {}, []],
 			[{"limit": 50.0}, {"speed": 85.0 / 3.6}, []], [{}, {"speed": 30.0}, []]]:
 		var ids := _lane_run(c[0], c[1])
 		check(ids == c[2], "%s 應得 %s，得到 %s" % [c.slice(0, 2), c[2], ids])
@@ -649,7 +623,7 @@ func test_npc_collision(path: String) -> void:
 
 ## 油門：越快加速越慢，仍開得到極速
 func test_gas() -> void:
-	for kind in ["car", "scooter"]:
+	for kind in ["car"]:
 		var sp: Dictionary = Vehicle.SPECS[kind]
 		var v := 0.0
 		var t := 0.0
@@ -912,7 +886,7 @@ func test_curbs(path: String) -> void:
 	var out := Vector2(-d.y, d.x)
 	check(m.crosses_curb(mid - out, mid + out) and not m.crosses_curb(mid - out, mid - out * 0.5), "壓過人行道路緣應偵測得到")
 	var rules = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
-	for kind in ["car", "scooter"]:
+	for kind in ["car"]:
 		for up in [true, false]:
 			var e := RuleEngine.new(rules, m, func(_g): return "G")
 			var a := _snap(mid - out * (0.2 if up else -0.2), 0.0, 0.0, {"kind": kind})
@@ -1708,7 +1682,7 @@ func _odd_lane(w: Dictionary, where: String, length := 140.0) -> Array:
 func _odd_run(w: Dictionary, secs: float, me: Dictionary, each := Callable()) -> void:
 	for f in int(secs * 60):
 		w.sig.clock += 1.0 / 60
-		w.odd.step(1.0 / 60, me, false, false)
+		w.odd.step(1.0 / 60, me, false)
 		w.t.step(1.0 / 60, me, PackedVector2Array())
 		if each.is_valid() and each.call():
 			return
@@ -1818,8 +1792,8 @@ func test_oddity_touch(path: String) -> void:
 	var w := _odd_world(LaneMap.load_json(path))
 	var odd: Oddities = w.odd
 	var at := _odd_lane(w, "narrow")
-	for c in [["car", "cone", 12.0, ""], ["car", "vendor", 12.0, "hit_object"], ["car", "vendor", 3.0, "bump"], ["car", "flags", 12.0, ""], ["scooter", "pothole", 13.0, "fall"],
-			["scooter", "pothole", 8.0, ""], ["car", "pothole", 20.0, ""], ["scooter", "rice", 10.0, ""], ["scooter", "rice", 10.0, "fall", true], ["scooter", "rice", 5.0, "", true], ["car", "dog", 12.0, "hit_animal"]]:
+	for c in [["car", "cone", 12.0, ""], ["car", "vendor", 12.0, "hit_object"], ["car", "vendor", 3.0, "bump"], ["car", "flags", 12.0, ""],
+			["car", "pothole", 20.0, ""], ["car", "rice", 10.0, "", true], ["car", "dog", 12.0, "hit_animal"]]:
 		odd.items.clear()
 		var o := odd.item(c[1], at[0], at[1], 0.0)
 		odd.look(o.pos)
@@ -1844,7 +1818,7 @@ func test_oddity_touch(path: String) -> void:
 		var hit := false
 		var since := 0.0
 		for f in 900:
-			odd.step(1.0 / 60, me, false, false)
+			odd.step(1.0 / 60, me, false)
 			since += 1.0 / 60 if dog.state != "" else 0.0
 			if since > 1.0 and dog.state in ["dash", "pause"]:
 				me.speed = maxf(0.0, me.speed - 8.0 / 60)
@@ -1856,10 +1830,10 @@ func test_oddity_touch(path: String) -> void:
 	var far := {"pos": ape.pos - ape.dir * 25.0, "dir": ape.dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
 	odd.look(far.pos)
 	for f in 120:
-		odd.step(1.0 / 60, far, false, false)
+		odd.step(1.0 / 60, far, false)
 	check(ape.state == "", "猴子離得遠不會走開")
 	for f in 240:
-		odd.step(1.0 / 60, far, true, false)
+		odd.step(1.0 / 60, far, true)
 	check(ape.state == "done" and not ape.block, "按喇叭猴子應走開")
 	_free_world(w)
 

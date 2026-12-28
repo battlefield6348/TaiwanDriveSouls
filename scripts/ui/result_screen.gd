@@ -15,7 +15,6 @@ void fragment() {
 var _world: Node3D
 var _signals: SignalSystem
 var _rules: Dictionary
-var _kind: String
 var _violations: Array
 var _video: TextureRect
 var _detail: RichTextLabel
@@ -25,12 +24,11 @@ var _rec_head := ""
 var _map_name: String
 
 
-func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: String, violations: Array, map_name: String) -> void:
+func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, violations: Array, map_name: String) -> void:
 	_map_name = map_name
 	_world = world
 	_signals = signals
 	_rules = rules
-	_kind = kind
 	_violations = violations
 	var bg := ColorRect.new()
 	bg.color = Color("081724f5")
@@ -68,7 +66,14 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 		b.focus_entered.connect(_select.bind(i))
 		list.add_child(b)
 		buttons.append(b)
-	left.add_child(_text("[color=#afc3d1]↑↓ 或滾輪瀏覽違規　R 重新開始[/color]", 18))
+	left.add_child(_text("[color=#afc3d1]點選或 ↑↓、滾輪瀏覽違規　R 重新開始[/color]", 18))
+	var again := Button.new()   # 手機沒有鍵盤，要有按得到的重新開始
+	again.text = "重新開始"
+	again.custom_minimum_size.y = 64
+	again.add_theme_font_size_override("font_size", 24)
+	again.focus_mode = Control.FOCUS_NONE   # 不搶違規清單的 ↑↓ 選取
+	again.pressed.connect(func(): _world.restart())
+	left.add_child(again)
 
 	var right := VBoxContainer.new()
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -93,7 +98,7 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, kind: 
 func _summary() -> String:
 	var fines := 0
 	for v in _violations:
-		fines += int(_rules[v.id].fine.get(_kind, 0))
+		fines += int(_rules[v.id].fine.get("car", 0))
 	return "違規 %d 筆　罰鍰合計 [b]%d 元[/b]\n記點 0 點（只有警察當場舉發才記點）\n評等：[b]%s[/b]" % [
 		_violations.size(), fines, _grade(fines, _violations.any(func(v): return v.id in load("res://scripts/main.gd").CRASHES))]
 
@@ -119,7 +124,7 @@ func _select(i: int) -> void:
 		_replay.queue_free()
 	_replay = ReplayView.new()
 	add_child(_replay)
-	_replay.setup(_world, _kind, v.clip, v.witness, _signals)
+	_replay.setup(_world, v.clip, v.witness, _signals)
 	_video.texture = _replay.get_texture()
 	for c in _video.get_children():
 		c.queue_free()
@@ -138,7 +143,7 @@ func _select(i: int) -> void:
 	_video.add_child(rec)
 	var note := "" if r.get("verified", true) else "\n[color=orange]※ 法條對應為推定，尚待查證[/color]"
 	_detail.text = "[b]%s[/b]\n%s\n\n%s\n\n罰鍰 %d 元　若被警察當場舉發記 %d 點\n舉發來源：%s（%s）%s" % [
-		r.name, r.law, r.explain, int(r.fine.get(_kind, 0)), int(r.points), v.witness.label,
+		r.name, r.law, r.explain, int(r.fine.get("car", 0)), int(r.points), v.witness.label,
 		"可民眾檢舉" if r.reportable else "民眾不可檢舉", note]
 
 
@@ -184,7 +189,7 @@ func _show_photo(v: Dictionary, r: Dictionary) -> void:
 	frame.set_anchors_preset(Control.PRESET_FULL_RECT)
 	close.add_child(frame)
 	_detail.text = "[b]違反道路交通管理事件通知單（逕行舉發）[/b]\n車號 %s　%s %s　%s\n違規事實　限速 %d 公里，經測速時速 %d 公里，超速 %d 公里（%s）\n%s\n\n%s\n\n罰鍰 %d 元　不記點（警察當場攔停才記 %d 點）\n舉發來源：%s（民眾不可檢舉）" % [
-		ReplayView.PLATE[_kind][0], date, time, place, v.limit, v.kmh, v.kmh - v.limit, r.name, r.law, r.explain, int(r.fine.get(_kind, 0)), int(r.points), device]
+		ReplayView.PLATE[0], date, time, place, v.limit, v.kmh, v.kmh - v.limit, r.name, r.law, r.explain, int(r.fine.get("car", 0)), int(r.points), device]
 
 
 ## 重播換視角時（自己／對方的行車紀錄器）更新畫面上的標示

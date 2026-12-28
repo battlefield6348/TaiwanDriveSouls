@@ -32,8 +32,7 @@ const ACTIVE := 60.0         # 多遠內才做碰撞與觸發
 const GAP_START := 22.0      # 離車道兩端多遠內不放（路口、停等區）
 const GAP_END := 30.0
 const CORNER_P := 0.12      # 路口轉角（10 公尺內）有車違停的比例
-const FALL_V := 40.0 / 3.6   # 機車壓到坑洞時，快過這個會摔車
-const SLIP_V := 25.0 / 3.6   # 機車在稻穀上，快過這個又煞車或轉向會摔車
+const SLIP_V := 25.0 / 3.6   # 撞上動物時快過這個才算車禍
 const RICE_GRIP := 0.45
 const DOG_V := 3.5
 const FLEE_V := 4.5
@@ -218,7 +217,7 @@ func look(p: Vector2) -> void:
 
 
 ## 每步更新：動物與撞飛的東西。me：{pos, dir, half, speed, y}
-func step(dt: float, me: Dictionary, horn: bool, scooter: bool) -> void:
+func step(dt: float, me: Dictionary, horn: bool) -> void:
 	_refresh -= dt
 	if _refresh <= 0.0:
 		_refresh = 0.5
@@ -230,7 +229,7 @@ func step(dt: float, me: Dictionary, horn: bool, scooter: bool) -> void:
 				items.erase(o)
 				_refresh = 0.0
 		elif KINDS[o.kind].how == "beast":
-			_beast(o, dt, me, horn, scooter)
+			_beast(o, dt, me, horn)
 		if o.vel != Vector2.ZERO:
 			o.pos += o.vel * dt
 			o.lift = maxf(0.0, o.lift + o.up * dt)
@@ -240,9 +239,9 @@ func step(dt: float, me: Dictionary, horn: bool, scooter: bool) -> void:
 				o.vel = o.vel.move_toward(Vector2.ZERO, (2.0 if o.lift > 0.0 else 9.0) * dt)
 
 
-## 狗：機車慢慢經過就追，否則從路邊竄出，到路中間猶豫一下再跑掉。猴子：坐在路上，靠近或按喇叭才慢慢走開。
+## 狗：從路邊竄出，到路中間猶豫一下再跑掉。猴子：坐在路上，靠近或按喇叭才慢慢走開。
 ## 竄出的時機留了 1.2 秒反應加上煞車的距離
-func _beast(o: Dictionary, dt: float, me: Dictionary, horn: bool, scooter: bool) -> void:
+func _beast(o: Dictionary, dt: float, me: Dictionary, horn: bool) -> void:
 	var rel: Vector2 = o.pos - me.pos
 	var ahead := rel.dot(me.dir)
 	var need: float = me.speed * 1.2 + me.speed * me.speed / 20.0 + 5.0
@@ -256,10 +255,7 @@ func _beast(o: Dictionary, dt: float, me: Dictionary, horn: bool, scooter: bool)
 				if rel.length() < 12.0 or horn and rel.length() < 35.0:
 					o.state = "flee"
 					o.t = randf_range(0.2, 1.2)
-			elif scooter and me.speed > 2.0 and me.speed < 11.0 and rel.length() < 12.0:
-				o.state = "chase"
-				o.t = 5.0
-			elif me.speed > (11.0 if scooter else 4.0) and ahead > need and ahead < need + 6.0 and absf(rel.dot(me.dir.orthogonal())) < 9.0:
+			elif me.speed > 4.0 and ahead > need and ahead < need + 6.0 and absf(rel.dot(me.dir.orthogonal())) < 9.0:
 				o.state = "dash"
 				o.vel = left * DOG_V
 				o.t = 0.7
@@ -279,13 +275,6 @@ func _beast(o: Dictionary, dt: float, me: Dictionary, horn: bool, scooter: bool)
 				o.state = "gone"
 				o.t = 1.5
 				o.vel = -left * FLEE_V
-		"chase":   # 跟在機車旁邊跑，不會真的咬上來
-			var want: Vector2 = me.pos + me.dir.orthogonal() * -1.3 - me.dir * 0.8 - o.pos
-			o.vel = want.limit_length(1.0) * minf(6.5, me.speed + 1.5)
-			if o.t <= 0.0 or me.speed > 11.0:
-				o.state = "gone"
-				o.t = 2.0
-				o.vel = -me.dir * 1.5
 		"gone":
 			if o.t <= 0.0:
 				o.vel = Vector2.ZERO
@@ -301,7 +290,6 @@ func touch(v: Vehicle, prev: Dictionary, cur: Dictionary, crash_v: float) -> Str
 	var f := Geom.forward_of(cur.yaw)
 	var h := Vector2(v.spec.size.x / 2, v.spec.size.z / 2)
 	var speed := maxf(absf(prev.speed), absf(cur.speed))
-	var bike: bool = v.kind == "scooter"
 	var out := ""
 	v.grip = 1.0
 	for o in _near:
@@ -324,13 +312,9 @@ func touch(v: Vehicle, prev: Dictionary, cur: Dictionary, crash_v: float) -> Str
 			"flat":
 				if o.kind == "rice":
 					v.grip = RICE_GRIP
-					if bike and speed > SLIP_V and (cur.brake or absf(cur.steer) > 0.25):
-						out = "fall"
 				elif fresh:
 					v.jolt(0.3 + speed / 30.0)
 					v.speed *= 0.85
-					if bike and speed > FALL_V:
-						out = "fall"
 			"solid", "beast":
 				if (o.pos - c).dot(f) * cur.speed < 0.0 or absf(cur.speed) < 0.05:   # 正在離開，或停著時自己靠過來
 					continue

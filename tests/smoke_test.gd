@@ -26,11 +26,11 @@ func _initialize() -> void:
 	check(main._preview.current, "選車時顯示地圖預覽")
 	main._chooser.find_children("*", "Button", true, false)[0].pressed.emit()
 	check(main._loading.visible and main.vehicle == null, "先顯示讀取頁再建立車輛")
-	check(main._stage.text.contains("汽車") and main._progress.value > 0, "選車當下須確認車種並顯示進度")
+	check(main._stage.text.contains("上路") and main._progress.value > 0, "按下開始當下須顯示讀取進度")
 	check(root.disable_3d, "讀取頁應暫停街景繪製")
-	main.spawn("scooter")
+	main.spawn()
 	await main.driving_ready
-	check(not main._loading.visible and main.vehicle.kind == "car", "讀取中不可重複選車")
+	check(not main._loading.visible and main.get_children().filter(func(n): return n is Vehicle).size() == 1, "讀取中不可重複建立車輛")
 	var v: Vehicle = main.vehicle
 	check(not root.disable_3d and v.cam.current, "選車後切回駕駛視角")
 	v.speed = -2.0
@@ -54,20 +54,11 @@ func _initialize() -> void:
 	for i in 30:
 		await process_frame
 	check(main.signals.override_clock != null, "重播時號誌應顯示錄下的燈號")
-	var ghost := Node3D.new()
-	var visual := VehicleVisuals.build(ghost, "scooter")
-	var snap := v.snapshot()
-	snap.kind = "scooter"
-	for belt in [false, true]:
-		snap.belt = belt
-		visual.apply(snap)
-		check(visual._helmet.visible == belt, "重播騎士應依紀錄顯示安全帽")
-	ghost.free()
 	await _restart(main)
 	main.free()
-	await _hit_pole("car", 2.0)
-	await _hit_pole("car", 12.0)
-	await _hit_pole("scooter", 12.0)
+	await _hit_pole(2.0)
+	await _hit_pole(12.0)
+	await _touch()
 	await _river(12.0)
 	await _river(1.5)
 	print("smoke done, failures = %d" % _fail)
@@ -84,9 +75,9 @@ func _restart(main) -> void:
 	await main.get_tree().process_frame
 	check(main.vehicle == null and main._preview.current and main.violations.is_empty(), "重新開始應回到選車畫面")
 	check(is_same(main.map, map) and not main.signals.poles[0].down, "地圖沿用、號誌桿立回來")
-	main.spawn("scooter")
+	main.spawn()
 	await main.driving_ready
-	check(main.vehicle.kind == "scooter" and main.vehicle.cam.current and not main._ended, "重新開始後可以再開一局")
+	check(main.vehicle.cam.current and not main._ended, "重新開始後可以再開一局")
 	check(main.get_child_count() <= world, "上一局的東西應清乾淨")
 	await main.get_tree().process_frame   # 訊號發完才能釋放場景
 
@@ -99,10 +90,10 @@ func _river(speed: float) -> void:
 	while main._chooser == null:
 		await process_frame
 	check(not main._built, "選單應在街景建完前就出現")
-	main.spawn("car")
-	check(main._loading.visible and main.vehicle == null, "街景建好前選車應先等待")
+	main.spawn()
+	check(main._loading.visible and main.vehicle == null, "街景建好前按開始應先等待")
 	await main.driving_ready
-	check(main._built and not main._loading.visible and main.vehicle.kind == "car", "街景建完應直接上路")
+	check(main._built and not main._loading.visible and main.vehicle != null, "街景建完應直接上路")
 	var v: Vehicle = main.vehicle
 	var r: Dictionary = main.map.data.river[0]
 	var i: int = r.pts.find_custom(func(p): return absf(p[0] + 270.0) < 0.1)
@@ -122,12 +113,12 @@ func _river(speed: float) -> void:
 	main.free()
 
 
-## 撞號誌桿：汽車事故後可報警繼續，機車仍結算；慢速只被擋下。
-func _hit_pole(kind: String, speed: float) -> void:
+## 撞號誌桿：事故後可報警繼續；慢速只被擋下。
+func _hit_pole(speed: float) -> void:
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await main.menu_ready
-	main.spawn(kind)
+	main.spawn()
 	await main.driving_ready
 	var v: Vehicle = main.vehicle
 	v.controls.engine_on = true
@@ -145,12 +136,12 @@ func _hit_pole(kind: String, speed: float) -> void:
 		if main._ended:
 			break
 	var ids: Array = main.violations.map(func(x): return x.id)
-	var what := "%s以 %d m/s 撞號誌桿" % [kind, speed]
+	var what := "以 %d m/s 撞號誌桿" % speed
 	var crashed := speed > 6.0
-	check(main._ended == (crashed and kind == "scooter") and ("hit_signal" in ids) == crashed, "%s：結算 %s、得到 %s" % [what, main._ended, ids])
-	check(main.signals.poles[i].down == (kind == "car" and speed > 6.0), "%s：桿子倒下 %s" % [what, main.signals.poles[i].down])
+	check(not main._ended and ("hit_signal" in ids) == crashed, "%s：結算 %s、得到 %s" % [what, main._ended, ids])
+	check(main.signals.poles[i].down == crashed, "%s：桿子倒下 %s" % [what, main.signals.poles[i].down])
 	check((pole - Geom.v2(v.global_position)).dot(dir) > 0.0, "%s 不應穿過去" % what)
-	if crashed and kind == "car":
+	if crashed:
 		check(v.input_enabled and main._incidents.size() == 1, "汽車事故後應可操作並建立一筆事故")
 		var report := InputEventKey.new()
 		report.physical_keycode = KEY_L
@@ -159,4 +150,69 @@ func _hit_pole(kind: String, speed: float) -> void:
 		check(main._incidents[0].state == "waiting", "現場停妥按 L 應報警")
 		main._update_incidents(v.snapshot(), 12.1)
 		check(main._incidents[0].state == "resolved" and not main._ended and v.input_enabled, "警方處理完成應可繼續駕駛")
+	main.free()
+
+
+## 觸控模式：按鈕送出的按鍵跟鍵盤一樣有效（多指同時按、滑動換鍵），實體鍵盤一按就收起按鈕
+func _touch() -> void:
+	TouchControls.detected = true
+	TouchControls.active = true
+	var main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await main.menu_ready
+	check(main._chooser.find_children("*", "Button", true, false)[0].text == "開始駕駛", "觸控模式選單不顯示鍵盤快捷鍵")
+	main.spawn()
+	await main.driving_ready
+	var v: Vehicle = main.vehicle
+	var pad: TouchControls = main.touch
+	check(pad.visible and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED, "觸控模式應顯示按鈕、不鎖滑鼠")
+	await process_frame
+	main.hud.show_state(v, {})
+	check(main.hud._label.anchor_top == 0.0 and main.hud._hint.text.contains("「發動」"), "觸控版面：狀態列移到上方，提示改成按鈕名稱")
+	var center := func(key: Key) -> Vector2:
+		return pad._rect_of(TouchControls.BUTTONS[TouchControls.BUTTONS.find_custom(func(b): return b.key == key)]).get_center()
+	var tap := func(finger: int, at: Vector2, down: bool) -> void:
+		var e := InputEventScreenTouch.new()
+		e.index = finger
+		e.position = at
+		e.pressed = down
+		pad._input(e)
+	for key in [KEY_I, KEY_SPACE, KEY_B]:
+		tap.call(0, center.call(key), true)
+		tap.call(0, center.call(key), false)
+	await process_frame
+	check(v.controls.engine_on and not v.controls.parked and v.controls.belt, "點「發動」「手煞車」「安全帶」應跟按 I、空白鍵、B 一樣")
+	tap.call(0, center.call(KEY_W), true)   # 一指油門、一指左轉
+	tap.call(1, center.call(KEY_A), true)
+	for i in 30:
+		await physics_frame
+	check(v.speed > 1.0 and v.steer > 0.3, "同時按住油門與左轉應前進並左轉（車速 %.1f、方向盤 %.2f）" % [v.speed, v.steer])
+	var slide := InputEventScreenDrag.new()   # 左轉滑到右轉
+	slide.index = 1
+	slide.position = center.call(KEY_D)
+	pad._input(slide)
+	for i in 30:
+		await physics_frame
+	check(v.steer < -0.1 and Input.is_physical_key_pressed(KEY_D) and not Input.is_physical_key_pressed(KEY_A), "手指滑到右轉鍵應改成右轉")
+	tap.call(1, center.call(KEY_D), false)
+	tap.call(0, center.call(KEY_W), false)
+	for i in 3:
+		await process_frame
+	check(not Input.is_physical_key_pressed(KEY_W) and not Input.is_physical_key_pressed(KEY_D), "放開手指應放開按鍵")
+	var yaw := v.cam.rotation.y
+	tap.call(2, Vector2(pad._pad.size.x / 2, 300), true)   # 空白處拖曳＝轉頭
+	var look := InputEventScreenDrag.new()
+	look.index = 2
+	look.position = Vector2(pad._pad.size.x / 2 - 80, 300)
+	look.relative = Vector2(-80, 0)
+	pad._input(look)
+	tap.call(2, look.position, false)
+	check(v.cam.rotation.y > yaw, "空白處往左拖應往左看")
+	tap.call(0, center.call(KEY_W), true)
+	var key := InputEventKey.new()   # 實體鍵盤
+	key.physical_keycode = KEY_Q
+	key.pressed = true
+	pad._input(key)
+	await process_frame
+	check(not TouchControls.active and not pad.visible and not Input.is_physical_key_pressed(KEY_W), "按實體鍵盤應收起按鈕並放開按著的油門")
 	main.free()

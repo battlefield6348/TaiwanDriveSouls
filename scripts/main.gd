@@ -1,5 +1,5 @@
 extends Node3D
-## 選地圖與車 → 自由駕駛 → Enter 停妥後結算。
+## 選地圖 → 開車上路 → Enter 停妥後結算。
 ## 測試模式：所有違規都記錄（檢舉機率、警察攔停在 M2 才加入）；超速例外，只有開過測速點才記。
 ## 城市地圖（tools/gen_city.py 隨機生成）有 NPC 車輛與行人；撞到後讓車禍演完，5 秒後結算。
 ## 檢舉與重播都來自其他車輛的行車紀錄器；車禍重播自己與對方的行車紀錄器。
@@ -22,6 +22,7 @@ var engine: RuleEngine
 var recorder := StateRecorder.new()
 var violations: Array = []   # {id, t, pos, yaw, witness, clip}
 var hud: Hud
+var touch: TouchControls   # 手機、平板的觸控鍵
 var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
 var oddities: Oddities   # 台灣怪狀：路上的東西；NPC 的怪行為在 Traffic.quirks
@@ -48,6 +49,7 @@ signal driving_ready
 
 
 func _ready() -> void:
+	TouchControls.detect()
 	_loading.layer = 10
 	add_child(_loading)
 	var bg := ColorRect.new()
@@ -94,7 +96,7 @@ func _ready() -> void:
 		_chooser.get_node("Backdrop").hide()
 	menu_ready.emit()
 	if _wanted != "":
-		spawn(_wanted)
+		spawn()
 
 
 ## 建置街景的進度。每做滿一小段時間才讓出一幀，讓選單保持能按；已經選好車就做久一點，早點建完
@@ -202,7 +204,8 @@ func _show_menu() -> void:
 	location.text = map.data.name + "\n" + ("市區、環狀高速公路、跨河橋、鄉間與山路　碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
 	location.add_theme_font_size_override("font_size", 19)
 	menu.add_child(location)
-	for item in [["1　 汽車", spawn.bind("car")], ["2　 機車", spawn.bind("scooter")], ["M　切換地圖", _switch_map]]:
+	var keys := not TouchControls.active   # 觸控模式不顯示鍵盤按鍵提示
+	for item in [["1　 開始駕駛" if keys else "開始駕駛", spawn], ["M　切換地圖" if keys else "切換地圖", _switch_map]]:
 		var button := Button.new()
 		button.text = item[0]
 		button.custom_minimum_size = Vector2(370, 54)
@@ -291,9 +294,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		if e.physical_keycode == KEY_M:
 			_switch_map()
 		elif e.physical_keycode == KEY_1:
-			spawn("car")
-		elif e.physical_keycode == KEY_2:
-			spawn("scooter")
+			spawn()
 	elif e.physical_keycode == KEY_L and not _ended and vehicle.stopped():
 		for incident in _incidents:
 			if incident.state == "pending" and vehicle.position.distance_to(incident.pos) <= 30.0:
@@ -303,12 +304,12 @@ func _unhandled_input(e: InputEvent) -> void:
 		finish()
 
 
-func spawn(kind: String) -> void:
+func spawn() -> void:
 	if _loading.visible or vehicle:
 		return
-	_loading_title = "已選擇汽車" if kind == "car" else "已選擇機車"
+	_loading_title = "準備上路"
 	if not _built:
-		_wanted = kind
+		_wanted = "car"
 		_loading.show()
 		return
 	if OS.has_feature("web"):
@@ -316,7 +317,8 @@ func spawn(kind: String) -> void:
 		JavaScriptBridge.get_interface("document").body.setAttribute("data-driving", _loading_title)
 	_chooser.hide()
 	get_viewport().disable_3d = true
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if not TouchControls.active:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	var has_traffic: bool = map.data.lanes[0].has("j1")
 	_progress.max_value = 5 if has_traffic else 3
 	# 完成選車，下一步才建立車輛。
@@ -325,7 +327,7 @@ func spawn(kind: String) -> void:
 	_preview.clear_current()
 	_preview.queue_free()
 	vehicle = Vehicle.new()
-	vehicle.setup(kind)
+	vehicle.setup()
 	vehicle.process_mode = Node.PROCESS_MODE_DISABLED
 	add_child(vehicle)
 	vehicle.global_position = _start.pos
@@ -336,6 +338,10 @@ func spawn(kind: String) -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup_map(map.data.roads, map.data.get("decks", []), vehicle, map.data.get("river", []))
+	touch = TouchControls.new()
+	touch.look = vehicle.look
+	touch.lit = _touch_lit
+	add_child(touch)
 	if has_traffic:   # 有車道連接資料的地圖才放 NPC
 		await _show_stage("建立行人", 3)
 		crowd = Crowd.new()
@@ -367,6 +373,22 @@ func spawn(kind: String) -> void:
 	if OS.has_feature("web"):
 		JavaScriptBridge.get_interface("document").body.removeAttribute("data-driving")
 	driving_ready.emit()
+
+
+## 觸控鍵亮不亮：跟儀表上的指示燈一致
+func _touch_lit(key: Key) -> bool:
+	var c := vehicle.controls
+	var blink := c.blink_lit(vehicle.clock)
+	match key:
+		KEY_Q: return (c.turn == -1 or c.hazard) and blink
+		KEY_E: return (c.turn == 1 or c.hazard) and blink
+		KEY_X: return c.hazard
+		KEY_K: return c.high_beam()
+		KEY_B: return c.belt
+		KEY_I: return c.engine_on
+		KEY_SPACE: return c.parked
+		KEY_L: return _incidents.any(func(i): return i.state == "pending")
+	return false
 
 
 func _process(_delta: float) -> void:
@@ -413,7 +435,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 			v.clip = recorder.clip_around(v.t, post)
 
 
-## 撞上號誌桿：慢速被擋下；快的結算為車禍，汽車會撞斷，機車只撞得斷細的行人號誌桿
+## 撞上號誌桿：慢速被擋下；快的算車禍，會把桿子撞斷
 func _check_pole(prev: Dictionary, cur: Dictionary) -> void:
 	if _crash_t >= 0.0 or cur.pos.y > LaneMap.LEVEL or is_zero_approx(cur.speed):
 		return
@@ -424,8 +446,7 @@ func _check_pole(prev: Dictionary, cur: Dictionary) -> void:
 	if maxf(absf(prev.speed), absf(cur.speed)) < POLE_BREAK:   # 桿子後面就是房子時，這一步可能已經先被牆擋慢
 		_bump(prev, cur)
 		return
-	if vehicle.kind == "car" or signals.poles[i].thin:
-		signals.break_pole(i, dir)
+	signals.break_pole(i, dir)
 	_crash(cur, {}, {}, "hit_signal")
 
 
@@ -436,7 +457,7 @@ func _bump(prev: Dictionary, cur: Dictionary) -> void:
 	vehicle.jolt(absf(cur.speed) / 10.0)
 
 
-## 路上的東西：輕的撞飛、重的算車禍，機車壓到坑洞或稻穀可能摔車
+## 路上的東西：輕的撞飛、重的算車禍
 func _check_oddities(prev: Dictionary, cur: Dictionary) -> void:
 	var id := oddities.touch(vehicle, prev, cur, POLE_BREAK)
 	if id == "bump":
@@ -450,7 +471,7 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),
 		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2), "speed": cur.speed, "y": cur.pos.y}
 	crowd.step(dt, me.pos, traffic.positions() + PackedVector2Array([me.pos]), me)
-	oddities.step(dt, me, vehicle.controls.horn, vehicle.kind == "scooter")
+	oddities.step(dt, me, vehicle.controls.horn)
 	if vehicle.controls.horn:
 		traffic.quirks.honked()
 	traffic.quirks.step(dt)
@@ -479,17 +500,15 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 		_crash(cur, car, ped)
 
 
-## 車禍：不立刻結束，讓撞擊過程演完（被撞的機車倒地、行人倒下），CRASH_HOLD 秒後結算。
+## 車禍：汽車停下後可繼續操控，現場報警處理；墜河則讓過程演完，CRASH_HOLD 秒後結算。
 ## 重播用自己的行車紀錄器，再加上對方（撞人時改用路過車輛）的行車紀錄器。
 func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") -> void:
 	_crash_t = cur.t
 	var push := Geom.forward_of(cur.yaw) * absf(cur.speed)
 	vehicle.jolt(0.3 + absf(cur.speed) / 15.0)
 	if id != "river":   # 墜河是帶著車速衝下去
-		var from: Vector2 = car.pos if not car.is_empty() else Geom.v2(cur.pos) + Geom.forward_of(cur.yaw).orthogonal() * -0.1
-		_fall_off(cur, from, car.dir * car.speed * 0.3 if id == "struck" else push * 0.2)
 		vehicle.speed = 0.0
-	vehicle.input_enabled = vehicle.kind == "car" and id != "river"
+	vehicle.input_enabled = id != "river"
 	if vehicle.input_enabled:
 		_incidents.append({"pos": cur.pos, "state": "pending", "remaining": 0.0})
 	var views := [{"type": "own", "label": "自己的行車紀錄器"}]
@@ -506,28 +525,14 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") ->
 		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
 
 
-## 玩家騎機車出事：車倒向 from 的另一側，人摔出去。沒有行人的測試地圖維持原樣
-func _fall_off(cur: Dictionary, from: Vector2, push: Vector2) -> void:
-	if vehicle.kind != "scooter" or crowd == null:
-		return
-	var pos := Geom.v2(cur.pos)
-	var dir := Geom.forward_of(cur.yaw)
-	vehicle.tip = Crowd.tip_side(pos, dir, from)
-	vehicle.rider = crowd.throw_rider(pos, dir, vehicle.tip, push, VehicleVisuals.RIDER_SHIRT,
-		VehicleVisuals.RIDER_HELMET if cur.belt else Color.TRANSPARENT, cur.pos.y)
-
-
 ## 被後車追撞：記為車禍（後車未保持安全距離）；若是無故停在車道中，自己的驟停也另記一筆。
 ## 重播自己的後方行車紀錄器與後車的行車紀錄器。
 func _rear_ended(cur: Dictionary, me: Dictionary, rear: Dictionary) -> void:
 	_crash_t = cur.t
 	vehicle.jolt(0.3 + absf(rear.speed - cur.speed) / 15.0)
 	traffic.knock(rear, Vector2.ZERO, me.pos)
-	_fall_off(cur, rear.pos, rear.dir * rear.speed * 0.3)
 	vehicle.speed = 0.0
-	vehicle.input_enabled = vehicle.kind == "car"
-	if vehicle.input_enabled:
-		_incidents.append({"pos": cur.pos, "state": "pending", "remaining": 0.0})
+	_incidents.append({"pos": cur.pos, "state": "pending", "remaining": 0.0})
 	if not _stop_reason(me):
 		_report_stop(cur, rear)
 	var views := [{"type": "own_rear", "label": "自己的行車紀錄器（後鏡頭）"},
@@ -634,7 +639,9 @@ func finish() -> void:
 	vehicle.set_mirrors_active(false)
 	vehicle.visible = false   # 重播時只顯示幽靈車
 	hud.queue_free()
+	touch.queue_free()
+	touch = null
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_screen = ResultScreen.new()
 	add_child(_screen)
-	_screen.show_result(self, signals, rules_data.rules, vehicle.kind, violations, map.data.name)
+	_screen.show_result(self, signals, rules_data.rules, violations, map.data.name)

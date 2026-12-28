@@ -10,8 +10,8 @@
   "red_light": {
    "name": "闖紅燈",
    "law": "處罰條例 §53 第1項；安全規則 §102 第1項第1款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 2700, "scooter": 1800},
+   "vehicles": ["car"],
+   "fine": {"car": 2700},
    "points": 3,
    "reportable": true,
    "camera": true,
@@ -21,8 +21,8 @@
   "stop_overhang": {
    "name": "紅燈停等時車頭超越停止線",
    "law": "處罰條例 §60 第2項第3款（推定）；設置規則 §170",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 900, "scooter": 900},
+   "vehicles": ["car"],
+   "fine": {"car": 900},
    "points": 0,
    "reportable": true,
    "camera": false,
@@ -33,8 +33,8 @@
   "cross_no_change_line": {
    "name": "跨越禁止變換車道線",
    "law": "處罰條例 §48 第1項第2款；設置規則 §167",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 600, "scooter": 600},
+   "vehicles": ["car"],
+   "fine": {"car": 600},
    "points": 1,
    "reportable": true,
    "camera": true,
@@ -44,8 +44,8 @@
   "cross_double_yellow": {
    "name": "跨越分向限制線（雙黃線）駛入來車道",
    "law": "處罰條例 §45 第1項第3款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 900, "scooter": 900},
+   "vehicles": ["car"],
+   "fine": {"car": 900},
    "points": 1,
    "reportable": true,
    "camera": false,
@@ -55,8 +55,8 @@
   "lane_change_no_signal": {
    "name": "變換車道未依規定顯示方向燈",
    "law": "處罰條例 §42；安全規則 §91 第1項第6款、§109 第2項第2款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 1200, "scooter": 1200},
+   "vehicles": ["car"],
+   "fine": {"car": 1200},
    "points": 1,
    "reportable": true,
    "camera": false,
@@ -66,8 +66,8 @@
   "signal_off_early": {
    "name": "變換車道未完成即關閉方向燈",
    "law": "處罰條例 §42；安全規則 §91 第1項第6款、§109 第2項第2款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 1200, "scooter": 1200},
+   "vehicles": ["car"],
+   "fine": {"car": 1200},
    "points": 1,
    "reportable": true,
    "camera": false,
@@ -88,26 +88,26 @@
   "hit_and_run": {
    "name": "事故後未處理駛離現場（遊戲判定）",
    "law": "遊戲事件，非法律責任認定",
-   "vehicles": ["car", "scooter"],
+   "vehicles": ["car"],
    "fine": {}, "points": 0, "reportable": false, "camera": false, "report_chance": 0,
    "explain": "事故尚未完成報警及現場處理即離開事故點 80 公尺，記錄一次駛離事件。距離與等待時間皆為遊戲參數，非法律標準。"
   },
   "crash": {
    "name": "肇事（碰撞車輛或行人）",
    "law": "處罰條例 §62（肇事處置）；致人傷亡另涉刑責",
-   "vehicles": ["car", "scooter"],
+   "vehicles": ["car"],
    "fine": {},
    "points": 0,
    "reportable": false,
    "camera": false,
    "report_chance": 0,
-   "explain": "汽車碰撞後可繼續操控，在事故附近停妥按 L 報警，等待警方處理完成後可繼續駕駛。機車倒地與墜河仍會結算。"
+   "explain": "汽車碰撞後可繼續操控，在事故附近停妥按 L 報警，等待警方處理完成後可繼續駕駛。墜河仍會結算。"
   },
   "stop_sign": {
    "name": "停車再開未停車",
    "law": "處罰條例 §45 第1項第18款；設置規則 §58、§177、§211",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 1500, "scooter": 1200},
+   "vehicles": ["car"],
+   "fine": {"car": 1500},
    "points": 1,
    "reportable": false,
    "camera": false,
@@ -117,8 +117,8 @@
   "box_stop": {
    "name": "在網狀線範圍內停車",
    "law": "處罰條例 §55 第1項第3款；設置規則 §173、安全規則 §111 第1項第3款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 300, "scooter": 300},
+   "vehicles": ["car"],
+   "fine": {"car": 300},
    "points": 0,
    "reportable": false,
    "camera": false,
@@ -129,8 +129,8 @@
   "red_curb_stop": {
    "name": "在路口紅線處臨時停車",
    "law": "處罰條例 §55 第1項第3款；安全規則 §111 第1項第2、3款；設置規則 §169",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 300, "scooter": 300},
+   "vehicles": ["car"],
+   "fine": {"car": 300},
    "points": 0,
    "reportable": false,
    "camera": false,
@@ -140,25 +140,14 @@
   "cross_channel": {
    "name": "跨越槽化線",
    "law": "處罰條例 §60 第2項第3款（推定）；設置規則 §171",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 900, "scooter": 900},
+   "vehicles": ["car"],
+   "fine": {"car": 900},
    "points": 0,
    "reportable": false,
    "camera": false,
    "report_chance": 0,
    "verified": false,
    "explain": "槽化線用來引導車輛循指示路線行駛，禁止跨越或壓線行駛，也不得在上面停車。分隔島前的黃色斜紋區就是槽化線。"
-  },
-  "scooter_direct_left": {
-   "name": "機車未依規定兩段式左轉",
-   "law": "處罰條例 §48 第1項第2款；安全規則 §99 第1項第2款；設置規則 §65",
-   "vehicles": ["scooter"],
-   "fine": {"scooter": 600},
-   "points": 1,
-   "reportable": true,
-   "camera": false,
-   "report_chance": 0.2,
-   "explain": "內側車道禁行機車、三快車道以上的單行道，或設有「機慢車兩段左轉」標誌的路口，機車要先直行到右前方的待轉區，轉向後等橫向道路綠燈再走，不得直接左轉。"
   },
   "car_in_wait_box": {
    "name": "汽車停在機慢車待轉區",
@@ -175,51 +164,31 @@
   "hit_object": {
     "name": "肇事（撞上路上障礙物）",
     "law": "處罰條例 §62 第1項（肇事未依規定處置）",
-    "vehicles": [
-      "car",
-      "scooter"
-    ],
+    "vehicles": ["car"],
     "fine": {},
     "points": 0,
     "reportable": false,
     "camera": false,
     "report_chance": 0,
     "verified": false,
-    "explain": "撞上占用車道的攤位、護欄、電線桿、掉落物或落石。撞到固定物也要停車、報警處置：汽車停妥後按 L 報警，機車會結算。東西放在路上的人或管理機關可能也有責任，但駕駛仍須注意車前狀況，看到路被占住應先減速，確認安全再繞過。"
+    "explain": "撞上占用車道的攤位、護欄、電線桿、掉落物或落石。撞到固定物也要停車、報警處置：停妥後按 L 報警。東西放在路上的人或管理機關可能也有責任，但駕駛仍須注意車前狀況，看到路被占住應先減速，確認安全再繞過。"
   },
   "hit_animal": {
     "name": "肇事（撞上動物）",
     "law": "處罰條例 §62 第1項（肇事未依規定處置）",
-    "vehicles": [
-      "car",
-      "scooter"
-    ],
+    "vehicles": ["car"],
     "fine": {},
     "points": 0,
     "reportable": false,
     "camera": false,
     "report_chance": 0,
     "verified": false,
-    "explain": "撞上衝出路面的動物。汽車停妥後按 L 報警，機車會結算。路邊有狗、山路有猴子時應先減速；突然竄出時踩煞車，不要急轉方向，以免衝進對向車道。"
-  },
-  "fall": {
-    "name": "自摔（路面坑洞或散落物）",
-    "law": "處罰條例 §62 第1項（肇事未依規定處置）",
-    "vehicles": [
-      "scooter"
-    ],
-    "fine": {},
-    "points": 0,
-    "reportable": false,
-    "camera": false,
-    "report_chance": 0,
-    "verified": false,
-    "explain": "機車高速壓過坑洞，或在曬稻穀的路面上煞車、轉向而打滑摔車，5 秒後結算。路面不平或有散落物時，先減速、保持車身直立慢慢通過。"
+    "explain": "撞上衝出路面的動物。停妥後按 L 報警。路邊有狗、山路有猴子時應先減速；突然竄出時踩煞車，不要急轉方向，以免衝進對向車道。"
   },
   "hit_signal": {
    "name": "肇事（撞上號誌桿）",
    "law": "處罰條例 §62 第1項（肇事未依規定處置）；修復費用依民法 §184 求償",
-   "vehicles": ["car", "scooter"],
+   "vehicles": ["car"],
    "fine": {},
    "points": 0,
    "reportable": false,
@@ -231,7 +200,7 @@
   "river": {
    "name": "肇事（車輛墜河）",
    "law": "處罰條例 §62 第1項（肇事未依規定處置）",
-   "vehicles": ["car", "scooter"],
+   "vehicles": ["car"],
    "fine": {},
    "points": 0,
    "reportable": false,
@@ -243,7 +212,7 @@
   "rear_end": {
    "name": "遭後車追撞",
    "law": "後車：處罰條例 §58、安全規則 §94 第1項（未保持隨時可以煞停的距離）；前車無故驟停另依 §43 第1項第4款",
-   "vehicles": ["car", "scooter"],
+   "vehicles": ["car"],
    "fine": {},
    "points": 0,
    "reportable": false,
@@ -255,7 +224,7 @@
   "struck": {
    "name": "停車時遭其他車輛撞上",
    "law": "對方：處罰條例 §58、安全規則 §94 第3項（推定，未注意車前狀況）",
-   "vehicles": ["car", "scooter"],
+   "vehicles": ["car"],
    "fine": {},
    "points": 0,
    "reportable": false,
@@ -267,8 +236,8 @@
   "sudden_stop": {
    "name": "無故於車道中暫停",
    "law": "處罰條例 §43 第1項第4款；安全規則 §94 第2項",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 6000, "scooter": 6000},
+   "vehicles": ["car"],
+   "fine": {"car": 6000},
    "points": 0,
    "reportable": true,
    "camera": false,
@@ -279,8 +248,8 @@
   "sidewalk": {
    "name": "駕車行駛人行道",
    "law": "處罰條例 §45 第1項第6款；記點依處理細則 §2",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 600, "scooter": 600},
+   "vehicles": ["car"],
+   "fine": {"car": 600},
    "points": 1,
    "reportable": true,
    "camera": false,
@@ -291,24 +260,13 @@
   "wrong_way": {
    "name": "不按遵行方向行駛（單行道逆向）",
    "law": "處罰條例 §45 第1項第1款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 900, "scooter": 900},
+   "vehicles": ["car"],
+   "fine": {"car": 900},
    "points": 1,
    "reportable": true,
    "camera": false,
    "report_chance": 0.3,
    "explain": "單行道只能依標誌箭頭方向行駛；路口立有「禁止進入」（紅底白橫槓）的那一端不得駛入。"
-  },
-  "highway_scooter": {
-   "name": "機車行駛高速公路",
-   "law": "處罰條例 §33 第4項；高速公路管制規則 §19 第1項第4款",
-   "vehicles": ["scooter"],
-   "fine": {"scooter": 3000},
-   "points": 0,
-   "reportable": true,
-   "camera": false,
-   "report_chance": 0.5,
-   "explain": "機車不得行駛及進入高速公路。550cc 以上大型重型機車只有在公告開放的路段及時段才可以，遊戲中的機車為普通重型機車。"
   },
   "highway_shoulder": {
    "name": "未依規定使用路肩",
@@ -324,8 +282,8 @@
   "highway_wrong_way": {
    "name": "高速公路迴車、倒車或逆向行駛",
    "law": "處罰條例 §43 第1項第6款、第4項；高速公路管制規則 §9 第1項第1款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 24000, "scooter": 24000},
+   "vehicles": ["car"],
+   "fine": {"car": 24000},
    "points": 3,
    "reportable": false,
    "camera": false,
@@ -354,33 +312,11 @@
    "report_chance": 0,
    "explain": "行駛高速公路或快速公路未繫安全帶，罰鍰提高到 3,000～6,000 元。"
   },
-  "no_helmet": {
-   "name": "騎機車未戴安全帽",
-   "law": "處罰條例 §31 第6項；安全規則 §88",
-   "vehicles": ["scooter"],
-   "fine": {"scooter": 500},
-   "points": 0,
-   "reportable": true,
-   "camera": false,
-   "report_chance": 0.3,
-   "explain": "機車駕駛人與附載座人都要戴安全帽，民眾也可以檢舉。"
-  },
-  "scooter_ban_lane": {
-   "name": "機車行駛禁行機車車道",
-   "law": "處罰條例 §45 第1項第13款；設置規則 §178",
-   "vehicles": ["scooter"],
-   "fine": {"scooter": 600},
-   "points": 1,
-   "reportable": true,
-   "camera": false,
-   "report_chance": 0.3,
-   "explain": "地上有黃色「禁行機車」標字的車道，機車不得行駛，要走外側車道，左轉則改用兩段式。（遊戲判定：行駛超過 1 秒）"
-  },
   "speeding": {
    "name": "超速（20 公里以內）",
    "law": "處罰條例 §40；安全規則 §93",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 1600, "scooter": 1200},
+   "vehicles": ["car"],
+   "fine": {"car": 1600},
    "points": 1,
    "reportable": false,
    "camera": true,
@@ -390,8 +326,8 @@
   "speeding_20": {
    "name": "超速（逾 20 至 40 公里）",
    "law": "處罰條例 §40；安全規則 §93",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 1800, "scooter": 1400},
+   "vehicles": ["car"],
+   "fine": {"car": 1800},
    "points": 1,
    "reportable": false,
    "camera": true,
@@ -401,8 +337,8 @@
   "speeding_40": {
    "name": "嚴重超速（逾 40 至 60 公里）",
    "law": "處罰條例 §43 第1項第2款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 12000, "scooter": 12000},
+   "vehicles": ["car"],
+   "fine": {"car": 12000},
    "points": 3,
    "reportable": false,
    "camera": true,
@@ -412,8 +348,8 @@
   "speeding_60": {
    "name": "嚴重超速（逾 60 公里）",
    "law": "處罰條例 §43 第1項第2款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 16000, "scooter": 16000},
+   "vehicles": ["car"],
+   "fine": {"car": 16000},
    "points": 3,
    "reportable": false,
    "camera": true,
@@ -445,8 +381,8 @@
   "turn_no_signal": {
    "name": "路口轉彎未依規定顯示方向燈",
    "law": "處罰條例 §42；安全規則 §91 第1項第1、2款、§109 第2項",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 1200, "scooter": 1200},
+   "vehicles": ["car"],
+   "fine": {"car": 1200},
    "points": 1,
    "reportable": true,
    "camera": false,
@@ -456,8 +392,8 @@
   "lane_direction": {
    "name": "未依車道指向線行駛",
    "law": "處罰條例 §48 第2款、第7款；安全規則 §98 第2項；設置規則 §188",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 600, "scooter": 600},
+   "vehicles": ["car"],
+   "fine": {"car": 600},
    "points": 1,
    "reportable": true,
    "camera": false,
@@ -467,8 +403,8 @@
   "fast_slow_turn": {
    "name": "快車道右轉或慢車道左轉",
    "law": "處罰條例 §48 第5款；安全規則 §102 第1項第6款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 600, "scooter": 600},
+   "vehicles": ["car"],
+   "fine": {"car": 600},
    "points": 1,
    "reportable": true,
    "camera": false,
@@ -478,8 +414,8 @@
   "no_yield_pedestrian": {
    "name": "不暫停讓行人先行",
    "law": "處罰條例 §44 第2項；安全規則 §103 第2項",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 6000, "scooter": 1200},
+   "vehicles": ["car"],
+   "fine": {"car": 6000},
    "points": 3,
    "reportable": true,
    "camera": true,
@@ -489,8 +425,8 @@
   "no_yield_major": {
    "name": "支線道車不讓幹線道車先行",
    "law": "處罰條例 §45 第1項第9款；安全規則 §102 第1項第2款",
-   "vehicles": ["car", "scooter"],
-   "fine": {"car": 1500, "scooter": 1200},
+   "vehicles": ["car"],
+   "fine": {"car": 1500},
    "points": 1,
    "reportable": false,
    "camera": false,

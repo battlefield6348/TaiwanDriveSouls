@@ -16,8 +16,6 @@ const SCOOTER_AXLES := [[Vector3(0, 0.22, -0.62), true], [Vector3(0, 0.22, 0.6),
 const BUS_AXLES := [[Vector3(-1.08, 0.48, -3.0), true], [Vector3(1.08, 0.48, -3.0), true], [Vector3(-1.08, 0.48, 2.7), false], [Vector3(1.08, 0.48, 2.7), false]]
 const PAINT := Color(0.88, 0.37, 0.27)   # 對照 Kenney 色票的車身紅
 const SKIRT := Color(0.42, 0.43, 0.51)
-const RIDER_SHIRT := Color("345275")
-const RIDER_HELMET := Color("eeeae1")
 const TRIM := Color(0.2, 0.2, 0.21)
 
 static var _lower_body: ArrayMesh
@@ -26,17 +24,12 @@ var lamps := {}   # 名稱 -> [StandardMaterial3D]
 var _wheels: Array = []   # {node, front}
 var _last_t := 0.0
 var _spin := 0.0
-var _helmet: MeshInstance3D
-var _rider: MeshInstance3D   # 重播時騎在車上的人；倒車後人會離開機車
 
 
-## interior：玩家自己的車，車艙由 Cockpit 另外做；重播用的幽靈車只要外觀
-static func build(parent: Node3D, kind: String, interior := false) -> VehicleVisuals:
+## 玩家的汽車。interior：自己開的車，車艙由 Cockpit 另外做；重播用的幽靈車只要外觀
+static func build(parent: Node3D, interior := false) -> VehicleVisuals:
 	var v := VehicleVisuals.new()
-	if kind == "car":
-		v._car(parent, interior)
-	else:
-		v._scooter(parent, interior)
+	v._car(parent, interior)
 	return v
 
 
@@ -314,41 +307,8 @@ static func _below_beltline(mesh: Mesh) -> ArrayMesh:
 	return _lower_body
 
 
-func _scooter(p: Node3D, interior: bool) -> void:
-	var shell := MeshInstance3D.new()
-	shell.mesh = bake_scooter(PAINT, RIDER_SHIRT, Color.TRANSPARENT, false, false, false)
-	p.add_child(shell)
-	var tire := wheel(SCOOTER_WHEEL_R, 0.063)
-	for a in SCOOTER_AXLES:   # 輪子獨立節點，才能滾動、前輪轉向
-		var w := MeshInstance3D.new()
-		w.mesh = tire
-		w.position = a[0]
-		p.add_child(w)
-		_wheels.append({"node": w, "front": a[1]})
-	if not interior:
-		var rider := Profile.new()
-		_add_rider(rider, RIDER_SHIRT, Color.TRANSPARENT)
-		_rider = MeshInstance3D.new()
-		_rider.mesh = rider.finish()
-		p.add_child(_rider)
-		var gear := Profile.new()
-		_add_helmet(gear, RIDER_HELMET)
-		_helmet = MeshInstance3D.new()
-		_helmet.mesh = gear.finish()
-		p.add_child(_helmet)
-	for sx in [-1, 1]:
-		_lamp(p, "turn_l" if sx < 0 else "turn_r", Vector3(0.08, 0.06, 0.05), Vector3(sx * 0.2, 0.95, -0.73), AMBER)
-		_lamp(p, "turn_l" if sx < 0 else "turn_r", Vector3(0.08, 0.06, 0.05), Vector3(sx * 0.18, 0.72, 0.86), AMBER)
-	_lamp(p, "head", Vector3(0.22, 0.1, 0.05), Vector3(0, 1.0, -0.73), WHITE)
-	_lamp(p, "high", Vector3(0.1, 0.06, 0.05), Vector3(0, 0.92, -0.73), BLUE_WHITE)
-	_lamp(p, "brake", Vector3(0.18, 0.08, 0.05), Vector3(0, 0.75, 0.86), RED)
-
-
 ## snap：車輛 snapshot（見 Vehicle.snapshot）
 func apply(snap: Dictionary) -> void:
-	if _helmet:
-		_rider.visible = is_zero_approx(snap.get("roll", 0.0))
-		_helmet.visible = snap.belt and _rider.visible
 	var blink := fmod(snap.t, VehicleControls.BLINK_PERIOD) < VehicleControls.BLINK_PERIOD / 2
 	var hz: bool = snap.hazard
 	_lamps_on("turn_l", blink and (hz or snap.turn == -1))
@@ -361,9 +321,9 @@ func apply(snap: Dictionary) -> void:
 	_lamps_on("reverse", snap.reverse)
 	var dt := clampf(snap.t - _last_t, 0.0, 0.1)
 	_last_t = snap.t
-	var sp: Dictionary = Vehicle.SPECS[snap.kind]
+	var sp: Dictionary = Vehicle.SPECS.car
 	var s: float = snap.get("steer", 0.0)
-	_spin += snap.speed / (WHEEL_R if snap.kind == "car" else SCOOTER_WHEEL_R) * dt
+	_spin += snap.speed / WHEEL_R * dt
 	for w in _wheels:
 		w.node.rotation = Vector3(-_spin, s * sp.lock if w.front else 0.0, 0)
 

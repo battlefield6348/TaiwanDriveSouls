@@ -9,7 +9,7 @@ extends SubViewport
 const HOLD := 0.8   # 每輪播完停留秒數
 const MARK := Color(1.0, 0.25, 0.2)
 ## 標記框用的車身半尺寸（左右、高、前後），車身原點在地面
-const HALF := {"car": Vector3(0.95, 1.5, 2.3), "scooter": Vector3(0.45, 1.6, 1.0)}
+const HALF := Vector3(0.95, 1.5, 2.3)
 
 var label := ""     # 目前視角的名稱，結算畫面顯示用
 var _clip: Array = []
@@ -21,9 +21,8 @@ var _ghost: Node3D
 var _vis: VehicleVisuals
 var _cam: Camera3D
 var _t := 0.0
-var _kind := ""
 var plate := Rect2()   # 測速照片裡車牌的位置（像素），給特寫用
-const PLATE := {"car": ["TDS-0520", Vector3(0, 0.52, 2.36)], "scooter": ["TDS-520", Vector3(0, 0.55, 0.92)]}
+const PLATE := ["TDS-0520", Vector3(0, 0.52, 2.36)]   # 車牌、位置
 var _overlay: Control   # 在別人的行車紀錄器畫面上框出玩家的車
 
 
@@ -33,20 +32,19 @@ func _init() -> void:
 
 
 ## world：幽靈車要放進的 3D 場景節點（main，NPC 也從它取得）
-func setup(world: Node3D, kind: String, clip: Array, witness: Dictionary, signals: SignalSystem) -> void:
+func setup(world: Node3D, clip: Array, witness: Dictionary, signals: SignalSystem) -> void:
 	_clip = clip
 	_views = witness.get("views", [witness])
 	_signals = signals
 	_world = world
 	_ghost = Node3D.new()
 	world.add_child(_ghost)
-	_vis = VehicleVisuals.build(_ghost, kind)
+	_vis = VehicleVisuals.build(_ghost)
 	_cam = Camera3D.new()
 	_cam.fov = 70
 	_cam.cull_mask &= ~Vehicle.MIRROR_SUN_LAYER
 	add_child(_cam)
 	_cam.current = true
-	_kind = kind
 	_overlay = Control.new()
 	_overlay.size = size
 	_overlay.draw.connect(_draw_mark)
@@ -132,7 +130,7 @@ func _draw_mark() -> void:
 			for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 				_overlay.draw_line(at + d * 14, at + d * 52, MARK, 3)
 		return
-	var h: Vector3 = HALF.get(_kind, HALF.car)
+	var h: Vector3 = HALF
 	var xf := _ghost.global_transform
 	var lo := Vector2(INF, INF)
 	var hi := Vector2(-INF, -INF)
@@ -181,7 +179,7 @@ func _speed_photo(c: Dictionary, v: Dictionary) -> void:
 	_cam.fov = 26
 	_cam.global_position = Vector3(at.x, c.y + (2.9 if c.kind == "fixed" else 1.3), at.y)
 	_cam.look_at(v.pos + Vector3.UP * 1.0)
-	var p: Vector3 = _ghost.to_global(PLATE[_kind][1])
+	var p: Vector3 = _ghost.to_global(PLATE[1])
 	var mid := _cam.unproject_position(p)
 	var half := _cam.unproject_position(p + _cam.global_basis.x * 0.3).x - mid.x
 	plate = Rect2(mid - Vector2(half, half * 0.5), Vector2(half * 2, half))
@@ -189,13 +187,13 @@ func _speed_photo(c: Dictionary, v: Dictionary) -> void:
 
 ## 車牌：白底黑字
 func _add_plate() -> void:
-	var at: Vector3 = PLATE[_kind][1]
-	MeshUtil.box(_ghost, Vector3(0.38, 0.17, 0.02) if _kind == "car" else Vector3(0.3, 0.16, 0.02), at, Color(0.95, 0.95, 0.93))
+	var at: Vector3 = PLATE[1]
+	MeshUtil.box(_ghost, Vector3(0.38, 0.17, 0.02), at, Color(0.95, 0.95, 0.93))
 	var text := Label3D.new()
-	text.text = PLATE[_kind][0]
+	text.text = PLATE[0]
 	text.font = preload("res://fonts/default_font.tres")
 	text.font_size = 96
-	text.pixel_size = 0.0008 if _kind == "car" else 0.0007
+	text.pixel_size = 0.0008
 	text.outline_size = 0
 	text.modulate = Color(0.05, 0.05, 0.05)
 	text.position = at + Vector3(0, 0, 0.012)

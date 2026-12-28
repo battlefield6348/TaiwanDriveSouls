@@ -6,7 +6,7 @@ const AUTO_CANCEL_TURN := deg_to_rad(30) # 往方向燈方向累積轉過此角�
 const BLINK_PERIOD := 0.7
 
 var engine_on := false
-var parked := true          # 汽車：手煞車；機車：腳架
+var parked := true          # 手煞車
 var turn := 0               # -1 左、0 無、1 右
 var turn_age := 0.0         # 方向燈已持續亮幾秒
 var hazard := false
@@ -14,7 +14,7 @@ var fog_front := false
 var fog_rear := false
 var horn := false
 var wiper := false
-var belt := false           # 汽車：安全帶；機車：安全帽
+var belt := false           # 安全帶
 var door_open := false
 var trunk_open := false
 var high_latched := false

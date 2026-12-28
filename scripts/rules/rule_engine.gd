@@ -12,7 +12,6 @@ const OVERHANG_MAX := 4.0     # 越過自己停止線多遠內算「停等越線
 const HALT_BEFORE := 8.0      # 停車再開：車頭停在停止線前這麼遠內才算有停（遊戲判定）
 const HALT_FRESH := 30.0      # 停下後幾秒內越線才算數
 const WRONG_SEC := 1.0        # 與車道方向相反行駛超過幾秒算逆向（遊戲判定）
-const BAN_SEC := 1.0          # 機車在禁行機車車道行駛超過幾秒算違規（遊戲判定）
 const SPEED_TOL := 10.0       # 超過速限未逾 10 公里不記（處理細則 §12 第1項第11款得勸導免罰）
 const SPEED_RULES := {false: ["speeding", "speeding_20", "speeding_40", "speeding_60"],   # 一般道路、國道，各級距每 20 公里
 	true: ["speeding_highway", "speeding_highway_20", "speeding_40", "speeding_60"]}
@@ -39,11 +38,9 @@ var _halt_front := Vector2.INF   # 最近一次停住時的車頭位置
 var _halt_t := -INF
 var _box_done := false
 var _curb_done := false
-var _two_stage := {}          # 機車越過兩段式左轉路口的停止線：{dir, t}
 var _wait_done := false
 var _wrong_for := 0.0
 var _on_highway := false
-var _ban_for := 0.0
 var _from := {}               # 最近開過的車道，以及離開時已亮夠久的方向燈
 var _from_turn := 0
 var _photo := {}              # 最近一次被測速照相：{t, inter}
@@ -72,18 +69,14 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	if cur.pos.y < LaneMap.LEVEL:   # 網狀線、槽化線、待轉區都在平面道路，從上方橋面經過不算
 		_check_box(p2, cur, out)
 		_check_hatch(p2, cur, out)
-		_check_two_stage(p2, fwd, cur, out)
 		_check_wait_box(p2, cur, out)
 		_check_sidewalk(p1, p2, cur, out)
 	_check_overhang(f2, fwd, cur, dt, out)
 	_check_red_curb(p2, fwd, cur, out)
 	_check_lines(p1, p2, fwd, cur, out)
-	if cur.kind == "scooter" and _in_any(map.waits, p2):   # 兩段式左轉：進待轉區後不再算從原車道轉彎
-		_from = {}
 	var lane := map.lane_at(p2, cur.pos.y)
 	if not lane.is_empty():   # 路口內、路肩上：維持前一刻的狀態
 		_check_direction(lane, p2, fwd, cur, dt, out)
-		_check_scooter_ban(lane, cur, dt, out)
 		_check_turn(lane, p2, fwd, cur, out)
 	_check_cams(lane, p1, p2, cur, out)
 	_check_watch(p2, cur, out)
@@ -115,8 +108,6 @@ func _check_red_light(f1: Vector2, f2: Vector2, s: Dictionary, out: Array) -> vo
 		if l.kind == "car" or (f2 - f1).dot(l.dir) <= 0 or not Geom.crosses(f1, f2, l.a, l.b):
 			continue
 		intersections += 1
-		if l.two_stage and s.kind == "scooter":
-			_two_stage = {"dir": l.dir, "t": s.t}
 		if signal_state.call(l.group) == "R":
 			_emit("red_light", s, out)
 		elif (l.ctrl == "stop" or l.ctrl == "flash_red") and not _halted_at(l, s.t):
@@ -154,22 +145,6 @@ func _check_red_curb(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> voi
 			return
 	_curb_done = true
 	_emit("red_curb_stop", s, out)
-
-
-## 兩段式左轉路口：機車越過停止線後 20 秒內車頭轉向左方（與原方向的左側夾角 < 37°），
-## 轉過去時不在待轉區內＝直接左轉
-func _check_two_stage(p: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
-	if _two_stage.is_empty():
-		return
-	if s.t - _two_stage.t > 20.0:
-		_two_stage = {}
-		return
-	var d: Vector2 = _two_stage.dir
-	if fwd.dot(Vector2(d.y, -d.x)) < 0.8:
-		return
-	_two_stage = {}
-	if not _in_any(map.waits, p):
-		_emit("scooter_direct_left", s, out)
 
 
 ## 車身中心越過路緣開上人行道；開回車道不算，分隔島由黃線判定
@@ -230,9 +205,8 @@ func _check_overhang(f: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Ar
 	_stopped_for += dt
 	if _stopped_for < 1.0 or _overhang_done:
 		return
-	var own := "car" if s.kind == "car" else "scooter"   # 只有一條停止線的路口為 "all"，兩種車都適用
 	for l in map.near("stops", f - Vector2.ONE * 5, f + Vector2.ONE * 5, s.pos.y):
-		if (l.kind != own and l.kind != "all") or fwd.dot(l.dir) < 0.7 or signal_state.call(l.group) != "R":
+		if (l.kind != "car" and l.kind != "all") or fwd.dot(l.dir) < 0.7 or signal_state.call(l.group) != "R":
 			continue
 		var beyond: float = (f - l.a).dot(l.dir)
 		var along: float = (f - l.a).dot((l.b - l.a).normalized())
@@ -265,11 +239,9 @@ func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Ar
 				_lane_change(l.pts, a, b, p1, fwd, s, out)
 
 
-## 單行道逆向；國道上機車進入、逆向與倒車。每次進入國道、每次開始逆向各判一次
+## 單行道逆向；國道上逆向與倒車。每次開始逆向判一次
 func _check_direction(lane: Dictionary, p: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Array) -> void:
 	var highway: bool = lane.hw.begins_with("motorway")
-	if highway and not _on_highway:
-		_emit("highway_scooter", s, out)
 	_on_highway = highway
 	# 一般道路倒車（路邊停車）不算逆向，國道倒車算
 	var moving := fwd * signf(s.speed) if highway else fwd
@@ -316,26 +288,15 @@ func _check_fog(s: Dictionary, out: Array) -> void:
 		_emit("fog_light_clear", s, out)
 
 
-## 行駛中沒繫安全帶、沒戴安全帽；繫上之前只記一次，國道罰則不同另記
+## 行駛中沒繫安全帶；繫上之前只記一次，國道罰則不同另記
 func _check_belt(s: Dictionary, out: Array) -> void:
 	if s.get("belt", true):
 		_belt_done.clear()
 		return
-	var id := "no_helmet" if s.kind == "scooter" else ("no_belt_highway" if _on_highway else "no_belt")
+	var id := "no_belt_highway" if _on_highway else "no_belt"
 	if absf(s.speed) > 1.0 and not id in _belt_done:
 		_belt_done.append(id)
 		_emit(id, s, out)
-
-
-## 機車在禁行機車車道行駛；離開車道前只記一次
-func _check_scooter_ban(lane: Dictionary, s: Dictionary, dt: float, out: Array) -> void:
-	if not lane.get("no_scooter", false):
-		_ban_for = 0.0
-	elif absf(s.speed) > STOP_SPEED:
-		var before := _ban_for
-		_ban_for += dt
-		if before < BAN_SEC and _ban_for >= BAN_SEC:
-			_emit("scooter_ban_lane", s, out)
 
 
 ## 超速民眾不能檢舉，只有開過測速照相或警察的測速儀才會記；6 分鐘內未經路口只罰一次
@@ -373,10 +334,10 @@ func _judge_turn(to: Dictionary, s: Dictionary, out: Array) -> void:
 	var turn := 0 if absf(ang) < TURN_MIN else int(signf(ang))
 	if turn != 0 and _from_turn != turn:
 		_emit("turn_no_signal", s, out)
-	if (_from.part == "fast" and turn == 1) or (_from.part == "slow" and turn == -1 and s.kind == "car"):
+	if (_from.part == "fast" and turn == 1) or (_from.part == "slow" and turn == -1):
 		_emit("fast_slow_turn", s, out)
 		return
-	# 單車道沒有畫指向線，不判；機車直接左轉已由兩段式左轉的判定記過
-	if _from.n < 2 or "LSR"[turn + 1] in _from.turns or (turn == -1 and _last.has("scooter_direct_left") and s.t - _last.scooter_direct_left.t < 20.0):
+	# 單車道沒有畫指向線，不判
+	if _from.n < 2 or "LSR"[turn + 1] in _from.turns:
 		return
 	_emit("lane_direction", s, out)

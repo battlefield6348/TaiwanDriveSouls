@@ -1,15 +1,17 @@
 extends SceneTree
 ## 截圖檢查（需要顯示環境）：godot --path . --script res://tests/screenshot.gd -- <輸出資料夾>
-## 產生：測試路口的車內視角、機車視角、結算畫面；大地圖市區的車內視角、全圖與空拍，以及國道、匝道、鄉間、山路各一張。
+## 產生：測試路口的車內視角、觸控版面、結算畫面；大地圖市區的車內視角、全圖與空拍，以及國道、匝道、鄉間、山路各一張。
 
 func _initialize() -> void:
 	var out: String = OS.get_cmdline_user_args()[0] if OS.get_cmdline_user_args().size() > 0 else "user://"
 	load("res://scripts/main.gd").map_index = load("res://scripts/main.gd").TEST_MAP
-	for kind in ["car", "scooter"]:
+	for kind in ["car", "touch"]:
+		TouchControls.detected = true
+		TouchControls.active = kind == "touch"
 		var main = load("res://scenes/main.tscn").instantiate()
 		root.add_child(main)
 		await main.menu_ready
-		await main.spawn(kind)
+		await main.spawn()
 		var v: Vehicle = main.vehicle
 		v.controls.engine_on = true
 		v.controls.parked = false

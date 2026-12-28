@@ -9,24 +9,13 @@ const SPECS := {
 	"car": {"max": 180.0 / 3.6, "accel": 5.5, "brake": 15.0, "drag": 1.2, "rev_max": 4.0,
 		"lock": deg_to_rad(35), "wheelbase": 2.7, "wheel_turns": deg_to_rad(540),
 		"size": Vector3(1.8, 1.45, 4.5)},
-	"scooter": {"max": 110.0 / 3.6, "accel": 5.0, "brake": 13.0, "drag": 1.5, "rev_max": 0.0,
-		"lock": deg_to_rad(40), "wheelbase": 1.3, "wheel_turns": deg_to_rad(40),
-		"size": Vector3(0.6, 1.2, 1.75)},
-}
-# 機車的視野與後照鏡（欄位同 Cockpit.SEDAN）
-const SCOOTER_VIEW := {
-	"eye": Vector3(0, 1.5, 0.3), "fov": 78.0, "pitch": 0.0,
-	"mirrors": [
-		{"quad": Vector3(-0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(-0.3, 1.34, -0.55), "yaw": PI - 0.1, "fov": 30.0},
-		{"quad": Vector3(0.3, 1.34, -0.5), "size": Vector2(0.11, 0.07), "turn": 0.0, "cam": Vector3(0.3, 1.34, -0.55), "yaw": PI + 0.1, "fov": 30.0},
-	],
 }
 const SUN_LAYER := 4          # 太陽放在自己的圖層，鏡頭才能選要哪一個（Cockpit.LAYER 是 2）
 const MIRROR_SUN_LAYER := 8
 const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
 const SHAKE := 0.05   # 撞擊時畫面晃動的最大角度（弧度）
-const RUSH_FOV := {"car": 16.0, "scooter": 12.0}   # 極速時視野多張開幾度，周圍景物往後退得更快
+const RUSH_FOV := 16.0   # 極速時視野多張開幾度，周圍景物往後退得更快
 const RUMBLE := 0.003   # 極速時路面細微震動的角度（弧度）
 const GRIP := 10.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去；比真車（約 8）高，過彎較靈活
 const STEER_RATE := 9.0   # 方向盤反應快慢：約 0.25 秒打到九成
@@ -37,7 +26,7 @@ var controls := VehicleControls.new()
 var speed := 0.0
 var input_enabled := true
 var visuals: VehicleVisuals
-var cockpit: Cockpit   # 機車沒有
+var cockpit: Cockpit
 var cam: Camera3D
 var _head := Node3D.new()   # 鏡頭的支點，撞擊震動加在這裡，不影響滑鼠轉的視角
 var _shake := 0.0           # 目前震動強度 0～1
@@ -47,9 +36,6 @@ var clock := 0.0
 var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
 var _brake_light := false
 var _fall := 0.0   # 墜河時的下墜速度
-var tip := 0.0          # 機車倒向哪一側（1 左、-1 右），0＝沒倒
-var rider := {}         # 摔出去的自己（Crowd 裡的那個人），視角跟著人走
-var _roll := 0.0
 var _rev_armed := false
 var grip := 1.0    # 路面抓地力比例，壓到稻穀這類滑的東西時變小
 var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底）
@@ -59,7 +45,7 @@ var _mirror_turn := 0
 var mirror_gap := 1   # 每幾幀更新一次後照鏡（自動畫質調整）
 
 
-func setup(k: String) -> void:
+func setup(k := "car") -> void:
 	kind = k
 	spec = SPECS[k]
 
@@ -72,11 +58,9 @@ func _ready() -> void:
 	cs.shape = shape
 	cs.position.y = spec.size.y / 2 + 0.15   # 底部離地，可壓過緣石
 	add_child(cs)
-	visuals = VehicleVisuals.build(self, kind, true)
-	var view: Dictionary = SCOOTER_VIEW
-	if kind == "car":
-		view = Cockpit.SEDAN
-		cockpit = Cockpit.build(self, view)
+	visuals = VehicleVisuals.build(self, true)
+	var view: Dictionary = Cockpit.SEDAN
+	cockpit = Cockpit.build(self, view)
 	cam = Camera3D.new()
 	cam.position = view.eye
 	cam.rotation.x = view.pitch
@@ -105,7 +89,7 @@ func _add_mirror(m: Dictionary) -> void:
 	c.fov = m.fov
 	c.cull_mask &= ~SUN_LAYER
 	c.near = 0.3
-	if absf(m.quad.x) < 0.2 and cockpit:   # 車內鏡的取景位置在後擋玻璃，看不到內裝；左右鏡要看得到自己的車身
+	if absf(m.quad.x) < 0.2:   # 車內鏡的取景位置在後擋玻璃，看不到內裝；左右鏡要看得到自己的車身
 		c.cull_mask &= ~Cockpit.LAYER
 	c.far = 150.0   # 後照鏡只需要看近處，遠景本來就在霧裡
 	vp.add_child(c)
@@ -131,8 +115,6 @@ func _add_mirror(m: Dictionary) -> void:
 
 ## 右後照鏡不在畫面內（視窗較窄或轉頭看左邊）時回傳它的畫面，給 HUD 另外顯示；看得到就回傳 null
 func hidden_right_mirror() -> Texture2D:
-	if not cockpit:
-		return null
 	var m: Dictionary = Cockpit.SEDAN.mirrors[1]
 	var seen := true
 	for side in [-0.5, 0.5]:
@@ -160,17 +142,15 @@ func stopped() -> bool:
 func _unhandled_input(e: InputEvent) -> void:
 	if not input_enabled:
 		return
-	# 瀏覽器只允許在點擊後鎖定滑鼠
-	if e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	# 瀏覽器只允許在點擊後鎖定滑鼠；觸控操作時不鎖（手機瀏覽器沒有滑鼠鎖定，點觸控鍵也會被當成點擊）
+	if e is InputEventMouseButton and e.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not TouchControls.active:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		cam.rotation.y = clampf(cam.rotation.y - e.relative.x * MOUSE_SENS, deg_to_rad(-120), deg_to_rad(120))
-		cam.rotation.x = clampf(cam.rotation.x - e.relative.y * MOUSE_SENS, -0.7, 0.45)
+		look(e.relative)
 		return
 	if not (e is InputEventKey) or e.echo:
 		return
-	var car := kind == "car"
 	if e.physical_keycode == KEY_K:
 		if e.pressed:
 			controls.press_high(Time.get_ticks_msec() / 1000.0)
@@ -183,16 +163,22 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_Q: controls.toggle_turn(-1)
 		KEY_E: controls.toggle_turn(1)
 		KEY_X: controls.hazard = not controls.hazard
-		KEY_F: if car: controls.fog_front = not controls.fog_front
-		KEY_G: if car: controls.fog_rear = not controls.fog_rear
-		KEY_T: if car: controls.wiper = not controls.wiper
+		KEY_F: controls.fog_front = not controls.fog_front
+		KEY_G: controls.fog_rear = not controls.fog_rear
+		KEY_T: controls.wiper = not controls.wiper
 		KEY_B: controls.belt = not controls.belt
 		KEY_I: if stopped(): controls.engine_on = not controls.engine_on
-		KEY_SPACE: if car or stopped(): controls.parked = not controls.parked
-		KEY_O: if car and stopped(): controls.door_open = not controls.door_open
-		KEY_P: if car and stopped(): controls.trunk_open = not controls.trunk_open
+		KEY_SPACE: controls.parked = not controls.parked
+		KEY_O: if stopped(): controls.door_open = not controls.door_open
+		KEY_P: if stopped(): controls.trunk_open = not controls.trunk_open
 		KEY_ESCAPE:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
+
+
+## 轉頭看：滑鼠移動或手指在畫面空白處滑動（像素）
+func look(rel: Vector2) -> void:
+	cam.rotation.y = clampf(cam.rotation.y - rel.x * MOUSE_SENS, deg_to_rad(-120), deg_to_rad(120))
+	cam.rotation.x = clampf(cam.rotation.x - rel.y * MOUSE_SENS, -0.7, 0.45)
 
 
 func _key(k: Key) -> bool:
@@ -212,7 +198,7 @@ func _physics_process(dt: float) -> void:
 		_rev_armed = true
 	elif speed > 0.5:
 		_rev_armed = false
-	if brake and _rev_armed and can_drive and spec.rev_max > 0 and speed <= 0.3:
+	if brake and _rev_armed and can_drive and speed <= 0.3:
 		speed = maxf(speed - spec.accel * 0.5 * dt, -spec.rev_max)
 	elif brake:
 		speed = move_toward(speed, 0, spec.brake * grip * dt)
@@ -235,24 +221,15 @@ func _physics_process(dt: float) -> void:
 		speed *= sqrt(maxf(0.0, 1.0 - pow(hit / maxf(absf(speed), 0.01), 2)))   # 只損失撞進牆的分量，擦過去可以順著牆滑
 	if hit > 0.5:
 		jolt(hit / 10.0)
-	if tip != 0.0:
-		_roll = move_toward(_roll, PI / 2, 3.0 * dt)
-		rotation.z = _roll * tip
-		global_position.y += 0.35 * sin(_roll)
 	_shake *= exp(-6.0 * dt)
 	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * (SHAKE * _shake + _speed_rumble())
-	cam.fov = _fov + RUSH_FOV[kind] * _rush()
+	cam.fov = _fov + RUSH_FOV * _rush()
 	_wind.volume_db = linear_to_db(maxf(0.0001, 0.6 * _rush()))
 	_wind.pitch_scale = 0.7 + 0.6 * _rush()
-	if not rider.is_empty():   # 眼睛在頭的前方一點，隨著撲倒降到地面
-		var ahead: Vector2 = rider.pos + rider.dir * (0.2 + 1.65 * sin(rider.fall))
-		cam.global_position = Vector3(ahead.x, rider.y + 0.3 + 1.25 * cos(rider.fall), ahead.y)
-		cam.global_rotation = Vector3(-0.1, atan2(-rider.dir.x, -rider.dir.y), 0.7 * rider.fall * tip)
 	clock += dt
 	var cur := snapshot()
 	visuals.apply(cur)
-	if cockpit:
-		cockpit.apply(cur)
+	cockpit.apply(cur)
 	for m in _mirrors:
 		m.cam.global_transform = m.marker.global_transform
 	moved.emit(prev, cur)
@@ -266,8 +243,6 @@ func _rush() -> float:
 ## 汽車平路 150 km/h 以下不額外搖鏡頭；接近極速才有很輕的振動。
 ## 與視野速度感分開，碰撞、路緣顛簸仍由 _shake 處理。
 func _speed_rumble() -> float:
-	if kind != "car":
-		return RUMBLE * _rush()
 	return RUMBLE * 0.2 * smoothstep(150.0 / 3.6, 180.0 / 3.6, absf(speed))
 
 
