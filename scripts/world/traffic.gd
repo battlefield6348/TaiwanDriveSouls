@@ -46,6 +46,8 @@ const POSE := 7            # poses() 每台車幾個數字
 const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
 const CELL := 50.0         # 找附近障礙用的方格；開得快、煞車距離超過一格的車改查全部
 const CELL_V := 17.0
+const FAR_SIM := 70.0      # 離玩家這麼遠的車隔步更新，省一半計算
+const FAR_TIRES := 90.0    # 這麼遠就不畫輪胎
 const GIVE_WAY := 20.0     # 路口出口塞住時，在停止線前最多等幾秒
 const HOPELESS := 40.0     # 停在路口裡這麼久、玩家又看不到，就收掉重補，免得整個路口卡死
 const STUCK := 8.0         # 在路口內互相禮讓超過這麼久就先走（碰到了還是會停）
@@ -112,6 +114,7 @@ var _car_pick := [[], []]  # 依出現比例展開的車型索引 [市區, 郊�
 var _bus_kind := 0
 var _scooter_kinds: Array = []
 var quirks: Quirks         # 台灣怪狀：沒設就全部守規矩（測試用），由 main 開啟
+var _odd_step := 0
 var _cells := {}           # 方格 -> 障礙物清單的索引
 var blocks: Array = []     # 路上物件佔住的範圍，格式同障礙物，多一項沿車道的位置：[位置, 半寬半長, null, 高度, {lane, s, side}]
 var _waits: Array = []     # 待轉區：{pos, dir, group, exit: 車道索引}
@@ -506,7 +509,7 @@ func _spawn(lane: int, s: float, scooter: bool, bus := false) -> void:
 		"tailgate": not scooter and randf() < TAILGATE, "by_player": false,
 		"annoy": 0.0, "honk": 0.0, "flash": 0.0, "blink": 0.0, "blink_dir": 0,
 		"parked": 0.0, "mode": "", "extra": false, "hazard": false, "still": 0.0, "full": 0.0, "swing": 0, "waited": 0.0, "slow": false, "rev": false, "enter": 0.0, "quirk": "", "mood": 0.0,   # 怪狀（見 Quirks）
-		"cross": 0, "lean": 0.0, "launch_wait": 0.0}   # cross：過路口時換到慢車道（1）或快車道（-1）
+		"cross": 0, "lean": 0.0, "launch_wait": 0.0, "lag": 0.0}   # cross：過路口時換到慢車道（1）或快車道（-1）
 	_next_id += 1
 	_habits(n, l.rural)
 	n.vmax = l.limit / 3.6 * n.pace   # 速限 km/h → m/s
@@ -593,6 +596,7 @@ func _place(n: Dictionary) -> void:
 ## player：{pos, dir, half, speed, y}；peds：行人位置
 func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	_player = player
+	_odd_step = 1 - _odd_step
 	_lead_hist.append(player.get("speed", 0.0))
 	if _lead_hist.size() > int(REACT / maxf(dt, 0.001)):
 		_lead_hist.remove_at(0)
@@ -641,10 +645,15 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			if n.scooter:
 				n.roll = move_toward(n.roll, PI / 2, 3.0 * dt)
 			continue
-		if n.parked > 0.0:
-			quirks.tend(n, dt)
+		n.lag += dt
+		if n.lag < dt * 1.5 and (n.id + _odd_step) % 2 == 0 and n.pos.distance_squared_to(player.pos) > FAR_SIM * FAR_SIM:   # 遠處的車隔步更新，一次走兩步
 			continue
-		n.scan -= dt
+		var h: float = n.lag
+		n.lag = 0.0
+		if n.parked > 0.0:
+			quirks.tend(n, h)
+			continue
+		n.scan -= h
 		if n.scan <= 0.0:
 			n.scan = SCAN
 			var around := _around(n, obs)
@@ -656,13 +665,13 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			if quirks:
 				n.want = quirks.speed(n, n.want)
 			_find_near(n, i, obs)
-		n.still = n.still + dt if n.link and n.speed < 0.3 and n.two != 2 else 0.0
+		n.still = n.still + h if n.link and n.speed < 0.3 and n.two != 2 else 0.0
 		if quirks and n.still > HOPELESS and unseen(n.pos, player):
 			npcs.remove_at(i)
 			continue
-		n.ghost = maxf(0.0, n.ghost - dt)
+		n.ghost = maxf(0.0, n.ghost - h)
 		if n.jam and n.speed < 0.3:
-			n.wait += dt
+			n.wait += h
 			if n.wait > STUCK:
 				n.ghost = 3.0
 				n.wait = 0.0
@@ -670,32 +679,32 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			n.wait = 0.0
 		if n.speed < n.want:
 			# 停等後各自反應，形成機車先起步、汽車逐台跟上的波動。
-			n.launch_wait = maxf(0.0, n.launch_wait - dt)
+			n.launch_wait = maxf(0.0, n.launch_wait - h)
 			if n.launch_wait <= 0.0:
-				n.speed = minf(n.want, n.speed + ACCEL * n.accel * (BIKE_ACCEL if n.scooter else 1.0) * dt)
+				n.speed = minf(n.want, n.speed + ACCEL * n.accel * (BIKE_ACCEL if n.scooter else 1.0) * h)
 		else:
-			n.speed = maxf(n.want, n.speed - HARD_BRAKE * dt)
+			n.speed = maxf(n.want, n.speed - HARD_BRAKE * h)
 			if n.speed < 0.1 and n.want < 0.1:
 				n.launch_wait = n.launch_delay * (0.55 if n.scooter else 1.0)
-		if _blocked(n, dt):
+		if _blocked(n, h):
 			if n.crashed:
 				continue
 			n.speed = 0.0
-			n.held += dt
+			n.held += h
 			if n.held > 1.5 + n.id % 5:   # 各等不同的時間，不會兩台一起倒車
 				n.held = 0.0
 				n.back = 1.5
 		elif n.speed > 0.5:
 			n.held = 0.0
 		if n.back > 0.0:
-			n.back -= dt
+			n.back -= h
 			n.speed = 0.0
 			var rear: Vector2 = n.pos - n.dir * (n.half.y + 0.3)
 			if n.s > 0.5 and not n.near.any(func(m): return _touch(rear, n.dir, Vector2(n.half.x, 0.3), m)):
-				n.s -= BACK_V * dt
-		n.s += n.speed * dt
+				n.s -= BACK_V * h
+		n.s += n.speed * h
 		if n.bay and not n.link:
-			_enter_bay(n, n.speed * dt)
+			_enter_bay(n, n.speed * h)
 		if not _advance(n):
 			npcs.remove_at(i)
 			continue
@@ -704,24 +713,24 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		if to_side in [-1, 1] and (n.link or n.len - n.s < SIGNAL_DIST):
 			_signal(n, to_side, 0.8)
 		if not n.link:
-			_serve_stop(n, dt)
-		_pass_bus(n, dt)
-		_wander(n, dt)
+			_serve_stop(n, h)
+		_pass_bus(n, h)
+		_wander(n, h)
 		if quirks:
-			quirks.act(n, dt)
+			quirks.act(n, h)
 		# 機車橫移要靠前進帶動，停著時只能慢慢挪
 		var rate := clampf(n.speed * 0.35, 0.3, 1.5) if n.scooter or _lane[n.lane].alley else SHIFT_SPEED
-		var to := move_toward(n.side, n.side0, rate * dt)
+		var to := move_toward(n.side, n.side0, rate * h)
 		if to != n.side:
 			var beside: Vector2 = n.pos + Vector2(-n.dir.y, n.dir.x) * (to - n.side)
 			if n.near.any(func(m): return _touch(beside, n.dir, n.half, m) and not _touch(n.pos, n.dir, n.half, m)):
 				to = n.side
-		var tilt: float = clampf(atan2(to - n.side, n.speed * dt), -0.08, 0.08) if n.speed > 2.0 else 0.0
-		n.lean = move_toward(n.lean, tilt, 1.5 * dt)
+		var tilt: float = clampf(atan2(to - n.side, n.speed * h), -0.08, 0.08) if n.speed > 2.0 else 0.0
+		n.lean = move_toward(n.lean, tilt, 1.5 * h)
 		n.side = to
-		_react_to_player(n, dt)
+		_react_to_player(n, h)
 		_place(n)
-		_roll_wheels(n, angle_difference(yaw0, atan2(-n.dir.x, -n.dir.y)), n.speed * dt, dt)
+		_roll_wheels(n, angle_difference(yaw0, atan2(-n.dir.x, -n.dir.y)), n.speed * h, h)
 		if _rear_end.is_empty() and n.speed > 1.0 and absf(n.y - py) < LaneMap.LEVEL and is_rear_end(n, player) \
 				and Geom.obb_overlap(n.pos, n.dir, n.half, player.pos, player.dir, player.half):
 			_rear_end = n
@@ -1410,6 +1419,8 @@ func _draw() -> void:
 		MeshUtil.mm_put(k.buf, c, body, n.paint)
 		counts[n.kind] = c + 1
 		var t: int = 1 if n.scooter else 0
+		if _player.has("pos") and n.pos.distance_squared_to(_player.pos) > FAR_TIRES * FAR_TIRES:
+			continue
 		for a in k.axles:   # 與玩家車相同：先繞 y 轉向，再繞輪軸 x 滾動
 			if tire_counts[t] >= _tires[t].mm.instance_count:
 				break
@@ -1434,6 +1445,8 @@ func _draw_lamps() -> void:
 	var count := 0
 	var cap: int = _lamps.mm.instance_count
 	for n in npcs:
+		if n.flash <= 0.0 and n.blink <= 0.0:
+			continue
 		var body := Transform3D(_facing(n), Vector3(n.pos.x, n.y, n.pos.y))
 		var hx: float = n.half.x - 0.2
 		var hy: float = n.half.y + 0.02

@@ -22,6 +22,8 @@ const SHIRTS := [Color(0.9, 0.9, 0.88), Color(0.2, 0.3, 0.55), Color(0.75, 0.25,
 	Color(0.95, 0.75, 0.3), Color(0.15, 0.15, 0.16), Color(0.6, 0.45, 0.7)]
 const PANTS := [Color(0.15, 0.18, 0.28), Color(0.12, 0.12, 0.13), Color(0.55, 0.5, 0.42), Color(0.35, 0.35, 0.38)]
 
+const DRAW_RANGE := 110.0   # 行人多遠內才畫，再遠只剩幾個像素
+var _center := Vector2.ZERO
 var _dirty := false
 var odd := false     # 開啟怪行為：闖紅燈、慢慢走、滑手機、從車陣中穿越（main 開啟，測試預設關）
 var density := 1.0   # 行人比例（自動畫質調整）
@@ -248,6 +250,7 @@ func _maybe_dart(dt: float, me: Dictionary) -> void:
 ## cars：附近車輛的位置，巷弄裡的行人會往路邊讓
 ## me：玩家 {pos, dir, speed, y}，怪行為要抓時機才需要
 func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}) -> void:
+	_center = player_pos
 	if odd and not me.is_empty():
 		_maybe_dart(dt, me)
 	_refresh -= dt
@@ -335,8 +338,10 @@ func _process(_dt: float) -> void:   # 與 Traffic 相同，每幀只上傳一�
 
 
 func _draw() -> void:
-	for i in mini(peds.size(), WALKERS + CROSSERS + THROWN):
-		var n: Dictionary = peds[i]
+	var i := 0
+	for n in peds:
+		if n.pos.distance_squared_to(_center) > DRAW_RANGE * DRAW_RANGE or i >= WALKERS + CROSSERS + THROWN:
+			continue
 		var yaw := atan2(-n.dir.x, -n.dir.y)
 		var fall: float = n.get("fall", 0.0)   # 倒地：繞左右軸往前倒
 		var body := Transform3D((Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -fall)).scaled(Vector3.ONE * n.scale),
@@ -353,10 +358,11 @@ func _draw() -> void:
 			var arm := body * shoulder * Transform3D(Basis(), Vector3(0, -0.22, 0))
 			_put("arm", i * 2 + k, arm, n.shirt)
 			_put("hand", i * 2 + k, arm, n.skin)
+		i += 1
 	for name in _parts:
 		var p: Dictionary = _parts[name]
 		p.mm.buffer = p.buf
-		p.mm.visible_instance_count = mini(peds.size(), WALKERS + CROSSERS + THROWN) * (2 if name in ["arm", "hand", "leg"] else 1)
+		p.mm.visible_instance_count = i * (2 if name in ["arm", "hand", "leg"] else 1)
 
 
 func _put(part: String, i: int, xf: Transform3D, color: Color) -> void:
