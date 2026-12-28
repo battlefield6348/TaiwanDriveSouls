@@ -216,10 +216,9 @@ func _check_overhang(f: Vector2, fwd: Vector2, s: Dictionary, dt: float, out: Ar
 
 
 func _check_lines(p1: Vector2, p2: Vector2, fwd: Vector2, s: Dictionary, out: Array) -> void:
-	for l in map.near("lines", p1, p2, s.pos.y):
-		var i := Geom.polyline_crossing(l.pts, p1, p2)
-		if i < 0:
-			continue
+	for hit in map.line_crossings(p1, p2, s.pos.y):
+		var l: Dictionary = hit[0]
+		var i: int = hit[1]
 		var a: Vector2 = l.pts[i]
 		var b: Vector2 = l.pts[i + 1]
 		match l.style:

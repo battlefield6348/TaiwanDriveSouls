@@ -24,7 +24,7 @@ func _initialize() -> void:
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await main.menu_ready
-	await main.spawn("car")
+	await main.spawn()
 	var v: Vehicle = main.vehicle
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)

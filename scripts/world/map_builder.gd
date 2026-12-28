@@ -26,6 +26,10 @@ const CONCRETE := Color(0.36, 0.36, 0.35)
 const WALK_W := 4.5         # 幹道人行道寬（gen_city.py 的房子離路緣 4.5m）
 const ALLEY_SIDE := 1.6     # 巷弄路邊到房子的寬度（gen_city.py 的房子離路邊 1.5m）
 const MAX_PIECE := 25.0   # 長線段切短，才不會整段落在遠處的塊裡被剔除
+const FLAT := 0          # 地面花樣（UV2.x）：素色
+const NOISE := 1         # 瀝青的深淺雜訊
+const BRICK := 2         # 人行道地磚
+static var _ground_mat: ShaderMaterial
 
 
 static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
@@ -34,11 +38,13 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以用細分過的平面
 	if m.data.has("paving"):   # 市區（外環路以內）是水泥地，以外是草地；河道的地方挖空。地磚只鋪在幹道旁（_curbs）
 		var holes := _river_holes(m.data)
-		_ground(root, g, -0.015, _asphalt_mat(CONCRETE), holes, Geom.to_pts(m.data.paving))
-		_ground(root, g, -0.03, MeshUtil.mat(Landscape.GRASS), holes)
+		_ground(root, g, -0.015, CONCRETE, NOISE, holes, Geom.to_pts(m.data.paving))
+		_ground(root, g, -0.03, Landscape.GRASS, FLAT, holes)
 	else:
 		_plane(root, g, 0.0, _paving_mat())
-	var asphalt := TiledMesh.new()
+	var ground := TiledMesh.new()   # 路面、標線、路緣、人行道：每塊一個網格、一次繪製
+	var solid := TiledMesh.new()    # 立體的頂點色物件：標誌桿架、橋、護欄、山坡
+	var asphalt := ground.layer(ASPHALT, NOISE)
 	for index in m.data.roads.size():
 		if index > 0 and index % 128 == 0:
 			await progress.call("鋪設道路", 2, float(index) / m.data.roads.size())
@@ -57,12 +63,11 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 			var arc := Geom.to_pts(c.pts)
 			for i in arc.size() - 1:
 				MeshUtil.add_ground_tri(asphalt.at(tip), tip, arc[i], arc[i + 1], Y_ROAD + 0.001 + (c.pts[4][2] if c.pts[4].size() > 2 else 0.0))
-	asphalt.commit(root, _asphalt_mat())
 
 	await progress.call("繪製路面標線", 3)
-	var white := TiledMesh.new()
-	var yellow := TiledMesh.new()
-	var red := TiledMesh.new()
+	var white := ground.layer(WHITE)
+	var yellow := ground.layer(YELLOW)
+	var red := ground.layer(RED_PAINT)
 	for index in m.data.paints.size():
 		if index > 0 and index % 256 == 0:
 			await progress.call("繪製路面標線", 3, float(index) / m.data.paints.size() * 0.6)
@@ -77,20 +82,25 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 		if index % 128 == 0:
 			await progress.call("繪製路面標線", 3, 0.6 + 0.4 * index / m.lines.size())
 		_line(white, yellow, m.lines[index], red)
-	white.commit(root, _flat_mat(WHITE))
-	yellow.commit(root, _flat_mat(YELLOW))
-	red.commit(root, _flat_mat(RED_PAINT))
 
 	await progress.call("建置人行道", 4)
-	await _curbs(root, m.data.curbs, progress, m.data.has("paving"))
+	await _curbs(root, m.data.curbs, progress, m.data.has("paving"), ground)
 	await progress.call("配置行道樹與路燈", 5)
 	_props(root, m.data)
 	await progress.call("安裝道路標誌", 6)
 	var signs := preload("res://scripts/world/road_signs.gd").new()   # 建到一半會讓出畫面，要留著參照才不會被釋放
+	signs.frames = solid
+	signs.arrows = ground.layer(Color(0.95, 0.95, 0.95))
+	signs.yellows = ground.layer(YELLOW)
+	signs.shared = true
 	await signs.build(root, m, progress)
 	await progress.call("建置房屋與地景", 6, 0.5)
 	_buildings(root, m.data.buildings)
-	await Landscape.build(root, m.data, progress)
+	await Landscape.build(root, m.data, progress, solid)
+	ground.commit(root, ground_mat())
+	var mat := MeshUtil.vertex_color_mat()
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	solid.commit(root, mat, true)
 
 
 static func _plane(root: Node3D, area: Array, y: float, mat: Material) -> void:
@@ -131,8 +141,10 @@ static func _river_holes(data: Dictionary) -> Dictionary:
 
 
 ## 細分成方格的地面（霧是逐頂點計算，不能用一整塊大平面），扣掉 holes；給了 within 就只鋪這個範圍內
-static func _ground(root: Node3D, area: Array, y: float, mat: Material, holes: Dictionary, within := PackedVector2Array()) -> void:
+static func _ground(root: Node3D, area: Array, y: float, color: Color, pattern: int, holes: Dictionary, within := PackedVector2Array()) -> void:
 	var st := _tool()
+	st.set_color(color)
+	st.set_uv2(Vector2(pattern, 0))
 	for i in range(floori(area[0] / GROUND_CELL), ceili(area[2] / GROUND_CELL)):
 		for j in range(floori(area[1] / GROUND_CELL), ceili(area[3] / GROUND_CELL)):
 			var o := Vector2(i, j) * GROUND_CELL
@@ -147,9 +159,26 @@ static func _ground(root: Node3D, area: Array, y: float, mat: Material, holes: D
 				_polygon(st, p, y)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = mat
+	mi.material_override = ground_mat()
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
+
+
+## 地面共用的材質：頂點色＋花樣（UV2.x：FLAT、NOISE、BRICK），花樣用世界座標算，接縫看不出來
+static func ground_mat() -> ShaderMaterial:
+	if _ground_mat:
+		return _ground_mat
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.05
+	var img := noise.get_seamless_image(128, 128)
+	img.convert(Image.FORMAT_L8)
+	img.generate_mipmaps()
+	var shader := Shader.new()
+	shader.code = GROUND
+	_ground_mat = ShaderMaterial.new()
+	_ground_mat.shader = shader
+	_ground_mat.set_shader_parameter("noise", ImageTexture.create_from_image(img))
+	return _ground_mat
 
 
 static func _paving_mat() -> StandardMaterial3D:
@@ -172,33 +201,12 @@ static func _paving_mat() -> StandardMaterial3D:
 	return mat
 
 
-## 瀝青：灰階雜訊調出輕微深淺，世界座標貼圖，接縫看不出來
-static func _asphalt_mat(color := ASPHALT) -> StandardMaterial3D:
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.05
-	var img := noise.get_seamless_image(128, 128)
-	img.convert(Image.FORMAT_RGB8)
-	for y in img.get_height():
-		for x in img.get_width():
-			var k := lerpf(0.85, 1.12, img.get_pixel(x, y).r)
-			img.set_pixel(x, y, color * k)
-	img.generate_mipmaps()
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = ImageTexture.create_from_image(img)
-	mat.uv1_triplanar = true
-	mat.uv1_world_triplanar = true
-	mat.uv1_scale = Vector3.ONE * 0.12
-	mat.roughness = 0.95
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return mat
-
-
 ## 路緣：人行道在行進方向右側，路緣石往右側蓋。人行道與分隔島不擋車，壓過去只會顛一下（main.gd）
-static func _curbs(root: Node3D, curbs: Array, progress: Callable, pave: bool) -> void:
-	var tiles := TiledMesh.new()
+static func _curbs(root: Node3D, curbs: Array, progress: Callable, pave: bool, ground: TiledMesh) -> void:
+	var tiles := ground.layer(CURB)
 	var walls := PackedVector3Array()
-	var asphalt := TiledMesh.new()
-	var bricks := TiledMesh.new()
+	var asphalt := ground.layer(ASPHALT, NOISE)
+	var bricks := ground.layer(Color.WHITE, BRICK)
 	for index in curbs.size():
 		if index > 0 and index % 128 == 0:
 			await progress.call("建置人行道", 4, float(index) / curbs.size())
@@ -228,11 +236,6 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable, pave: bool) -
 			var b := Vector3(inner[i + 1].x, 0, inner[i + 1].y)
 			var n := Vector3(outer[i].x - inner[i].x, 0, outer[i].y - inner[i].y).normalized() * -1
 			MeshUtil.add_quad(tiles.at(inner[i]), a, b, b + Vector3.UP * CURB_H, a + Vector3.UP * CURB_H, n)
-	tiles.commit(root, _flat_mat(CURB))
-	asphalt.commit(root, _asphalt_mat())
-	var brick := _paving_mat()
-	brick.cull_mode = BaseMaterial3D.CULL_DISABLED
-	bricks.commit(root, brick)
 	Landscape.add_walls(root, walls)
 
 
@@ -316,14 +319,18 @@ static func _multimesh(root: Node3D, chunks: Dictionary, mesh: Mesh) -> void:
 		root.add_child(mi)
 
 
-## 由基本形狀組成一個多材質網格：[[PrimitiveMesh, 位置, 顏色], ...]
-static func _compose(parts: Array) -> ArrayMesh:
-	var mesh := ArrayMesh.new()
+## 由基本形狀組成一個頂點色網格：[[PrimitiveMesh, 位置, 顏色], ...]；只有一面，每區塊一次繪製
+static func _compose(parts: Array, st := _tool()) -> ArrayMesh:
 	for part in parts:
-		var st := _tool()
-		st.append_from(part[0], 0, Transform3D(Basis(), part[1]))
-		st.commit(mesh)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, MeshUtil.mat(part[2]))
+		var arr: Array = (part[0] as PrimitiveMesh).get_mesh_arrays()
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var normals: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		st.set_color(part[2])
+		for i in arr[Mesh.ARRAY_INDEX]:
+			st.set_normal(normals[i])
+			st.add_vertex(verts[i] + part[1])
+	var mesh := st.commit()
+	mesh.surface_set_material(0, MeshUtil.vertex_color_mat())
 	return mesh
 
 
@@ -339,14 +346,10 @@ static func _tree_mesh() -> ArrayMesh:
 	crown.height = 2.1
 	crown.radial_segments = 6
 	crown.rings = 2
-	var mesh := _compose([[trunk, Vector3(0, 1.3, 0), Color("594132")]])
-	# 三簇樹葉合併成同一個表面，保留每區塊一次繪製樹冠。
-	var leaves := _tool()
-	for center in [Vector3(-0.56, 3.32, 0.12), Vector3(0.6, 3.55, -0.24), Vector3(0.05, 4.32, 0.18)]:
-		leaves.append_from(crown, 0, Transform3D(Basis(), center))
-	leaves.commit(mesh)
-	mesh.surface_set_material(1, MeshUtil.mat(Color("417950")))
-	return mesh
+	var parts := [[trunk, Vector3(0, 1.3, 0), Color("594132")]]
+	for center in [Vector3(-0.56, 3.32, 0.12), Vector3(0.6, 3.55, -0.24), Vector3(0.05, 4.32, 0.18)]:   # 三簇樹葉
+		parts.append([crown, center, Color("417950")])
+	return _compose(parts)
 
 
 ## 台灣常見單臂路燈：灰色燈桿、燈臂伸向車道（區域 +x）
@@ -505,6 +508,46 @@ static func _piece(tiles: TiledMesh, a: Vector2, b: Vector2, ya := 0.0, yb := 0.
 	var q := [a + side, a - side, b - side, b + side]
 	MeshUtil.add_slope_quad(tiles.at(a), Vector3(q[0].x, ya + Y_LINE, q[0].y), Vector3(q[1].x, ya + Y_LINE, q[1].y),
 		Vector3(q[2].x, yb + Y_LINE, q[2].y), Vector3(q[3].x, yb + Y_LINE, q[3].y))
+
+
+## 地面：頂點色就是材質顏色（相容渲染器不換算）。NOISE 照原本瀝青貼圖的深淺（乘 0.85～1.12）；
+## BRICK 照原本 128px 貼圖每 2.4m 重複：磚 32×16px、灰縫 1px、隔行錯開半塊，遠處灰縫淡成平均色才不會閃
+const GROUND := """
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+varying vec3 world;
+varying flat float pattern;
+
+void vertex() {
+	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	pattern = UV2.x;
+}
+
+void fragment() {
+	vec3 c = COLOR.rgb;
+	if (pattern > 1.5) {
+		vec2 p = world.xz / 2.4 * 128.0;
+		float row = floor(p.y / 16.0);
+		float x = p.x + mod(row, 2.0) * 16.0;
+		float col = floor(x / 32.0);
+		vec2 f = vec2(mod(x, 32.0), mod(p.y, 16.0));
+		vec2 px = max(fwidth(p), vec2(0.0001));
+		float tint = sin(row * 17.0 + mod(col, 4.0) * 11.0) * 0.045;
+		vec3 side = vec3(0.4, 0.38, 0.35);
+		vec3 brick = side + (vec3(1.0) - side) * tint;
+		vec2 edge = clamp((f - vec2(31.0, 15.0)) / px + 0.5, 0.0, 1.0);
+		float mortar = max(edge.x, edge.y);
+		vec3 srgb = mix(brick, vec3(0.322, 0.31, 0.29), mortar);
+		srgb = mix(srgb, mix(side, vec3(0.322, 0.31, 0.29), 0.09), clamp(max(px.x, px.y) / 3.0 - 0.3, 0.0, 1.0));
+		c = srgb;
+	} else if (pattern > 0.5) {
+		c *= mix(0.85, 1.12, texture(noise, world.xz * 0.12).r);
+	}
+	ALBEDO = c;
+	ROUGHNESS = 0.95;
+}
+"""
 
 
 ## 建物：牆面＋屋頂合併成一個網格，牆面同時做成一個碰撞形狀

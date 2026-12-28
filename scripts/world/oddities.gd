@@ -350,7 +350,7 @@ func _draw() -> void:
 		var n: int = counts.get(kind, 0)
 		if n > 0:
 			_mm[kind].mm.buffer = _mm[kind].buf
-		_mm[kind].mm.visible_instance_count = n
+		MeshUtil.mm_count(_mm[kind].mm, n)
 
 
 ## 重播用，格式同 Traffic.snapshot
@@ -363,5 +363,5 @@ func show_snapshot(snap: Array) -> void:
 	var i := 0
 	for m in _mm.values():
 		m.mm.buffer = snap[i][1]
-		m.mm.visible_instance_count = snap[i][0]
+		MeshUtil.mm_count(m.mm, snap[i][0])
 		i += 1

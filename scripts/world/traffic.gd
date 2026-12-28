@@ -47,7 +47,7 @@ const SCAN := 0.15         # 每台車每 0.15 秒重新判斷一次目標車速
 const CELL := 50.0         # 找附近障礙用的方格；開得快、煞車距離超過一格的車改查全部
 const CELL_V := 17.0
 const FAR_SIM := 70.0      # 離玩家這麼遠的車隔步更新，省一半計算
-const FAR_TIRES := 90.0    # 這麼遠就不畫輪胎
+const NEAR := 45.0         # 比這遠的車換成簡化模型、不投影子（影子只畫到 50m）、輪胎烘在車上不另外畫
 const GIVE_WAY := 20.0     # 路口出口塞住時，在停止線前最多等幾秒
 const HOPELESS := 40.0     # 停在路口裡這麼久、玩家又看不到，就收掉重補，免得整個路口卡死
 const STUCK := 8.0         # 在路口內互相禮讓超過這麼久就先走（碰到了還是會停）
@@ -98,7 +98,8 @@ var _nearby_scooter: Array = []   # 其中機車可以走的
 var _refresh := 0.0
 var _range := RANGE
 var _limit := CITY         # 目前的車數上限
-var _kinds: Array = []     # 車型：{mm, buf, half, scooter, name}
+var _kinds: Array = []     # 車型：{mm, buf, half, scooter, name, far: {mm, buf} 或 null}
+var _fars: Array = []      # 各車型遠處用的 {mm, buf}
 var _next_id := 0
 var _by_slot := {}         # "路段方向:車道序" -> 車道索引，換道找隔壁車道用
 var _player := {}          # 本幀玩家 {pos, dir, half, speed}
@@ -198,18 +199,18 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 		for area in 2:
 			for k in CAR_MODELS[model][area]:
 				_car_pick[area].append(_kinds.size())
-		_add_kind(mesh, Vector2(size.x / 2, size.z / 2), MAX_CARS, false)
+		_add_kind(mesh, Vector2(size.x / 2, size.z / 2), MAX_CARS, false, VehicleVisuals.bake_car_far(scene))
 		_kinds[-1].axles = VehicleVisuals.car_axles(scene)
 		_kinds[-1].name = MODEL_NAMES[model]
 		_kinds[-1].paints = [TAXI] if model == "taxi" else PAINTS
 	for c in SCOOTERS:
 		_scooter_kinds.append(_kinds.size())
-		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
+		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true, VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, false, true))
 		_kinds[-1].name = "機車"
 		_kinds[-1].axles = VehicleVisuals.SCOOTER_AXLES
 		_kinds[-1].bare = _kinds.size()   # 倒地後換成沒有人的車，人交給 Crowd
 		_kinds[-1].rider = [c[1], c[2]]
-		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true)
+		_add_kind(VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false), Vector2(0.35, 0.9), MAX_SCOOTERS, true, VehicleVisuals.bake_scooter(c[0], c[1], c[2], false, true, false, true))
 		_kinds[-1].name = "機車"
 		_kinds[-1].axles = VehicleVisuals.SCOOTER_AXLES
 	_bus_kind = _kinds.size()
@@ -336,10 +337,15 @@ func _habits(n: Dictionary, rural: bool) -> void:
 		n.runs_red = false
 
 
-func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool) -> void:
+## far：遠處用的簡化模型（含不轉的輪子）；公車沒有，遠近都用同一個
+func _add_kind(mesh: Mesh, half: Vector2, count: int, scooter: bool, far: Mesh = null) -> void:
 	var buf := PackedFloat32Array()
 	buf.resize(count * (12 if scooter else 16))   # 汽車多存每台的烤漆顏色
-	_kinds.append({"mm": MeshUtil.multimesh(self, mesh, count, not scooter), "buf": buf, "half": half, "scooter": scooter})
+	var kind := {"mm": MeshUtil.multimesh(self, mesh, count, not scooter), "buf": buf, "half": half, "scooter": scooter, "far": null}
+	if far:
+		kind.far = {"mm": MeshUtil.multimesh(self, far, count, not scooter, false), "buf": buf.duplicate()}
+		_fars.append(kind.far)
+	_kinds.append(kind)
 
 
 ## 一條車道到了終點能接哪些車道。每個去向只接一條：左轉接最左道、右轉接最右道、直行接同位置；
@@ -1408,19 +1414,23 @@ func _draw() -> void:
 	var counts := []
 	counts.resize(_kinds.size())
 	counts.fill(0)
+	var far_counts := counts.duplicate()
 	var tire_counts := [0, 0]
 	for n in npcs:
 		var k: Dictionary = _kinds[n.kind]
-		var c: int = counts[n.kind]
+		var far: bool = k.far != null and _player.has("pos") and n.pos.distance_squared_to(_player.pos) > NEAR * NEAR
+		var c: int = far_counts[n.kind] if far else counts[n.kind]
 		if c >= k.mm.instance_count:
 			continue
 		var basis := _facing(n) * Basis(Vector3.BACK, n.roll * n.get("tip", 1.0))   # 倒地時繞車身縱軸翻倒
 		var body := Transform3D(basis, Vector3(n.pos.x, n.y + 0.35 * sin(n.roll), n.pos.y))
+		if far:
+			MeshUtil.mm_put(k.far.buf, c, body, n.paint)
+			far_counts[n.kind] = c + 1
+			continue
 		MeshUtil.mm_put(k.buf, c, body, n.paint)
 		counts[n.kind] = c + 1
 		var t: int = 1 if n.scooter else 0
-		if _player.has("pos") and n.pos.distance_squared_to(_player.pos) > FAR_TIRES * FAR_TIRES:
-			continue
 		for a in k.axles:   # 與玩家車相同：先繞 y 轉向，再繞輪軸 x 滾動
 			if tire_counts[t] >= _tires[t].mm.instance_count:
 				break
@@ -1429,10 +1439,13 @@ func _draw() -> void:
 			tire_counts[t] += 1
 	for i in _kinds.size():
 		_kinds[i].mm.buffer = _kinds[i].buf
-		_kinds[i].mm.visible_instance_count = counts[i]
+		MeshUtil.mm_count(_kinds[i].mm, counts[i])
+		if _kinds[i].far:
+			_kinds[i].far.mm.buffer = _kinds[i].far.buf
+			MeshUtil.mm_count(_kinds[i].far.mm, far_counts[i])
 	for t in 2:
 		_tires[t].mm.buffer = _tires[t].buf
-		_tires[t].mm.visible_instance_count = tire_counts[t]
+		MeshUtil.mm_count(_tires[t].mm, tire_counts[t])
 	_draw_lamps()
 
 
@@ -1463,7 +1476,7 @@ func _draw_lamps() -> void:
 						MeshUtil.mm_put(_lamps.buf, count, body * Transform3D(Basis.from_scale(Vector3(0.14, 0.12, 0.05)), Vector3(dx * (n.half.x - 0.05), y, z)), AMBER)
 						count += 1
 	_lamps.mm.buffer = _lamps.buf
-	_lamps.mm.visible_instance_count = count
+	MeshUtil.mm_count(_lamps.mm, count)
 
 
 ## 玩家車身（中心、車頭方向、半寬半長）撞到的 NPC 車，沒有回傳空字典
@@ -1559,12 +1572,15 @@ func positions() -> PackedVector2Array:
 	return out
 
 
+## 只存畫得到的那幾台，省記憶體（重播存 5 秒、每秒 30 份）
 func snapshot() -> Array:
-	return (_kinds + _tires + [_lamps]).map(func(k): return [k.mm.visible_instance_count, k.buf.duplicate()])
+	return (_kinds + _fars + _tires + [_lamps]).map(func(k): return [k.mm.visible_instance_count, k.buf.slice(0, k.mm.visible_instance_count * (k.buf.size() / k.mm.instance_count))])
 
 
 func show_snapshot(snap: Array) -> void:
-	var all: Array = _kinds + _tires + [_lamps]
+	var all: Array = _kinds + _fars + _tires + [_lamps]
 	for i in mini(all.size(), snap.size()):
-		all[i].mm.buffer = snap[i][1]
-		all[i].mm.visible_instance_count = snap[i][0]
+		var buf: PackedFloat32Array = snap[i][1].duplicate()
+		buf.resize(all[i].buf.size())
+		all[i].mm.buffer = buf
+		MeshUtil.mm_count(all[i].mm, snap[i][0])

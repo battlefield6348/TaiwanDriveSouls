@@ -20,13 +20,20 @@ var clock := 0.0
 var override_clock = null    # 重播時為錄下的時鐘
 var _sig := {}               # 路口 id -> {cycle, offset, total}
 var _groups := {}            # 群組 "J1:A" -> [路口 id, "A"]
-var _lamps := {}             # 群組 -> {R/Y/G: material}
-var _split := {}             # 有左轉時相的燈頭：直行群組 -> {left, R/Y/G/L: material}
+var _lamps := {}             # 群組 -> {R/Y/G: 燈槽}
+var _split := {}             # 有左轉時相的燈頭：直行群組 -> {left, R/Y/G/L: 燈槽}
 var _shown := {}             # 群組 -> 目前顯示的燈號
 var _signs: SurfaceTool       # 目前這一塊的標誌牌：燈桿與懸臂上（頂點色）
-var _tiles := {}             # Vector2i -> [燈桿, 標誌牌] 的 SurfaceTool；分塊才能剔除看不到的路口
+var _tiles := {}             # Vector2i -> [燈桿, 標誌牌, 燈面] 的 SurfaceTool；分塊才能剔除看不到的路口
+var _lamp_st: SurfaceTool     # 目前這一塊的燈面
+## 燈面全部合併成每塊一個網格；每顆燈記一個「燈槽」（UV2.x），亮或暗寫在 _state 貼圖的對應像素，換燈號只要更新貼圖
+var _slots := 0
+var _state_img: Image
+var _state_tex: ImageTexture
+var _state_dirty := false
+var _lamp_mat: ShaderMaterial
 var _counters: Array = []    # 倒數計時顯示器：{label, group, ped}
-var _ped := {}               # 行人號誌群組 -> {R: material, G: material, st: {R/G: SurfaceTool}}
+var _ped := {}               # 行人號誌群組 -> {R: 燈槽, G: 燈槽}
 var _ped_shown := {}
 const SLICES := 6            # 號誌分幾份輪流更新
 var _order: Array = []       # [行人群組, 左轉時相群組, 車用群組]
@@ -46,7 +53,24 @@ var _parts := {}             # 目前這支燈桿用到的頂點範圍
 var _first_node := 0
 var _mesh_of := {}           # SurfaceTool -> 合併後的 MeshInstance3D
 var _fallen: Array = []      # 倒下的桿子：{pivot, axis, t0, lamps: [[MeshInstance3D, 亮的材質]], labels}
-var _flash := {}             # 閃光號誌燈色 "Y"／"R" -> material（所有閃光號誌同步閃）
+var _flash := {}             # 閃光號誌燈色 "Y"／"R" -> 燈槽（所有閃光號誌同步閃）
+const SLOT_W := 256
+const LAMP := """
+shader_type spatial;
+uniform sampler2D state : filter_nearest;
+varying flat float slot;
+
+void vertex() {
+	slot = UV2.x;
+}
+
+void fragment() {
+	bool on = texelFetch(state, ivec2(int(mod(slot, 256.0)), int(slot / 256.0)), 0).r > 0.5;
+	ALBEDO = on ? COLOR.rgb : COLOR.rgb * 0.1;
+	EMISSION = on ? COLOR.rgb * 2.5 : vec3(0.0);
+	ROUGHNESS = 1.0;
+}
+"""
 
 
 ## crosswalks：行人穿越道 {a, b, walk}，兩端各立一支行人號誌；flashers：無號誌路口的閃光號誌 {pole, yaw, color}
@@ -83,28 +107,30 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 			_add_ped_head(_tile(b.x, b.y), x.walk, b, a)
 	for f in flashers:
 		_add_flasher(_tile(f.pole[0], f.pole[1]), f)
-	for group in _ped:
-		for c in ["R", "G"]:
-			var figure := MeshInstance3D.new()
-			figure.mesh = _ped[group].st[c].commit()
-			figure.material_override = _ped[group][c]
-			figure.visibility_range_end = LABEL_RANGE
-			figure.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(figure)
-			_mesh_of[_ped[group].st[c]] = figure
+	_state_img = Image.create(SLOT_W, maxi(1, ceili(_slots / float(SLOT_W))), false, Image.FORMAT_R8)
+	_state_tex = ImageTexture.create_from_image(_state_img)
+	_lamp_mat = ShaderMaterial.new()
+	_lamp_mat.shader = Shader.new()
+	_lamp_mat.shader.code = LAMP
+	_lamp_mat.set_shader_parameter("state", _state_tex)
 	var pole_mat := MeshUtil.mat(POLE)
 	var sign_mat := MeshUtil.vertex_color_mat()
-	for pair in _tiles.values():
+	for tools in _tiles.values():
 		if progress.is_valid():
 			await progress.call("設定交通號誌", 7, 0.9)
-		for k in 2:
+		for k in 3:
+			if k == 2 and _used.get(tools[k], 0) == 0:   # 這一塊沒有燈面
+				continue
 			var mi := MeshInstance3D.new()
-			mi.mesh = pair[k].commit()
-			mi.material_override = [pole_mat, sign_mat][k]
-			if k == 1:
+			mi.mesh = tools[k].commit()
+			mi.material_override = [pole_mat, sign_mat, _lamp_mat][k]
+			if k > 0:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if k == 2:
+				mi.visibility_range_end = LAMP_RANGE
+				mi.layers = Vehicle.DETAIL_LAYER
 			add_child(mi)
-			_mesh_of[pair[k]] = mi
+			_mesh_of[tools[k]] = mi
 	set_process(true)
 
 
@@ -112,11 +138,58 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 func _tile(x: float, z: float) -> SurfaceTool:
 	var key := Vector2i((Vector2(x, z) / TiledMesh.TILE).floor())
 	if not _tiles.has(key):
-		_tiles[key] = [SurfaceTool.new(), SurfaceTool.new()]
+		_tiles[key] = [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
 		for st in _tiles[key]:
 			st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_signs = _tiles[key][1]
+	_lamp_st = _tiles[key][2]
 	return _tiles[key][0]
+
+
+## 新的一顆燈（一個燈槽），一開始是暗的
+func _new_slot() -> int:
+	_slots += 1
+	return _slots - 1
+
+
+func _set_lamp(slot: int, on: bool) -> void:
+	var v := 1.0 if on else 0.0
+	var at := Vector2i(slot % SLOT_W, slot / SLOT_W)
+	if _state_img.get_pixelv(at).r != v:
+		_state_img.set_pixelv(at, Color(v, 0, 0))
+		_state_dirty = true
+
+
+## 把燈面的三角形加進這一塊的燈面網格：points 每三個一個三角形，正面朝 normal
+func _lamp_tris(points: PackedVector3Array, normal: Vector3, slot: int, color: Color) -> void:
+	_use(_lamp_st, points.size())
+	_lamp_st.set_color(color)
+	_lamp_st.set_uv2(Vector2(slot, 0))
+	_lamp_st.set_normal(normal)
+	for p in points:
+		_lamp_st.add_vertex(p)
+
+
+## 圓形燈面：中心 c、半徑 r、正面朝 basis 的 +Z
+func _lens(c: Vector3, basis: Basis, slot: int, color: Color) -> void:
+	var pts := PackedVector3Array()
+	var n := 16
+	for i in n:
+		pts.append(c)
+		for j in [i, i + 1]:
+			var a: float = TAU * j / n
+			pts.append(c + basis * Vector3(sin(a) * 0.3, cos(a) * 0.3, 0))
+	_lamp_tris(pts, basis.z, slot, color)
+
+
+## 正面朝 xf 的 +Z 的小方片（LED 點、行人號誌的小人），中心 p、大小 size（區域座標）
+static func _chip(pts: PackedVector3Array, xf: Transform3D, p: Vector2, size: Vector2) -> void:
+	var h := size / 2
+	var a := xf * Vector3(p.x - h.x, p.y - h.y, 0)
+	var b := xf * Vector3(p.x + h.x, p.y - h.y, 0)
+	var c := xf * Vector3(p.x + h.x, p.y + h.y, 0)
+	var d := xf * Vector3(p.x - h.x, p.y + h.y, 0)
+	pts.append_array([a, c, b, a, d, c])
 
 
 func _box(st: SurfaceTool, size: Vector3, xf: Transform3D) -> void:
@@ -176,7 +249,7 @@ func break_pole(i: int, dir: Vector2) -> void:
 		var arr := src.mesh.surface_get_arrays(0)
 		var part := []
 		part.resize(Mesh.ARRAY_MAX)
-		for k in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR]:
+		for k in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV2]:
 			if arr[k] != null:
 				part[k] = arr[k].slice(from, to)
 		for v in to - from:
@@ -190,7 +263,7 @@ func break_pole(i: int, dir: Vector2) -> void:
 		mi.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part)
 		mi.material_override = src.material_override
 		pivot.add_child(mi)
-		if _ped.values().any(func(g): return st in g.st.values()):
+		if mi.material_override == _lamp_mat:   # 倒下的燈面熄滅
 			lamps.append([mi, mi.material_override])
 	for n in p.nodes:
 		n.reparent(pivot)
@@ -297,14 +370,14 @@ func _update(part: int) -> void:
 	if part == 0:
 		var blink := fposmod(now(), 1.1) < 0.55   # 每分鐘約 55 次（§211-1：50–60 次）
 		for c in _flash:
-			MeshUtil.set_lamp(_flash[c], blink)
+			_set_lamp(_flash[c], blink)
 	for i in range(part, _order[1].size(), SLICES):
 		var g: String = _order[1][i]
 		var on := split_lit(state(g), state(_split[g].left))
 		if _shown.get(_split[g].left) != on:
 			_shown[_split[g].left] = on
 			for c in ["R", "Y", "G", "L"]:
-				MeshUtil.set_lamp(_split[g][c], c in on)
+				_set_lamp(_split[g][c], c in on)
 	for i in range(part, _order[2].size(), SLICES):
 		var g: String = _order[2][i]
 		var lit := state(g)
@@ -312,8 +385,11 @@ func _update(part: int) -> void:
 			continue
 		_shown[g] = lit
 		for c in _lamps[g]:
-			MeshUtil.set_lamp(_lamps[g][c], c == lit)
+			_set_lamp(_lamps[g][c], c == lit)
 	_update_counters(part)
+	if _state_dirty:
+		_state_dirty = false
+		_state_tex.update(_state_img)
 
 
 ## 有左轉時相的燈頭亮哪些燈（L：左轉箭頭，G：其他箭頭）。直行箭頭亮時不亮紅圓燈，紅圓燈只搭配左轉箭頭
@@ -329,13 +405,13 @@ func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 	if not _lamps.has(group):
 		_lamps[group] = {}
 		for c in COLORS:
-			_lamps[group][c] = MeshUtil.lamp_mat(COLORS[c])
+			_lamps[group][c] = _new_slot()
 	var mats: Dictionary = _lamps[group]
 	if h.has("left"):
 		if not _split.has(group):
-			_split[group] = {"left": h.left, "L": MeshUtil.lamp_mat(COLORS.G)}
+			_split[group] = {"left": h.left, "L": _new_slot()}
 			for c in COLORS:
-				_split[group][c] = MeshUtil.lamp_mat(COLORS[c])
+				_split[group][c] = _new_slot()
 		mats = _split[group]
 	_begin_pole()
 	var basis := Basis(Vector3.UP, h.yaw)
@@ -359,7 +435,7 @@ func _add_head(st: SurfaceTool, h: Dictionary, opposed: bool) -> void:
 		if turn >= 0:
 			_led_arrow(at, turn, mats.L if turn == 0 and h.has("left") else mats.G)
 		else:
-			MeshUtil.lens(self, 0.3, 0.04, at * Vector3(0, 0, 0.23), basis, mats[lamps[i]]).visibility_range_end = LAMP_RANGE
+			_lens(at * Vector3(0, 0, 0.23), basis, mats[lamps[i]], COLORS[lamps[i].to_upper()])
 	_add_counter(h.group, Transform3D(basis, head + basis * Vector3(left - 0.72, 5.6, 0)), 0.8, false)
 	_end_pole(pole, 0.3)
 
@@ -408,41 +484,30 @@ func _lamp_cell(xf: Transform3D) -> void:
 
 
 ## LED 箭頭燈：turn 0 左、1 直、2 右
-func _led_arrow(xf: Transform3D, turn: int, m: Material) -> void:
-	if _arrow_mesh == null:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var dots := []
-		for row in 7:
-			for x in [-0.024, 0.024]:
-				dots.append(Vector2(x, -0.22 + row * 0.048))
-		for i in 6:
-			for side in [-1, 1]:
-				for y in [0.0, -0.06]:
-					dots.append(Vector2(side * i * 0.038, 0.23 + y - i * 0.038))
-		for p: Vector2 in dots:
-			MeshUtil.add_box(st, Vector3(0.044, 0.044, 0.01), Transform3D(Basis(), Vector3(p.x, p.y, 0)))
-		_arrow_mesh = st.commit()
-	var mi := MeshInstance3D.new()
-	mi.mesh = _arrow_mesh
-	mi.material_override = m
-	mi.transform = xf.translated_local(Vector3(0, 0, 0.23)) * Transform3D(Basis(Vector3.BACK, [PI / 2, 0.0, -PI / 2][turn]), Vector3.ZERO)
-	mi.visibility_range_end = LAMP_RANGE
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+func _led_arrow(xf: Transform3D, turn: int, slot: int) -> void:
+	var at := xf.translated_local(Vector3(0, 0, 0.23)) * Transform3D(Basis(Vector3.BACK, [PI / 2, 0.0, -PI / 2][turn]), Vector3.ZERO)
+	var pts := PackedVector3Array()
+	for row in 7:
+		for x in [-0.024, 0.024]:
+			_chip(pts, at, Vector2(x, -0.22 + row * 0.048), Vector2(0.044, 0.044))
+	for i in 6:
+		for side in [-1, 1]:
+			for y in [0.0, -0.06]:
+				_chip(pts, at, Vector2(side * i * 0.038, 0.23 + y - i * 0.038), Vector2(0.044, 0.044))
+	_lamp_tris(pts, at.basis.z, slot, COLORS.G)
 
 
 ## 特種閃光號誌（§211-1 閃黃、§211-2 閃紅）：單一圓形燈頭，立在路口對面右側，正面朝來車
 func _add_flasher(st: SurfaceTool, f: Dictionary) -> void:
 	var c: String = f.color
 	if not _flash.has(c):
-		_flash[c] = MeshUtil.lamp_mat(COLORS[c])
+		_flash[c] = _new_slot()
 	_begin_pole()
 	var basis := Basis(Vector3.UP, f.yaw)
 	var pole := Vector3(f.pole[0], 0, f.pole[1])
 	_box(st, Vector3(0.2, 4.6, 0.2), Transform3D(basis, pole + Vector3(0, 2.3, 0)))
 	_lamp_cell(Transform3D(basis, pole + basis * Vector3(0, 4.3, 0.28)))
-	MeshUtil.lens(self, 0.3, 0.04, pole + basis * Vector3(0, 4.3, 0.51), basis, _flash[c]).visibility_range_end = LAMP_RANGE
+	_lens(pole + basis * Vector3(0, 4.3, 0.51), basis, _flash[c], COLORS[c])
 	_end_pole(pole, 0.2)
 
 
@@ -568,6 +633,8 @@ func _label(text: String, xf: Transform3D, height: float, color: Color) -> void:
 	label.double_sided = false
 	label.transform = xf
 	label.visibility_range_end = LABEL_RANGE
+	label.layers = Vehicle.DETAIL_LAYER
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(label)
 
 
@@ -584,6 +651,8 @@ func _add_counter(group: String, xf: Transform3D, size: float, ped: bool) -> voi
 	label.shaded = false
 	label.transform = xf.translated_local(Vector3(0, 0, 0.17))
 	label.visibility_range_end = LABEL_RANGE
+	label.layers = Vehicle.DETAIL_LAYER
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(label)
 	_counters.append({"label": label, "group": group, "ped": ped})
 
@@ -615,11 +684,7 @@ func _update_counters(part: int) -> void:
 ## 上方小紅人（站立）、下方小綠人（行走），綠燈最後 5 秒小綠人閃爍。
 func _add_ped_head(st: SurfaceTool, group: String, at: Vector2, to: Vector2) -> void:
 	if not _ped.has(group):
-		var tools := {}
-		for c in ["R", "G"]:
-			tools[c] = SurfaceTool.new()
-			tools[c].begin(Mesh.PRIMITIVE_TRIANGLES)
-		_ped[group] = {"R": MeshUtil.lamp_mat(COLORS.R), "G": MeshUtil.lamp_mat(COLORS.G), "st": tools}
+		_ped[group] = {"R": _new_slot(), "G": _new_slot()}
 	_begin_pole()
 	var dir := at.direction_to(to)
 	var base := at - dir * 0.4   # 稍微退到穿越道外
@@ -629,21 +694,24 @@ func _add_ped_head(st: SurfaceTool, group: String, at: Vector2, to: Vector2) -> 
 	var head := Transform3D(basis, pole + Vector3(0, 2.55, 0) + basis.z * 0.12)
 	_box_on(_signs, HOUSING, Vector3(0.46, 0.89, 0.22), head)
 	_box_on(_signs, LAMP_BLACK, Vector3(0.38, 0.81, 0.22), head.translated_local(Vector3(0, 0, 0.005)))
-	_figure(_ped[group].st.R, head.translated_local(Vector3(0, 0.2, 0.12)), false)
-	_figure(_ped[group].st.G, head.translated_local(Vector3(0, -0.2, 0.12)), true)
+	_figure(head.translated_local(Vector3(0, 0.2, 0.12)), false, _ped[group].R, COLORS.R)
+	_figure(head.translated_local(Vector3(0, -0.2, 0.12)), true, _ped[group].G, COLORS.G)
 	_add_counter(group, head.translated_local(Vector3(0, -0.62, 0)), 0.3, true)
 	_end_pole(pole, 0.12)
 
 
 ## 小人圖案（頭、身體、雙腿；行走時雙腿張開）
-func _figure(st: SurfaceTool, xf: Transform3D, walking: bool) -> void:
-	_box(st, Vector3(0.07, 0.07, 0.02), xf.translated_local(Vector3(0, 0.13, 0)))
-	_box(st, Vector3(0.08, 0.13, 0.02), xf.translated_local(Vector3(0, 0.03, 0)))
+func _figure(xf: Transform3D, walking: bool, slot: int, color: Color) -> void:
+	var face := xf.translated_local(Vector3(0, 0, 0.011))
+	var pts := PackedVector3Array()
+	_chip(pts, face, Vector2(0, 0.13), Vector2(0.07, 0.07))
+	_chip(pts, face, Vector2(0, 0.03), Vector2(0.08, 0.13))
 	for side in [-1, 1]:
-		var leg := xf.translated_local(Vector3(side * (0.04 if walking else 0.022), -0.09, 0))
+		var leg := face.translated_local(Vector3(side * (0.04 if walking else 0.022), -0.09, 0))
 		if walking:
 			leg = leg.rotated_local(Vector3.BACK, side * 0.35)
-		_box(st, Vector3(0.03, 0.12, 0.02), leg)
+		_chip(pts, leg, Vector2.ZERO, Vector2(0.03, 0.12))
+	_lamp_tris(pts, xf.basis.z, slot, color)
 
 
 func _update_ped(group: String) -> void:
@@ -654,5 +722,5 @@ func _update_ped(group: String) -> void:
 	if _ped_shown.get(group) == lit:
 		return
 	_ped_shown[group] = lit
-	MeshUtil.set_lamp(_ped[group].R, lit == "R")
-	MeshUtil.set_lamp(_ped[group].G, lit == "G")
+	_set_lamp(_ped[group].R, lit == "R")
+	_set_lamp(_ped[group].G, lit == "G")

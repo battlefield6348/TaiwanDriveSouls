@@ -362,7 +362,7 @@ func _draw() -> void:
 	for name in _parts:
 		var p: Dictionary = _parts[name]
 		p.mm.buffer = p.buf
-		p.mm.visible_instance_count = i * (2 if name in ["arm", "hand", "leg"] else 1)
+		MeshUtil.mm_count(p.mm, i * (2 if name in ["arm", "hand", "leg"] else 1))
 
 
 func _put(part: String, i: int, xf: Transform3D, color: Color) -> void:
@@ -439,5 +439,5 @@ func show_snapshot(snap: Array) -> void:
 	var i := 0
 	for name in _parts:
 		_parts[name].mm.buffer = snap[i][1]
-		_parts[name].mm.visible_instance_count = snap[i][0]
+		MeshUtil.mm_count(_parts[name].mm, snap[i][0])
 		i += 1

@@ -120,8 +120,35 @@ static func add_ground_tri(st: SurfaceTool, a: Vector2, b: Vector2, c: Vector2, 
 		st.add_vertex(Vector3(p.x, y, p.y))
 
 
+## 遠處用的簡化網格：每一面只留約 keep 比例的三角形（頂點不變、只換索引），材質照舊
+static func simplified(mesh: ArrayMesh, keep := 0.35) -> ArrayMesh:
+	var im := ImporterMesh.new()
+	for s in mesh.get_surface_count():
+		var arr := mesh.surface_get_arrays(s)
+		if arr[Mesh.ARRAY_INDEX] == null:
+			var st := SurfaceTool.new()
+			st.create_from_arrays(arr)
+			st.index()
+			arr = st.commit_to_arrays()
+		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, mesh.surface_get_material(s))
+	im.generate_lods(25.0, 60.0, [])
+	var out := ArrayMesh.new()
+	for s in im.get_surface_count():
+		var arr := im.get_surface_arrays(s)
+		var full: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var best := full
+		for l in im.get_surface_lod_count(s):
+			var idx := im.get_surface_lod_indices(s, l)
+			if absf(idx.size() - full.size() * keep) < absf(best.size() - full.size() * keep):
+				best = idx
+		arr[Mesh.ARRAY_INDEX] = best
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		out.surface_set_material(s, im.get_surface_material(s))
+	return out
+
+
 ## 大量同款物件（NPC）用：建立 MultiMesh，資料由呼叫端自己維護的 buffer 一次上傳
-static func multimesh(parent: Node3D, mesh: Mesh, count: int, colors := false) -> MultiMesh:
+static func multimesh(parent: Node3D, mesh: Mesh, count: int, colors := false, shadow := true) -> MultiMesh:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = colors
@@ -130,8 +157,18 @@ static func multimesh(parent: Node3D, mesh: Mesh, count: int, colors := false) -
 	mm.visible_instance_count = 0
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
+	mi.visible = false
+	mm.set_meta("mi", mi)
+	if not shadow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mm
+
+
+## 設定要畫幾個；一個都沒有就整個藏起來，連繪製呼叫都省掉（主畫面、影子、後照鏡各一次）
+static func mm_count(mm: MultiMesh, n: int) -> void:
+	mm.visible_instance_count = n
+	(mm.get_meta("mi") as Node3D).visible = n > 0
 
 
 ## 把第 i 個物件的變換（與顏色）寫進 MultiMesh buffer；格式見 MultiMesh.buffer 說明

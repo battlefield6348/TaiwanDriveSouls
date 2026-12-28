@@ -27,6 +27,8 @@ var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
 var oddities: Oddities   # 台灣怪狀：路上的東西；NPC 的怪行為在 Traffic.quirks
 var quality: Quality
+var npc_every := 1     # 車流與行人每幾個物理步走一次（自動畫質調整）
+var _npc_dt := 0.0
 var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _incidents: Array = []
 var _incident_notice: Label
@@ -50,6 +52,11 @@ signal driving_ready
 
 func _ready() -> void:
 	TouchControls.detect()
+	Engine.max_physics_steps_per_frame = 4   # 跟不上時就慢一點，不要每幀補算更多步、越補越慢
+	if Bench.arg("bench") != "":
+		var bench := Bench.new()
+		bench.main = self
+		add_child(bench)
 	_loading.layer = 10
 	add_child(_loading)
 	var bg := ColorRect.new()
@@ -400,6 +407,7 @@ func _process(_delta: float) -> void:
 func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	if _ended:
 		return
+	Bench.lap("vehicle")
 	if cur.pos.y < LaneMap.STEP_UP:   # 前輪或後輪壓過路緣：顛一下
 		for k in [-0.5, 0.5]:
 			var axle: float = k * vehicle.spec.wheelbase
@@ -410,6 +418,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 		_check_oddities(prev, cur)
 	if _crash_t < 0.0 and cur.pos.y < -0.5:
 		_crash(cur, {}, {}, "river")
+	Bench.lap("checks")
 	var npc = null
 	if traffic:
 		_step_npcs(prev, cur)
@@ -418,6 +427,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 		if Engine.get_physics_frames() % 2 == 0:   # 重播用的 NPC 位置隔幀存，省記憶體
 			npc = [traffic.snapshot(), crowd.snapshot(), traffic.poses(), oddities.snapshot()]
 	recorder.push(cur, signals.clock, npc)
+	Bench.lap("record")
 	_update_incidents(cur, maxf(0.0, cur.t - prev.t))
 	if _crash_t >= 0.0:
 		if not vehicle.input_enabled and cur.t >= _crash_t + CRASH_HOLD:
@@ -428,6 +438,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	for v in engine.step(prev, cur):
 		v.witness = _pick_witness(v)
 		violations.append(v)
+	Bench.lap("rules")
 	# 違規後再錄 POST 秒才定稿證據片段
 	for v in violations:
 		var post := CRASH_HOLD if v.id in CRASHES else StateRecorder.POST
@@ -466,16 +477,25 @@ func _check_oddities(prev: Dictionary, cur: Dictionary) -> void:
 		_crash(cur, {}, {}, id)
 
 
+## 車流、行人、路上的東西走一步；畫質低時每 npc_every 步才走一次（一次走完累積的時間），
+## 自己的車照樣每步都算，碰撞與禮讓行人的判定也每步都做
 func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
-	var dt: float = cur.t - prev.t
 	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),
 		"half": Vector2(vehicle.spec.size.x / 2, vehicle.spec.size.z / 2), "speed": cur.speed, "y": cur.pos.y}
-	crowd.step(dt, me.pos, traffic.positions() + PackedVector2Array([me.pos]), me)
-	oddities.step(dt, me, vehicle.controls.horn)
-	if vehicle.controls.horn:
-		traffic.quirks.honked()
-	traffic.quirks.step(dt)
-	traffic.step(dt, me, crowd.positions())
+	_npc_dt += cur.t - prev.t
+	if Engine.get_physics_frames() % npc_every == 0 or _npc_dt > 0.1:
+		var dt := _npc_dt
+		_npc_dt = 0.0
+		Bench.lap("checks")
+		crowd.step(dt, me.pos, traffic.positions() + PackedVector2Array([me.pos]), me)
+		Bench.lap("crowd")
+		oddities.step(dt, me, vehicle.controls.horn)
+		if vehicle.controls.horn:
+			traffic.quirks.honked()
+		traffic.quirks.step(dt)
+		Bench.lap("odd")
+		traffic.step(dt, me, crowd.positions())
+		Bench.lap("traffic")
 	if _crash_t >= 0.0:
 		return
 	var rear := traffic.take_rear_end()

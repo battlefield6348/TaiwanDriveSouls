@@ -141,6 +141,19 @@ static func bake_car(scene: PackedScene, with_wheels := true) -> ArrayMesh:
 	return mesh
 
 
+## NPC 遠處用：車身連同不會轉的簡單輪子烘成一個網格，再簡化成約三分之一面數
+static func bake_car_far(scene: PackedScene) -> ArrayMesh:
+	var mesh := bake_car(scene, false)
+	var wheels := Profile.new()
+	for a in car_axles(scene):
+		_far_wheel(wheels, a[0], WHEEL_R, 0.113)
+	return MeshUtil.simplified(wheels.finish(mesh))
+
+
+static func _far_wheel(m: Profile, pos: Vector3, r: float, width: float) -> void:
+	m.profile(Color("171920"), pos, [[-width,r*0.8,r*0.8,0],[-width,r,r,0],[width,r,r,0],[width,r*0.8,r*0.8,0]], 8, Basis(Vector3.FORWARD, PI/2))
+
+
 ## 低底盤公車，2.5×11m，車頭朝 -z，車門在右側。輪子另外畫
 static func bake_bus() -> ArrayMesh:
 	var white := Color(0.88, 0.89, 0.87)
@@ -207,7 +220,8 @@ static func _split_paint(arr: Array, mat: Material) -> ArrayMesh:
 
 
 ## 玩家、重播與 NPC 共用車殼。只有 NPC 烘入固定車燈。
-static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := true, fixed_lights := true, with_wheels := true) -> ArrayMesh:
+## far：遠處用，輪子烘在車上不轉，整體簡化成約三分之一面數
+static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := true, fixed_lights := true, with_wheels := true, far := false) -> ArrayMesh:
 	var m := Profile.new()
 	var dark := Color("202431")
 	var metal := Color("98a6b0")
@@ -215,6 +229,9 @@ static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := tru
 	if with_wheels:
 		for a in SCOOTER_AXLES:
 			_wheel_mesh(m, a[0], SCOOTER_WHEEL_R, 0.063)
+	elif far:
+		for a in SCOOTER_AXLES:
+			_far_wheel(m, a[0], SCOOTER_WHEEL_R, 0.063)
 	m.profile(paint, Vector3.ZERO, [[0.3,0.14,0.29,0.38],[0.51,0.24,0.37,0.44],[0.71,0.277,0.455,0.411],[0.8,0.2,0.37,0.39]], 14)
 	m.profile(dark, Vector3.ZERO, [[0.76,0.213,0.392,0.38],[0.82,0.224,0.397,0.38],[0.87,0.19,0.34,0.38]], 14)
 	m.profile(paint, Vector3.ZERO, [[0.235,0.188,0.49,-0.115],[0.32,0.246,0.54,-0.1],[0.36,0.224,0.51,-0.1]])
@@ -239,7 +256,7 @@ static func bake_scooter(paint: Color, shirt: Color, helmet: Color, rider := tru
 		m.oval(RED, Vector3(0,0.715,0.845), Vector3(0.156,0.053,0.032))
 	if rider:
 		_add_rider(m, shirt, helmet)
-	return m.finish()
+	return MeshUtil.simplified(m.finish()) if far else m.finish()
 
 
 ## 騎在車上的人；helmet 透明表示沒戴

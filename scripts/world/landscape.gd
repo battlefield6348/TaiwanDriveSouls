@@ -14,8 +14,9 @@ const RAIL_H := 0.95       # 國道水泥護欄高度
 const SOLID_BELOW := 6.0   # 橋面低於這個高度時下方是實心擋土牆（與 gen_highway.py 的 SIDE_OPEN 相同）
 
 
-static func build(root: Node3D, data: Dictionary, progress: Callable) -> void:
-	var tiles := TiledMesh.new()   # 全部用頂點色，合成同一種材質
+## shared：畫進呼叫端的網格（由它送出）；不給就自己建、自己送出
+static func build(root: Node3D, data: Dictionary, progress: Callable, shared: TiledMesh = null) -> void:
+	var tiles := shared if shared else TiledMesh.new()   # 全部用頂點色，合成同一種材質
 	var walls := PackedVector3Array()
 	for b in data.get("barriers", []):
 		_barrier(tiles, walls, b.pts)
@@ -43,9 +44,10 @@ static func build(root: Node3D, data: Dictionary, progress: Callable) -> void:
 	if data.has("terrain"):
 		_terrain(tiles, walls, data.terrain)
 	await progress.call("建置房屋與地景", 6, 0.85)
-	var mat := MeshUtil.vertex_color_mat()
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	tiles.commit(root, mat, true)
+	if not shared:
+		var mat := MeshUtil.vertex_color_mat()
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		tiles.commit(root, mat, true)
 	var wet := StandardMaterial3D.new()
 	wet.albedo_color = RIVER
 	wet.roughness = 0.12

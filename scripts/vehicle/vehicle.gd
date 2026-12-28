@@ -12,6 +12,7 @@ const SPECS := {
 }
 const SUN_LAYER := 4          # 太陽放在自己的圖層，鏡頭才能選要哪一個（Cockpit.LAYER 是 2）
 const MIRROR_SUN_LAYER := 8
+const DETAIL_LAYER := 16      # 牌面文字、路面標字、號誌燈面：後照鏡太小看不清楚，不畫，省一半以上的繪製
 const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
 const SHAKE := 0.05   # 撞擊時畫面晃動的最大角度（弧度）
@@ -42,7 +43,8 @@ var steer := 0.0   # 方向盤位置，-1（右打到底）～1（左打到底�
 var _mirrors: Array = []   # {vp, cam, marker}
 var _mirrors_on := true
 var _mirror_turn := 0
-var mirror_gap := 1   # 每幾幀更新一次後照鏡（自動畫質調整）
+var mirror_rate := 2.0   # 每幀重畫幾面後照鏡（自動畫質調整）；2 只在幀數夠時
+var _mirror_credit := 0.0
 
 
 func setup(k := "car") -> void:
@@ -87,7 +89,7 @@ func _add_mirror(m: Dictionary) -> void:
 	add_child(vp)
 	var c := Camera3D.new()
 	c.fov = m.fov
-	c.cull_mask &= ~SUN_LAYER
+	c.cull_mask &= ~SUN_LAYER & ~DETAIL_LAYER
 	c.near = 0.3
 	if absf(m.quad.x) < 0.2:   # 車內鏡的取景位置在後擋玻璃，看不到內裝；左右鏡要看得到自己的車身
 		c.cull_mask &= ~Cockpit.LAYER
@@ -126,11 +128,15 @@ func set_mirrors_active(on: bool) -> void:
 	_mirrors_on = on
 
 
-## 三面後照鏡輪流重畫：順的時候每幀兩面（60 幀時每面每秒 40 次），幀數不足就只畫一面，優先保住主畫面
+## 三面後照鏡輪流重畫：順的時候每幀兩面（60 幀時每面每秒 40 次），幀數不足就只畫一面，優先保住主畫面；
+## 畫質再降就隔幀才畫一面
 func _process(_dt: float) -> void:
-	if not _mirrors_on or _mirrors.is_empty() or Engine.get_process_frames() % mirror_gap != 0:
+	if not _mirrors_on or _mirrors.is_empty():
 		return
-	for i in mini(_mirrors.size(), 2 if mirror_gap == 1 and Engine.get_frames_per_second() >= 50.0 else 1):
+	var rate := mirror_rate if mirror_rate < 2.0 or Engine.get_frames_per_second() >= 50.0 else 1.0
+	_mirror_credit = minf(_mirror_credit + rate, 2.0)
+	while _mirror_credit >= 1.0:
+		_mirror_credit -= 1.0
 		_mirror_turn = (_mirror_turn + 1) % _mirrors.size()
 		_mirrors[_mirror_turn].vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -186,6 +192,7 @@ func _key(k: Key) -> bool:
 
 
 func _physics_process(dt: float) -> void:
+	Bench.lap()
 	var prev := snapshot()
 	var gas := _key(KEY_W)
 	var brake := _key(KEY_S)

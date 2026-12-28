@@ -16,6 +16,7 @@ var arrows := TiledMesh.new()   # 路面白色圖形：指向線、讓路線
 var yellows := TiledMesh.new()  # 網狀線
 var markings := {}
 var root: Node3D
+var shared := false   # frames 等由 MapBuilder 給、它負責送出
 
 
 func build(parent: Node3D, map: LaneMap, progress := Callable()) -> void:
@@ -101,9 +102,16 @@ func build(parent: Node3D, map: LaneMap, progress := Callable()) -> void:
 		_stripes(yellows.at(poly[0]), poly, Vector2(h.dir[0], h.dir[1]).rotated(PI / 4), 0.2, 0.5)
 	for n in map.data.get("noses", []):
 		_nose(Vector2(n.a[0], n.a[1]), Vector2(n.b[0], n.b[1]), Vector2(n.out[0], n.out[1]))
-	frames.commit(root, MeshUtil.vertex_color_mat(), true)
-	arrows.commit(root, MapBuilder._flat_mat(Color(0.95, 0.95, 0.95)))
-	yellows.commit(root, MapBuilder._flat_mat(YELLOW))
+	if not shared:
+		frames.commit(root, MeshUtil.vertex_color_mat(), true)
+		arrows.commit(root, MapBuilder._flat_mat(Color(0.95, 0.95, 0.95)))
+		yellows.commit(root, MapBuilder._flat_mat(YELLOW))
+	_commit_markings()
+
+
+## 路面標字與牌面上的字：同一區塊的字全部合成一個網格（頂點色、地面材質），每區塊一次繪製
+func _commit_markings() -> void:
+	var chunks := {}   # Vector2i -> [頂點, 顏色, 法向量]
 	for key in markings:
 		var parts: PackedStringArray = key.split("|")
 		var mesh := TextMesh.new()
@@ -113,8 +121,41 @@ func build(parent: Node3D, map: LaneMap, progress := Callable()) -> void:
 		mesh.depth = 0.0
 		mesh.curve_step = 2.0   # 路面字不需要很圓，省三角形
 		mesh.text = parts[0]
-		mesh.material = MeshUtil.mat(Color.from_string(parts[1], Color.WHITE))
-		MapBuilder._multimesh(root, markings[key], mesh)
+		var arr := mesh.get_mesh_arrays()
+		var src: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var src_n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var glyph := PackedVector3Array()   # 攤開索引，之後每個字只要整批變換再接上
+		var glyph_n := PackedVector3Array()
+		for i in arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else range(src.size()):
+			glyph.append(src[i])
+			glyph_n.append(src_n[i])
+		var tint := PackedColorArray()
+		tint.resize(glyph.size())
+		tint.fill(Color.from_string(parts[1], Color.WHITE))
+		for chunk in markings[key]:
+			var out: Array = chunks.get_or_add(chunk, [PackedVector3Array(), PackedColorArray(), PackedVector3Array()])
+			for xf: Transform3D in markings[key][chunk]:
+				out[0].append_array(xf * glyph)
+				out[1].append_array(tint)
+				out[2].append_array(Transform3D(xf.basis.orthonormalized(), Vector3.ZERO) * glyph_n)
+	for chunk in chunks:
+		var center := Vector3((chunk.x + 0.5) * MapBuilder.PROP_CHUNK, 0, (chunk.y + 0.5) * MapBuilder.PROP_CHUNK)
+		var verts: PackedVector3Array = Transform3D(Basis(), -center) * (chunks[chunk][0] as PackedVector3Array)
+		var arr := []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = verts
+		arr[Mesh.ARRAY_NORMAL] = chunks[chunk][2]
+		arr[Mesh.ARRAY_COLOR] = chunks[chunk][1]
+		var mesh := ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.position = center
+		mi.material_override = MapBuilder.ground_mat()
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visibility_range_end = MapBuilder.PROP_RANGE
+		mi.layers = Vehicle.DETAIL_LAYER
+		root.add_child(mi)
 
 
 static func _pose(pos: Vector2, dir: Vector2) -> Transform3D:
@@ -235,6 +276,8 @@ func _overhead(pose: Transform3D, width: float, road: String) -> void:
 	label.double_sided = false
 	label.transform = panel.translated_local(Vector3(0.47,0,0.14))
 	label.visibility_range_end = 175
+	label.layers = Vehicle.DETAIL_LAYER
+	label.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(label)
 
 

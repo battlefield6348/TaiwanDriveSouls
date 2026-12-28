@@ -21,7 +21,7 @@ var curbs: Array = []       # 人行道與分隔島的路緣 {pts, island}，人
 var speed_cams: Array = []  # 測速點 {kind: fixed／police, pos, y, dir, limit, road, a, b: 拍照線兩端, sign: {pos, y, dir} 前方的測速取締標誌}
 var bus_stops: Array = []   # 市區幹道最外側車道的公車站牌 {lane: 車道索引, s: 停車位置, pos: 站牌, dir}
 var _islands: Array = []    # 分隔島：[外接方框, 外緣]
-var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高]（那一格內的高度範圍）
+var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高, 第一段, 最後一段]（那一格內的高度與線段範圍）
 var _surfaces := {}         # Vector2i -> [[a, b, 高度 a, 高度 b, 左半寬, 右半寬]]，只收有高度的路面（橋面、山路）
 var _river := {}            # Vector2i -> [[a, b, 水面高 a, 水面高 b, 水面半寬]]，只收平地的河道
 var _bridges: Array = []    # 平地跨河的橋：[中心線, 半寬]
@@ -227,10 +227,11 @@ func _index(kind: String, i: int, pts: PackedVector2Array, ys := PackedFloat32Ar
 					_grid[c] = {"lines": [], "lanes": [], "stops": [], "curbs": []}
 				var bucket: Array = _grid[c][kind]
 				if bucket.is_empty() or bucket[-1][0] != i:
-					bucket.append([i, y0, y1])
+					bucket.append([i, y0, y1, k, k])
 				else:
 					bucket[-1][1] = minf(bucket[-1][1], y0)
 					bucket[-1][2] = maxf(bucket[-1][2], y1)
+					bucket[-1][4] = k
 
 
 func _add_river() -> void:
@@ -344,6 +345,27 @@ func near(kind: String, a: Vector2, b: Vector2, y := NAN) -> Array:
 					seen[e[0]] = true
 					out.append(src[e[0]])
 	return out
+
+
+## 從 a 移到 b 跨過的標線：[[標線, 跨過的是第幾段], ...]。只檢查經過的格子裡的線段，國道上的長線不必整條掃
+func line_crossings(a: Vector2, b: Vector2, y := NAN) -> Array:
+	var lo := _cell(a.min(b))
+	var hi := _cell(a.max(b))
+	var found := {}
+	for x in range(lo.x, hi.x + 1):
+		for z in range(lo.y, hi.y + 1):
+			var cell = _grid.get(Vector2i(x, z))
+			if cell == null:
+				continue
+			for e in cell.lines:
+				if found.has(e[0]) or not (is_nan(y) or (y > e[1] - LEVEL and y < e[2] + LEVEL)):
+					continue
+				var pts: PackedVector2Array = lines[e[0]].pts
+				for k in range(e[3], e[4] + 1):
+					if Geom.crosses(a, b, pts[k], pts[k + 1]):
+						found[e[0]] = k
+						break
+	return found.keys().map(func(i): return [lines[i], found[i]])
 
 
 ## 點所在的車道（離中心線 1.65m 內最近者），不在任何車道回傳 {}

@@ -34,6 +34,24 @@ godot --path . --rendering-driver opengl3 --script res://tests/perf.gd   # 效�
 python3 tools/check_map.py                                              # 地圖可行駛性：車道與路口轉彎路徑不碰路緣與房子
 ```
 
+網頁版效能：先 `docker compose -f docker/compose.yml up -d web`，再用本機的 Chrome（無畫面、暫存設定檔）量：
+
+```
+node tools/web_bench.mjs q=0                       # 最高畫質，五個代表地點各量 5 秒
+node tools/web_bench.mjs --dpr=2                   # Retina 螢幕，自動畫質
+node tools/web_bench.mjs touch=1 --size=844x390 --dpr=3 --cpu=4   # 模擬中階手機（處理器慢 4 倍）
+node tools/web_bench.mjs q=0 split=1               # 逐項不畫路面、號誌、NPC、後照鏡…，看各自的成本
+```
+
+遊戲網址加 `?bench=1` 會跳過選單、自動量測，結果寫到瀏覽器主控台（`BENCH` 開頭）；`--shot=前綴` 另存截圖。
+
+效能原則（網頁版每次繪製呼叫都很貴，比三角形數更要緊）：
+- 路面、標線、路緣、人行道同一塊合成一個網格、一種材質；路面標字與牌面文字每塊合成一個網格。
+- 號誌燈面每塊合成一個網格，亮暗由一張小貼圖決定，換燈號不必換材質。
+- NPC 離玩家 45m 外換成簡化模型、不投影子；沒有車的車型整個不畫。
+- 後照鏡不畫文字、標字與燈面；3D 解析度最多約 1920×1080，高解析度螢幕用放大補。
+- 自動畫質依序少畫後照鏡、減車流與視距、NPC 改每秒更新 30 次，最後才關陰影、降解析度。
+
 不想在本機裝 Godot 可用 Docker（見 `docker/compose.yml`）：
 
 ```
