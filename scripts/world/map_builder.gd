@@ -528,11 +528,52 @@ static func _piece(tiles: TiledMesh, a: Vector2, b: Vector2, ya := 0.0, yb := 0.
 
 
 ## 建物：牆面＋屋頂合併成一個網格，牆面同時做成一個碰撞形狀
+## 街屋的鐵捲門、雨遮與窗戶，畫在牆面上。不能用方塊堆：全城會有近三千萬個頂點，網頁版記憶體不夠、載入會當掉。
+## UV：第幾間、離地高度；UV2：每間寬度（0＝不畫）、樓上有幾層窗
+const FACADE := """
+shader_type spatial;
+render_mode cull_disabled;   // 建物輪廓繞向不一
+varying flat vec2 info;
+
+void vertex() {
+	info = UV2;
+}
+
+float box(vec2 p, vec2 size, vec2 px) {   // 邊緣依像素大小淡化，遠看才不會閃
+	vec2 a = clamp((size * 0.5 - abs(p)) / px + 0.5, 0.0, 1.0) * min(size / px, vec2(1.0));
+	return a.x * a.y;
+}
+
+void fragment() {
+	vec3 c = COLOR.rgb;
+	float bay = info.x;
+	if (bay > 0.0) {
+		vec2 px = max(fwidth(vec2(UV.x * bay, UV.y)), vec2(0.0001));
+		float x = (fract(UV.x) - 0.5) * bay;
+		float door = min(bay - 0.4, 3.2);
+		c = mix(c, vec3(0.47, 0.51, 0.494), box(vec2(x, UV.y - 1.25), vec2(door, 2.5), px));
+		float slat = clamp(floor((UV.y - 0.16) / 0.28), 0.0, 7.0);
+		c = mix(c, vec3(0.298, 0.337, 0.329), box(vec2(x, UV.y - 0.3 - slat * 0.28), vec2(door, 0.03), px));
+		vec3 awning = mod(floor(UV.x), 2.0) < 0.5 ? vec3(0.384, 0.494, 0.471) : vec3(0.588, 0.439, 0.353);
+		c = mix(c, awning, box(vec2(x, UV.y - 2.8), vec2(bay - 0.1, 0.3), px) * step(0.5, info.y));
+		float level = floor((UV.y - 2.9) / 3.0);
+		if (level >= 0.0 && level < info.y) {
+			vec2 w = vec2(x, UV.y - 4.4 - level * 3.0);
+			c = mix(c, vec3(0.714, 0.737, 0.71), box(w, vec2(1.9, 1.65), px));
+			c = mix(c, vec3(0.208, 0.294, 0.337), box(w, vec2(1.7, 1.45), px));
+			c = mix(c, vec3(0.678, 0.71, 0.682), box(w, vec2(0.045, 1.45), px));
+		}
+	}
+	ALBEDO = c;
+	ROUGHNESS = 0.9;
+}
+"""
+
+
 static func _buildings(root: Node3D, list: Array) -> void:
 	if list.is_empty():
 		return
 	var tiles := TiledMesh.new()   # 分塊才能剔除看不到與太遠的房子
-	var details := TiledMesh.new()
 	var faces := PackedVector3Array()
 	for b in list:
 		var pts := Geom.to_pts(b.pts)
@@ -550,15 +591,21 @@ static func _buildings(root: Node3D, list: Array) -> void:
 			if Vector2(n.x, n.z).dot((p + q) / 2 - center) < 0:   # 法向量朝外
 				n = -n
 			var v := [Vector3(p.x, 0, p.y), Vector3(q.x, 0, q.y), Vector3(q.x, h, q.y), Vector3(p.x, h, p.y)]
-			MeshUtil.add_quad(st, v[0], v[1], v[2], v[3], n)
+			var width := p.distance_to(q)
+			var bays := clampi(int(width / 3.6), 1, 12)
+			st.set_uv2(Vector2(width / bays if width >= 3.0 else 0.0, clampi(int((h - 3.5) / 3.0), 0, 5)))
+			for k in [0, 2, 1, 0, 3, 2]:
+				st.set_normal(n)
+				st.set_uv(Vector2(bays if k in [1, 2] else 0, v[k].y))
+				st.add_vertex(v[k])
 			faces.append_array([v[0], v[1], v[2], v[0], v[2], v[3]])
-			_facade(details.at(center), v[0], v[1], n, h)
+		st.set_uv2(Vector2.ZERO)   # 屋頂不畫門窗
 		_polygon(st, pts, h)
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED   # 建物輪廓繞向不一
+	var shader := Shader.new()
+	shader.code = FACADE
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
 	tiles.commit(root, mat, true)
-	details.commit(root, MeshUtil.vertex_color_mat())
 	var body := StaticBody3D.new()
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
@@ -567,33 +614,3 @@ static func _buildings(root: Node3D, list: Array) -> void:
 	cs.shape = shape
 	body.add_child(cs)
 	root.add_child(body)
-
-
-## 街屋窗框、鐵捲門與雨遮；純幾何合批，限制每面牆的細節數量。
-static func _facade(st: SurfaceTool, a: Vector3, b: Vector3, normal: Vector3, height: float) -> void:
-	var width := a.distance_to(b)
-	if width < 3.0:
-		return
-	var tangent := a.direction_to(b)
-	var columns := clampi(int(width / 3.6), 1, 12)
-	var bay := width / columns
-	var basis := Basis(tangent, Vector3.UP, normal)
-	for column in columns:
-		var base := a + tangent * (bay * (column + 0.5)) + normal * 0.04
-		var xf := Transform3D(basis, base)
-		st.set_color(Color("78827e"))
-		MeshUtil.add_box(st, Vector3(minf(bay - 0.4, 3.2), 2.5, 0.05), xf.translated_local(Vector3(0, 1.25, 0)))
-		st.set_color(Color("4c5654"))
-		for slat in 8:
-			MeshUtil.add_box(st, Vector3(minf(bay - 0.4, 3.2), 0.025, 0.06), xf.translated_local(Vector3(0, 0.3 + slat * 0.28, 0.02)))
-		if height > 3.5:
-			st.set_color(Color("627e78") if column % 2 == 0 else Color("96705a"))
-			MeshUtil.add_box(st, Vector3(bay - 0.1, 0.12, 0.65), xf.translated_local(Vector3(0, 2.85, 0.3)))
-		for floor_index in mini(5, maxi(0, int((height - 3.5) / 3.0))):
-			var window := xf.translated_local(Vector3(0, 4.4 + floor_index * 3.0, 0))
-			st.set_color(Color("b6bcb5"))
-			MeshUtil.add_box(st, Vector3(1.9, 1.65, 0.08), window)
-			st.set_color(Color("354b56"))
-			MeshUtil.add_box(st, Vector3(1.7, 1.45, 0.09), window.translated_local(Vector3(0, 0, 0.02)))
-			st.set_color(Color("adb5ae"))
-			MeshUtil.add_box(st, Vector3(0.045, 1.45, 0.1), window.translated_local(Vector3(0, 0, 0.03)))

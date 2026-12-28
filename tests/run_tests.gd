@@ -56,6 +56,7 @@ func _initialize() -> void:
 	test_npc_dashcam(BIG_MAP)
 	test_left_phase(BIG_MAP)
 	test_speed_feel()
+	test_building_budget(BIG_MAP)
 	test_oddity_places(BIG_MAP)
 	test_oddity_passing(BIG_MAP)
 	test_oddity_touch(BIG_MAP)
@@ -2057,3 +2058,16 @@ func test_specials(path: String) -> void:
 			check(t.npcs.filter(func(o): return o.mode == "chase").size() == 2, "垃圾車後面應有兩台追垃圾的機車")
 			check(w.crowd.peds.any(func(o): return o.has("stay")), "垃圾車停下時應有人在路上等")
 	_free_world(w)
+
+
+## 房子的頂點數要有上限：網頁版記憶體最多 4GB，曾因門窗做成方塊（約三千萬頂點）而載入到一半當掉
+func test_building_budget(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var root3d := Node3D.new()
+	load("res://scripts/world/map_builder.gd")._buildings(root3d, m.data.buildings)
+	var count := 0
+	for c in root3d.get_children():
+		if c is MeshInstance3D:
+			count += c.mesh.surface_get_array_len(0)
+	check(count > 0 and count < 300000, "房子共 %d 個頂點，應少於 30 萬" % count)
+	root3d.free()
