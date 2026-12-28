@@ -58,6 +58,7 @@ func _initialize() -> void:
 	test_speed_feel()
 	test_building_budget(BIG_MAP)
 	test_lane_marks(BIG_MAP)
+	test_font()
 	test_oddity_places(BIG_MAP)
 	test_oddity_passing(BIG_MAP)
 	test_oddity_touch(BIG_MAP)
@@ -2072,6 +2073,21 @@ func test_building_budget(path: String) -> void:
 			count += c.mesh.surface_get_array_len(0)
 	check(count > 0 and count < 300000, "房子共 %d 個頂點，應少於 30 萬" % count)
 	root3d.free()
+
+
+## 字型只留遊戲用到的字，加了新字要重跑 tools/subset_font.py
+func test_font() -> void:
+	var font: Font = load("res://fonts/default_font.tres")
+	var text := ""
+	for dir in ["res://scripts", "res://scripts/core", "res://scripts/world", "res://scripts/ui", "res://scripts/vehicle", "res://scripts/evidence", "res://scripts/rules", "res://maps", "res://data"]:
+		for f in DirAccess.get_files_at(dir):
+			if f.get_extension() in ["gd", "json"]:
+				text += FileAccess.get_file_as_string(dir.path_join(f))
+	var lost := {}
+	for c in text:
+		if c.unicode_at(0) >= 0x4E00 and c.unicode_at(0) <= 0x9FFF and not font.has_char(c.unicode_at(0)):
+			lost[c] = true
+	check(text.length() > 100000 and lost.is_empty(), "字型缺字：%s" % "".join(lost.keys()))
 
 
 ## 「禁行機車」標字不可壓到指向線（指向線長 5m、標字長 2.5m）
