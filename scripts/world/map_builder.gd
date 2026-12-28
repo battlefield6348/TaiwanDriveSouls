@@ -85,32 +85,10 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	await _curbs(root, m.data.curbs, progress, m.data.has("paving"))
 	await progress.call("配置行道樹與路燈", 5)
 	_props(root, m.data)
-	_street_details(root, m.data)
 	await progress.call("安裝道路標誌", 6)
 	preload("res://scripts/world/road_signs.gd").new().build(root, m)
 	_buildings(root, m.data.buildings)
 	Landscape.build(root, m.data)
-
-
-## 路側排水溝蓋：只在平地一般路緣配置，留出路口、橋面和巷弄。
-## 使用分塊頂點色網格，不為每一道格柵建立節點或材質。
-static func _street_details(root: Node3D, data: Dictionary) -> void:
-	var tiles := TiledMesh.new()
-	for curb in data.curbs:
-		if curb.has("kind") or curb.has("alley") or curb.get("corner", false) or curb.get("island", false) or curb.get("bridge", false):
-			continue
-		for hit in _along(Geom.to_pts(curb.pts), 24.0, 8.0):
-			var p: Vector2 = hit[0] - hit[2] * 0.24
-			var forward: Vector2 = hit[1]
-			var side: Vector2 = hit[2]
-			var st := tiles.at(p)
-			st.set_color(Color("353d40"))
-			MeshUtil.add_ground_quad(st, p - forward * 0.42 - side * 0.18, p + forward * 0.42 - side * 0.18, p + forward * 0.42 + side * 0.18, p - forward * 0.42 + side * 0.18, 0.018)
-			st.set_color(Color("757b79"))
-			for i in 9:
-				var c := p + forward * (-0.36 + i * 0.09)
-				MeshUtil.add_ground_quad(st, c - forward * 0.018 - side * 0.17, c + forward * 0.018 - side * 0.17, c + forward * 0.018 + side * 0.17, c - forward * 0.018 + side * 0.17, 0.021)
-	tiles.commit(root, MeshUtil.vertex_color_mat())
 
 
 static func _plane(root: Node3D, area: Array, y: float, mat: Material) -> void:
