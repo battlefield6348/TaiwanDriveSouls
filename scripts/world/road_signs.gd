@@ -30,11 +30,15 @@ func build(parent: Node3D, map: LaneMap) -> void:
 		_roadside(pose.translated_local(Vector3(width/2 + 0.85, 0, 16)), true)
 		_paint("慢", pose.translated_local(Vector3(0, 0, 18)))
 		_overhead(pose.translated_local(Vector3(0, 0, 23)), width, "測試路口")
+	var marks := {}   # 方格 -> 路面上的指向線與標字 [位置, 沿車道半長]
+	for a in map.data.get("arrows", []):
+		var at := Vector2(a.pos[0], a.pos[1])
+		marks.get_or_add(Vector2i((at / 10.0).floor()), []).append([at, a.get("size", [1.0, 2.5])[1] / 2 if a.has("text") else 2.5])
 	for lane in map.data.lanes:
 		if String(lane.get("hw", "")).begins_with("motorway"):   # 國道的標誌由地圖資料指定
 			continue
 		if lane.get("no_scooter", false) and lane.i >= 0:   # 左轉車道太短，只畫指向線與「左彎專用」
-			_no_scooter(Geom.to_pts(lane.center))
+			_no_scooter(Geom.to_pts(lane.center), marks)
 		if not lane.has("i") or lane.i != lane.n - 1:
 			continue
 		var pts := Geom.to_pts(lane.center)
@@ -125,7 +129,8 @@ func _paint(word: String, pose: Transform3D, size := Vector2.ZERO, color := Colo
 
 ## 「禁行機車」標字（設置規則 §178）：黃色變體字，每字寬 1.0m、長 2.5m、字距 1.0m，繪於路段起點，
 ## 路段過長時於路段中加繪。縱寫由遠而近（§150）：沿行車方向最先經過「車」，最遠是「禁」。
-func _no_scooter(pts: PackedVector2Array) -> void:
+## 和指向線、其他標字重疊時往前挪；整條都放不下就不畫。
+func _no_scooter(pts: PackedVector2Array, marks: Dictionary) -> void:
 	var total := 0.0
 	for i in pts.size() - 1:
 		total += pts[i].distance_to(pts[i + 1])
@@ -133,11 +138,26 @@ func _no_scooter(pts: PackedVector2Array) -> void:
 	if total > 200.0:
 		starts.append(total / 2)
 	for s0 in starts:
-		if s0 + 13.0 > total - 4.0:
+		var s: float = s0
+		while s + 13.0 <= total - 4.0 and range(4).any(func(k): return _marked(_at(pts, s + 1.25 + k * 3.5), marks)):
+			s += 1.0
+		if s + 13.0 > total - 4.0:
 			continue
 		for k in 4:
-			var hit := _at(pts, s0 + 1.25 + k * 3.5)
+			var hit := _at(pts, s + 1.25 + k * 3.5)
 			_paint("車機行禁"[k], _pose(hit[0], hit[1]), Vector2(1.0, 2.5), YELLOW)
+
+
+## at（[位置, 方向]）的一個標字會不會壓到同車道已有的標線
+func _marked(at: Array, marks: Dictionary) -> bool:
+	var cell := Vector2i((at[0] / 10.0).floor())
+	for x in [-1, 0, 1]:
+		for y in [-1, 0, 1]:
+			for m in marks.get(cell + Vector2i(x, y), []):
+				var rel: Vector2 = m[0] - at[0]
+				if absf(rel.dot(at[1])) < 1.25 + m[1] + 0.8 and absf(rel.cross(at[1])) < 1.6:
+					return true
+	return false
 
 
 ## 多段線上距起點 s 公尺處：[位置, 方向]

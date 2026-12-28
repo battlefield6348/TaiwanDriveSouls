@@ -57,6 +57,7 @@ func _initialize() -> void:
 	test_left_phase(BIG_MAP)
 	test_speed_feel()
 	test_building_budget(BIG_MAP)
+	test_lane_marks(BIG_MAP)
 	test_oddity_places(BIG_MAP)
 	test_oddity_passing(BIG_MAP)
 	test_oddity_touch(BIG_MAP)
@@ -2070,4 +2071,28 @@ func test_building_budget(path: String) -> void:
 		if c is MeshInstance3D:
 			count += c.mesh.surface_get_array_len(0)
 	check(count > 0 and count < 300000, "房子共 %d 個頂點，應少於 30 萬" % count)
+	root3d.free()
+
+
+## 「禁行機車」標字不可壓到指向線（指向線長 5m、標字長 2.5m）
+func test_lane_marks(path: String) -> void:
+	var m := LaneMap.load_json(path)
+	var signs = load("res://scripts/world/road_signs.gd").new()
+	var root3d := Node3D.new()
+	signs.build(root3d, m)
+	var arrows: Array = m.data.arrows.filter(func(a): return not a.has("text"))
+	var words := 0
+	var bad := 0
+	for key in signs.markings:
+		if key.split("|")[0] not in ["禁", "機"]:
+			continue
+		for chunk in signs.markings[key].values():
+			for xf in chunk:
+				words += 1
+				var p := Geom.v2(xf.origin)
+				for a in arrows:
+					var rel := Vector2(a.pos[0], a.pos[1]) - p
+					var d := Vector2(a.dir[0], a.dir[1])
+					bad += int(absf(rel.dot(d)) < 3.75 and absf(rel.cross(d)) < 1.5)
+	check(words > 200 and bad == 0, "標字 %d 個，其中 %d 個壓到指向線" % [words, bad])
 	root3d.free()
