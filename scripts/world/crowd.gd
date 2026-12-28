@@ -25,6 +25,8 @@ const PANTS := [Color(0.15, 0.18, 0.28), Color(0.12, 0.12, 0.13), Color(0.55, 0.
 const DRAW_RANGE := 110.0   # 行人多遠內才畫，再遠只剩幾個像素
 var _center := Vector2.ZERO
 var _dirty := false
+var _dt := 1.0 / 60.0   # 上一步的時間，畫面依 lag 在前後兩步之間平順移動（同 Traffic）
+var lag := 0.0
 var odd := false     # 開啟怪行為：闖紅燈、慢慢走、滑手機、從車陣中穿越（main 開啟，測試預設關）
 var density := 1.0   # 行人比例（自動畫質調整）
 var peds: Array = []
@@ -251,6 +253,7 @@ func _maybe_dart(dt: float, me: Dictionary) -> void:
 ## me：玩家 {pos, dir, speed, y}，怪行為要抓時機才需要
 func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}) -> void:
 	_center = player_pos
+	_dt = maxf(dt, 0.001)
 	if odd and not me.is_empty():
 		_maybe_dart(dt, me)
 	_refresh -= dt
@@ -260,6 +263,9 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 	_spawn_some(player_pos, SPAWN_MIN, 2)
 	for i in range(peds.size() - 1, -1, -1):
 		var n: Dictionary = peds[i]
+		n.p0 = n.pos
+		n.d0 = n.dir
+		n.ph0 = n.phase
 		if n.pos.distance_to(player_pos) > (80.0 if peds.size() > (WALKERS + CROSSERS) * density + 2.0 else RANGE):
 			peds.remove_at(i)
 			continue
@@ -331,7 +337,13 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 	_dirty = true
 
 
-func _process(_dt: float) -> void:   # 與 Traffic 相同，每幀只上傳一次
+func set_lag(t: float) -> void:
+	if t != lag:
+		lag = t
+		_dirty = true
+
+
+func _process(_delta: float) -> void:   # 與 Traffic 相同，每幀只上傳一次
 	if _dirty:
 		_dirty = false
 		_draw()
@@ -339,14 +351,22 @@ func _process(_dt: float) -> void:   # 與 Traffic 相同，每幀只上傳一�
 
 func _draw() -> void:
 	var i := 0
+	var a := clampf(lag / _dt, 0.0, 1.0)
 	for n in peds:
 		if n.pos.distance_squared_to(_center) > DRAW_RANGE * DRAW_RANGE or i >= WALKERS + CROSSERS + THROWN:
 			continue
-		var yaw := atan2(-n.dir.x, -n.dir.y)
+		var pos: Vector2 = n.pos
+		var dir: Vector2 = n.dir
+		var phase: float = n.phase
+		if n.has("p0"):
+			pos = n.p0.lerp(pos, a)
+			dir = n.d0.slerp(dir, a)
+			phase = lerpf(n.ph0, phase, a)
+		var yaw := atan2(-dir.x, -dir.y)
 		var fall: float = n.get("fall", 0.0)   # 倒地：繞左右軸往前倒
 		var body := Transform3D((Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -fall)).scaled(Vector3.ONE * n.scale),
-			Vector3(n.pos.x, n.get("y", 0.0) + 0.15 * sin(fall), n.pos.y))
-		var swing: float = sin(n.phase) * 0.45 if n.moving else 0.0
+			Vector3(pos.x, n.get("y", 0.0) + 0.15 * sin(fall), pos.y))
+		var swing: float = sin(phase) * 0.45 if n.moving else 0.0
 		_put("head", i, body * Transform3D(Basis(), Vector3(0, 1.58, 0)), n.skin)
 		_put("hair", i, body * Transform3D(Basis.from_scale(Vector3.ONE * (1.5 if n.has("helmet") else 1.0)), Vector3(0, 1.58 if n.has("helmet") else 1.61, 0.01)), n.hair)   # 安全帽用放大的頭髮代替
 		_put("torso", i, body * Transform3D(Basis(), Vector3(0, 1.17, 0)), n.shirt)

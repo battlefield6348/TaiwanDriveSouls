@@ -44,6 +44,8 @@ var _t: Traffic
 var _mm := {}            # 種類 -> {mm, buf}
 var _near: Array = []
 var _refresh := 0.0
+var _dt := 1.0 / 60.0   # 同 Traffic：畫面依 lag 在前後兩步之間平順移動
+var lag := 0.0
 
 
 ## start：玩家的出生點，附近先不放
@@ -218,6 +220,10 @@ func look(p: Vector2) -> void:
 
 ## 每步更新：動物與撞飛的東西。me：{pos, dir, half, speed, y}
 func step(dt: float, me: Dictionary, horn: bool) -> void:
+	_dt = maxf(dt, 0.001)
+	for o in _near:
+		o.p0 = o.pos
+		o.l0 = o.lift
 	_refresh -= dt
 	if _refresh <= 0.0:
 		_refresh = 0.5
@@ -337,6 +343,7 @@ func _process(_dt: float) -> void:
 
 func _draw() -> void:
 	var counts := {}
+	var a := clampf(lag / _dt, 0.0, 1.0)
 	for o in _near:
 		var m: Dictionary = _mm[o.kind]
 		var i: int = counts.get(o.kind, 0)
@@ -344,7 +351,9 @@ func _draw() -> void:
 			continue
 		var face: Vector2 = o.vel.normalized() if KINDS[o.kind].how == "beast" and o.vel.length() > 0.1 else o.dir
 		var basis := Basis(Vector3.UP, atan2(-face.x, -face.y)) * Basis(Vector3.RIGHT, o.spin)
-		MeshUtil.mm_put(m.buf, i, Transform3D(basis, Vector3(o.pos.x, o.y + o.lift, o.pos.y)))
+		var pos: Vector2 = o.p0.lerp(o.pos, a) if o.has("p0") else o.pos
+		var lift: float = lerpf(o.l0, o.lift, a) if o.has("l0") else o.lift
+		MeshUtil.mm_put(m.buf, i, Transform3D(basis, Vector3(pos.x, o.y + lift, pos.y)))
 		counts[o.kind] = i + 1
 	for kind in _mm:
 		var n: int = counts.get(kind, 0)

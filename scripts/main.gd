@@ -27,7 +27,7 @@ var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
 var crowd: Crowd
 var oddities: Oddities   # 台灣怪狀：路上的東西；NPC 的怪行為在 Traffic.quirks
 var quality: Quality
-var npc_every := 1     # 車流與行人每幾個物理步走一次（自動畫質調整）
+var npc_every := 2     # 車流與行人每幾個物理步走一次（每秒 30 次；畫面在兩步之間平順移動，看起來一樣順）
 var _npc_dt := 0.0
 var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _incidents: Array = []
@@ -53,6 +53,7 @@ signal driving_ready
 func _ready() -> void:
 	TouchControls.detect()
 	Engine.max_physics_steps_per_frame = 4   # 跟不上時就慢一點，不要每幀補算更多步、越補越慢
+	process_priority = -1   # 先算好 NPC 畫面要畫到哪，Traffic 等才畫
 	if Bench.arg("bench") != "":
 		var bench := Bench.new()
 		bench.main = self
@@ -311,6 +312,20 @@ func _unhandled_input(e: InputEvent) -> void:
 		finish()
 
 
+## 還在載入畫面時，先把會用到的兩種畫法各往四個方向畫一幀，著色器都編好：
+## 第 0～2 級有影子、原解析度，第 3、4 級沒影子、降解析度（3D 解析度不是 1 時改畫到中間畫面再放大，
+## 要另一套著色器）。不然自動畫質降到第 3 級時會卡零點幾秒，差的手機更久
+func _prewarm() -> void:
+	var full := Quality.budget_scale(DisplayServer.window_get_size())
+	for mode in [[false, Quality.LEVELS[3].scale * full], [true, full]]:
+		quality.sun.shadow_enabled = mode[0]
+		get_viewport().scaling_3d_scale = mode[1]
+		for k in 4:
+			vehicle.cam.rotation.y = k * PI / 2
+			await RenderingServer.frame_post_draw
+	vehicle.cam.rotation.y = 0.0
+
+
 func spawn() -> void:
 	if _loading.visible or vehicle:
 		return
@@ -371,7 +386,7 @@ func spawn() -> void:
 	await _show_stage("準備駕駛視角", int(_progress.max_value))
 	get_viewport().disable_3d = false
 	if DisplayServer.get_name() != "headless":
-		await RenderingServer.frame_post_draw
+		await _prewarm()
 	vehicle.process_mode = Node.PROCESS_MODE_INHERIT
 	quality.apply(0)
 	quality.set_process(true)
@@ -401,6 +416,11 @@ func _touch_lit(key: Key) -> bool:
 func _process(_delta: float) -> void:
 	if vehicle and not _ended:
 		hud.quality = quality.level
+		if traffic:   # 畫面時間＝最後一次 NPC 模擬之後又過了多久（含物理步之間的零頭）
+			var lag := _npc_dt + Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
+			traffic.set_lag(lag)
+			crowd.set_lag(lag)
+			oddities.lag = lag
 		hud.show_state(vehicle, map.lane_at(Geom.v2(vehicle.global_position), vehicle.global_position.y))
 
 
@@ -477,7 +497,7 @@ func _check_oddities(prev: Dictionary, cur: Dictionary) -> void:
 		_crash(cur, {}, {}, id)
 
 
-## 車流、行人、路上的東西走一步；畫質低時每 npc_every 步才走一次（一次走完累積的時間），
+## 車流、行人、路上的東西走一步；每 npc_every 步才走一次（一次走完累積的時間），
 ## 自己的車照樣每步都算，碰撞與禮讓行人的判定也每步都做
 func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 	var me := {"pos": Geom.v2(cur.pos), "dir": Geom.forward_of(cur.yaw),

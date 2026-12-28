@@ -30,6 +30,7 @@ var _cpu := 0.0
 var _last := 0
 var _measuring := false
 var _t := 0.0
+var _still := false   # 量切換畫質時鏡頭不動，免得量到第一次看到某些東西的編譯
 
 
 static func arg(key: String) -> String:
@@ -70,6 +71,9 @@ func _ready() -> void:
 		if arg("split") != "":
 			await _split(spot)
 			continue
+		if arg("switch") != "":
+			await _switch(spot)
+			continue
 		await _measure(spot)
 	print("BENCH_DONE")
 
@@ -98,6 +102,42 @@ func _measure(label: String, span := SPAN) -> void:
 	await get_tree().create_timer(1.0).timeout   # 留時間給量測程式截圖
 
 
+## 切換畫質時最慢的一幀：依序換到每一級（再換回 0），各看之後 1 秒內最長的幀時間
+func _switch(label: String) -> void:
+	main.quality.set_process(false)
+	_still = true
+	var worst := []
+	# seq=s0.86,h0,...：s 改解析度、h 開關影子，分出是哪一項卡
+	for what in (arg("seq") if arg("seq") != "" else "h0,s0.86,s0.84,h1").split(","):
+		_times.clear()
+		_last = Time.get_ticks_usec()
+		_measuring = true
+		if what[0] == "s":
+			get_viewport().scaling_3d_scale = float(what.substr(1))
+		else:
+			main.quality.sun.shadow_enabled = what.substr(1) == "1"
+		await get_tree().create_timer(1.0).timeout
+		_measuring = false
+		var w := 0.0
+		for t in _times:
+			w = maxf(w, t)
+		worst.append("%s:%.1f" % [what, w])
+	main.quality.apply(0)
+	await get_tree().create_timer(1.0).timeout
+	for to in [1, 2, 3, 4, 2, 0]:
+		_times.clear()
+		_last = Time.get_ticks_usec()
+		_measuring = true
+		main.quality.apply(to)
+		await get_tree().create_timer(1.0).timeout
+		_measuring = false
+		var ms := 0.0
+		for t in _times:
+			ms = maxf(ms, t)
+		worst.append("%d:%.1f" % [to, ms])
+	print("BENCH_SWITCH ", label, " ", JSON.stringify(worst))
+
+
 func _process(delta: float) -> void:
 	if not _measuring:
 		return
@@ -109,7 +149,7 @@ func _process(delta: float) -> void:
 	_prims += int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 	_objs += int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
 	_cpu += RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid())
-	if main.vehicle:   # 慢慢左右轉頭，各個方向都量到
+	if main.vehicle and not _still:   # 慢慢左右轉頭，各個方向都量到
 		main.vehicle.cam.rotation.y = sin(_t * 0.8) * 1.6
 
 

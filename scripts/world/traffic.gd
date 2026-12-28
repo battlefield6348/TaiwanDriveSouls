@@ -108,6 +108,8 @@ var _lead_hist := PackedFloat32Array()   # 玩家近 REACT 秒的車速，後車
 var _rear_end: Dictionary = {}
 var _player_obs := 0       # 玩家在障礙物清單裡的位置（迴圈中會回收 NPC，不能用 npcs.size()）
 var _dirty := false
+var _clock := 0.0          # 模擬時間（累加每步的 dt）
+var lag := 0.0             # 畫面時間落後最後一步模擬幾秒（main 每幀設定），畫面在前後兩步之間平順移動
 var density := 1.0         # 車流比例（自動畫質調整）；超出的車在 THIN 公尺外才收掉
 var _lamps: Dictionary     # 閃大燈與方向燈：{mm, buf}
 var _horns: Array = []     # AudioStreamPlayer3D
@@ -602,6 +604,7 @@ func _place(n: Dictionary) -> void:
 ## player：{pos, dir, half, speed, y}；peds：行人位置
 func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	_player = player
+	_clock += dt
 	_odd_step = 1 - _odd_step
 	_lead_hist.append(player.get("speed", 0.0))
 	if _lead_hist.size() > int(REACT / maxf(dt, 0.001)):
@@ -638,6 +641,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			npcs.remove_at(i)
 			continue
 		if n.crashed:   # 被撞：往撞擊方向滑行減速，機車倒地
+			_moving(n, dt)
 			var slid: Vector2 = n.pos + n.slide * dt
 			if n.near.any(func(m): return _touch(slid, n.dir, n.half, m) and not _touch(n.pos, n.dir, n.half, m)):
 				n.slide = Vector2.ZERO
@@ -656,6 +660,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			continue
 		var h: float = n.lag
 		n.lag = 0.0
+		_moving(n, h)
 		if n.parked > 0.0:
 			quirks.tend(n, h)
 			continue
@@ -741,6 +746,24 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 				and Geom.obb_overlap(n.pos, n.dir, n.half, player.pos, player.dir, player.half):
 			_rear_end = n
 	_dirty = true
+
+
+## 這一步要動之前記下原本的位置，畫面才能從這裡移到新位置
+func _moving(n: Dictionary, h: float) -> void:
+	n.p0 = n.pos
+	n.y0 = n.y
+	n.d0 = n.dir
+	n.t1 = _clock
+	n.h = h
+
+
+## 畫面上的位置 [平面位置, 高度, 車頭方向]：從上次移動前平順移到現在。遠處隔步更新的車 h 是兩步，
+## 會慢兩步但一樣連續
+func _shown(n: Dictionary) -> Array:
+	if not n.has("t1"):
+		return [n.pos, n.y, n.dir]
+	var a := clampf((lag + _clock - n.t1) / maxf(n.h, 0.001), 0.0, 1.0)
+	return [n.p0.lerp(n.pos, a), lerpf(n.y0, n.y, a), n.d0.slerp(n.dir, a)]
 
 
 ## 附近方格裡的障礙物索引
@@ -1403,7 +1426,14 @@ func _link(a: int, b: int, scooter: bool) -> Curve2D:
 	return _links[key]
 
 
-## 物理每秒固定 60 步，幀數較低時一幀會跑好幾步；模型位置每幀只上傳一次
+## 物理每秒固定 60 步，幀數較低時一幀會跑好幾步；模型位置每幀只上傳一次。
+## 車流每秒只模擬 30 次，畫面每幀都在前後兩步之間平順移動，高更新率螢幕上一樣順
+func set_lag(t: float) -> void:
+	if t != lag:
+		lag = t
+		_dirty = true
+
+
 func _process(_dt: float) -> void:
 	if _dirty:
 		_dirty = false
@@ -1422,8 +1452,9 @@ func _draw() -> void:
 		var c: int = far_counts[n.kind] if far else counts[n.kind]
 		if c >= k.mm.instance_count:
 			continue
-		var basis := _facing(n) * Basis(Vector3.BACK, n.roll * n.get("tip", 1.0))   # 倒地時繞車身縱軸翻倒
-		var body := Transform3D(basis, Vector3(n.pos.x, n.y + 0.35 * sin(n.roll), n.pos.y))
+		var at := _shown(n)
+		var basis := _facing(n, at[2]) * Basis(Vector3.BACK, n.roll * n.get("tip", 1.0))   # 倒地時繞車身縱軸翻倒
+		var body := Transform3D(basis, Vector3(at[0].x, at[1] + 0.35 * sin(n.roll), at[0].y))
 		if far:
 			MeshUtil.mm_put(k.far.buf, c, body, n.paint)
 			far_counts[n.kind] = c + 1
@@ -1449,8 +1480,8 @@ func _draw() -> void:
 	_draw_lamps()
 
 
-static func _facing(n: Dictionary) -> Basis:
-	return Basis(Vector3.UP, atan2(-n.dir.x, -n.dir.y)) * Basis(Vector3.RIGHT, n.pitch) * Basis(Vector3.BACK, n.get("bank", 0.0))
+static func _facing(n: Dictionary, dir: Vector2) -> Basis:
+	return Basis(Vector3.UP, atan2(-dir.x, -dir.y)) * Basis(Vector3.RIGHT, n.pitch) * Basis(Vector3.BACK, n.get("bank", 0.0))
 
 
 ## 閃大燈（車頭兩盞白燈，每 0.15 秒亮暗）與換道方向燈（車頭車尾琥珀色，每 0.4 秒）
@@ -1460,7 +1491,8 @@ func _draw_lamps() -> void:
 	for n in npcs:
 		if n.flash <= 0.0 and n.blink <= 0.0:
 			continue
-		var body := Transform3D(_facing(n), Vector3(n.pos.x, n.y, n.pos.y))
+		var at := _shown(n)
+		var body := Transform3D(_facing(n, at[2]), Vector3(at[0].x, at[1], at[0].y))
 		var hx: float = n.half.x - 0.2
 		var hy: float = n.half.y + 0.02
 		var y := 1.0 if n.scooter else 0.62

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const opts = Object.fromEntries(process.argv.slice(2).filter(a => a.startsWith('--')).map(a => a.slice(2).split('=')));
+const opts = Object.fromEntries(process.argv.slice(2).filter(a => a.startsWith('--')).map(a => { const [k, v] = a.slice(2).split('='); return [k, v ?? '1']; }));
 const query = process.argv.slice(2).filter(a => !a.startsWith('--')).join('&');
 const [w, h] = (opts.size || '1600x900').split('x').map(Number);
 const url = `${opts.url || 'http://localhost:8080/'}?bench=1${query ? '&' + query : ''}`;
