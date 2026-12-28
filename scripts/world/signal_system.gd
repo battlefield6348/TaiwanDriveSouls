@@ -56,12 +56,17 @@ var _flash := {}             # 閃光號誌燈色 "Y"／"R" -> material（所有
 
 ## crosswalks：行人穿越道 {a, b, walk}，兩端各立一支行人號誌；flashers：無號誌路口的閃光號誌 {pole, yaw, color}
 ## lanes：車道資料，車道指示牌依實際的指向畫
-func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: Array = []) -> void:
+## progress：建到一半讓出畫面用，沒給就一次建完
+func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: Array = [], progress := Callable()) -> void:
+	set_process(false)   # 還沒建完就更新燈號會漏掉後面的路口
 	for l in lanes:
 		if l.get("group", "") != "" and l.get("turns", "") != "":
 			var c: Array = l.center[-1]
 			_lane_turns.get_or_add(l.group, []).append([l.group, l.i, l.turns, Vector2(c[0], c[1]), l.n])
-	for s in signals:
+	for n in signals.size():
+		if progress.is_valid():
+			await progress.call("設定交通號誌", 7, 0.6 * n / signals.size())
+		var s: Dictionary = signals[n]
 		var total := 0.0
 		for c in s.cycle:
 			total += c.t
@@ -72,7 +77,10 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 				_groups[s.id + ":" + key] = [s.id, key]
 		for h in s.heads:
 			_add_head(_tile(h.head[0], h.head[1]), h, s.heads.any(func(o): return o.group == h.group and cos(o.yaw - h.yaw) < -0.3))
-	for x in crosswalks:
+	for n in crosswalks.size():
+		if progress.is_valid() and n % 16 == 0:
+			await progress.call("設定交通號誌", 7, 0.6 + 0.3 * n / crosswalks.size())
+		var x: Dictionary = crosswalks[n]
 		if _groups.has(x.walk):
 			var a := Vector2(x.a[0], x.a[1])
 			var b := Vector2(x.b[0], x.b[1])
@@ -92,6 +100,8 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 	var pole_mat := MeshUtil.mat(POLE)
 	var sign_mat := MeshUtil.vertex_color_mat()
 	for pair in _tiles.values():
+		if progress.is_valid():
+			await progress.call("設定交通號誌", 7, 0.9)
 		for k in 2:
 			var mi := MeshInstance3D.new()
 			mi.mesh = pair[k].commit()
@@ -100,6 +110,7 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			add_child(mi)
 			_mesh_of[pair[k]] = mi
+	set_process(true)
 
 
 ## 這個位置所在分塊的燈桿 SurfaceTool，並把 _signs 換成同一塊的

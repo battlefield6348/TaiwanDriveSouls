@@ -37,6 +37,10 @@ var _screen: ResultScreen
 var _start := {}       # 這一局的出生點 {pos, yaw}
 var _loading := CanvasLayer.new()
 var _stage := Label.new()
+var _built := false        # 街景與號誌建好了
+var _wanted := ""          # 街景還沒建完就選好的車
+var _yielded := 0          # 上次讓出畫面的時間（毫秒）
+var _status: Label         # 選單上的街景進度
 var _loading_title := "台灣駕駛魂"
 var _progress := ProgressBar.new()
 signal menu_ready
@@ -62,7 +66,7 @@ func _ready() -> void:
 	_progress.size = Vector2(460, 12)
 	_progress.show_percentage = false
 	_progress.step = 0.01
-	_progress.max_value = 8
+	_progress.max_value = 7
 	for part in ["background", "fill"]:
 		var style := StyleBoxFlat.new()
 		style.bg_color = Color("203b4e") if part == "background" else Color("74e5ce")
@@ -73,20 +77,42 @@ func _ready() -> void:
 	_build_environment()
 	map = LaneMap.load_json(MAPS[map_index])
 	rules_data = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
-	await MapBuilder.build(self, map, _show_stage)
-	await _show_stage("設定交通號誌", 7)
-	_add_signals()
+	# 先出選單，街景在選車時於背後建完；還沒建完就選了車，會等建完直接上路
 	_show_menu()
-	await _show_stage("準備街景預覽", 8)
-	_progress.value = _progress.max_value
+	get_viewport().disable_3d = true
 	_loading.hide()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_yielded = Time.get_ticks_msec()
+	await MapBuilder.build(self, map, _build_stage)
+	await _add_signals(_build_stage)
+	_built = true
+	_loading.hide()
+	if _wanted == "":
+		get_viewport().disable_3d = false
+		_status.text = ""
+		_chooser.get_node("Backdrop").hide()
 	menu_ready.emit()
+	if _wanted != "":
+		spawn(_wanted)
 
 
-func _add_signals() -> void:
+## 建置街景的進度。每做滿一小段時間才讓出一幀，讓選單保持能按；已經選好車就做久一點，早點建完
+func _build_stage(message: String, step: int, fraction := 0.0) -> void:
+	_progress.value = step - 1 + fraction
+	var percent := 100.0 * _progress.value / _progress.max_value
+	_stage.text = "%s\n\n%s中… %d%%" % [_loading_title, message, percent]
+	_status.text = "街景準備中，可以先選車　%d%%" % percent
+	if Time.get_ticks_msec() - _yielded < (25 if _wanted == "" else 120):
+		return
+	await get_tree().process_frame
+	_yielded = Time.get_ticks_msec()
+
+
+func _add_signals(progress := Callable()) -> void:
 	signals = SignalSystem.new()
 	add_child(signals)
-	signals.setup(map.data.signals, map.data.get("crosswalks", []), map.data.get("flashers", []), map.data.lanes)
+	await signals.setup(map.data.signals, map.data.get("crosswalks", []), map.data.get("flashers", []), map.data.lanes, progress)
 
 
 ## 重新開始：地圖留著不重建，只清掉這一局的車、車流、行人與結算畫面；號誌桿被撞斷過才重做號誌
@@ -145,6 +171,12 @@ func _show_menu() -> void:
 	add_child(_preview)
 	_chooser = CanvasLayer.new()
 	add_child(_chooser)
+	var backdrop := ColorRect.new()   # 街景還沒建好時的底色
+	backdrop.name = "Backdrop"
+	backdrop.color = Color("091d30")
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.visible = not _built
+	_chooser.add_child(backdrop)
 	var shade := ColorRect.new()
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	shade.color = Color("091d3038")
@@ -182,6 +214,10 @@ func _show_menu() -> void:
 			button.add_theme_stylebox_override(state, style)
 		button.pressed.connect(item[1])
 		menu.add_child(button)
+	_status = Label.new()
+	_status.add_theme_font_size_override("font_size", 18)
+	_status.add_theme_color_override("font_color", Color("74e5ce"))
+	menu.add_child(_status)
 	var credits := Label.new()
 	credits.text = "\n".join(map.data.get("attribution", []))
 	credits.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -195,6 +231,8 @@ func _show_menu() -> void:
 
 
 func _switch_map() -> void:
+	if not _built:   # 街景建到一半不能重載場景
+		return
 	map_index = (map_index + 1) % MAPS.size()
 	get_tree().reload_current_scene()
 
@@ -211,6 +249,7 @@ func _build_environment() -> void:
 	sky.ground_horizon_color = Color("c4d9e4")   # 從高處看，地圖盡頭與天空同色，不露出棕色的帶子
 	sky.ground_bottom_color = Color(0.72, 0.78, 0.86)
 	env.environment.sky.sky_material = sky
+	env.environment.sky.radiance_size = Sky.RADIANCE_SIZE_32   # 只用在淡淡的反光，預設大小要多花時間準備
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR   # 相容渲染器用天空環境光會整片泛白
 	env.environment.ambient_light_color = Color(0.62, 0.66, 0.72)
 	env.environment.ambient_light_energy = 0.35
@@ -268,6 +307,10 @@ func spawn(kind: String) -> void:
 	if _loading.visible or vehicle:
 		return
 	_loading_title = "已選擇汽車" if kind == "car" else "已選擇機車"
+	if not _built:
+		_wanted = kind
+		_loading.show()
+		return
 	if OS.has_feature("web"):
 		# 讓瀏覽器合成器在 WebGL 忙碌時仍能顯示動態回饋。
 		JavaScriptBridge.get_interface("document").body.setAttribute("data-driving", _loading_title)

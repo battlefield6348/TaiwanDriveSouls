@@ -18,7 +18,7 @@ func _initialize() -> void:
 	var steps := []
 	main._progress.value_changed.connect(func(value): steps.append(value))
 	await main.menu_ready
-	check(steps.size() >= 8 and steps.back() == 8, "地圖載入應持續回報進度直到完成")
+	check(steps.size() >= 7 and steps.back() > 6.0, "地圖載入應持續回報進度直到完成")
 	for i in range(1, steps.size()):
 		check(steps[i] >= steps[i-1], "讀取進度不可倒退")
 	var gantries: Array = main.find_children("*", "Label3D", true, false).filter(func(l): return l.text == "測試路口")
@@ -96,9 +96,13 @@ func _river(speed: float) -> void:
 	load("res://scripts/main.gd").map_index = 0
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
-	await main.menu_ready
+	while main._chooser == null:
+		await process_frame
+	check(not main._built, "選單應在街景建完前就出現")
 	main.spawn("car")
+	check(main._loading.visible and main.vehicle == null, "街景建好前選車應先等待")
 	await main.driving_ready
+	check(main._built and not main._loading.visible and main.vehicle.kind == "car", "街景建完應直接上路")
 	var v: Vehicle = main.vehicle
 	var r: Dictionary = main.map.data.river[0]
 	var i: int = r.pts.find_custom(func(p): return absf(p[0] + 270.0) < 0.1)

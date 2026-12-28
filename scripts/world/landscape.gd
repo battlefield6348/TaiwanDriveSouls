@@ -14,7 +14,7 @@ const RAIL_H := 0.95       # 國道水泥護欄高度
 const SOLID_BELOW := 6.0   # 橋面低於這個高度時下方是實心擋土牆（與 gen_highway.py 的 SIDE_OPEN 相同）
 
 
-static func build(root: Node3D, data: Dictionary) -> void:
+static func build(root: Node3D, data: Dictionary, progress: Callable) -> void:
 	var tiles := TiledMesh.new()   # 全部用頂點色，合成同一種材質
 	var walls := PackedVector3Array()
 	for b in data.get("barriers", []):
@@ -23,21 +23,26 @@ static func build(root: Node3D, data: Dictionary) -> void:
 		_deck(tiles, d)
 	for p in data.get("piers", []):
 		_pier(tiles, walls, p)
+	await progress.call("建置房屋與地景", 6, 0.6)
 	for c in data.curbs:
 		match c.get("kind", ""):
 			"ditch": _ditch(tiles, Geom.to_pts(c.pts))
 			"rail": _guardrail(tiles, c.pts)
 			"rock": _rock(tiles, c.pts)
 			"parapet": _extrude(tiles, _line3(c.pts), [[0.1, -0.02], [0.1, RAIL_H], [0.4, RAIL_H], [0.4, -DECK_T]], CONCRETE)
+	await progress.call("建置房屋與地景", 6, 0.7)
 	for b in data.get("bridges", []):
 		_bridge(tiles, b)
 	var water := TiledMesh.new()
 	for r in data.get("river", []):
 		_river(tiles, water, r)
+	await progress.call("建置房屋與地景", 6, 0.75)
 	for f in data.get("fields", []):
 		_field(tiles, f)
+	await progress.call("建置房屋與地景", 6, 0.8)
 	if data.has("terrain"):
 		_terrain(tiles, walls, data.terrain)
+	await progress.call("建置房屋與地景", 6, 0.85)
 	var mat := MeshUtil.vertex_color_mat()
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	tiles.commit(root, mat, true)
@@ -46,6 +51,7 @@ static func build(root: Node3D, data: Dictionary) -> void:
 	wet.roughness = 0.12
 	wet.cull_mode = BaseMaterial3D.CULL_DISABLED
 	water.commit(root, wet)
+	await progress.call("建置房屋與地景", 6, 0.95)
 	var trees := {}
 	for t in data.get("trees", []):
 		var h := absf(sin(t[0] * 12.9898 + t[1] * 78.233))

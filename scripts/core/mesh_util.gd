@@ -59,18 +59,24 @@ static func lens(parent: Node, r: float, depth: float, pos: Vector3, basis: Basi
 
 ## 合併網格用：把一個方塊的三角形加進 SurfaceTool（需另外設材質）
 static func add_box(st: SurfaceTool, size: Vector3, xf: Transform3D) -> void:
-	var h := size / 2
-	var faces := [
-		[Vector3(0, 0, 1), [Vector3(-h.x, -h.y, h.z), Vector3(h.x, -h.y, h.z), Vector3(h.x, h.y, h.z), Vector3(-h.x, h.y, h.z)]],
-		[Vector3(0, 0, -1), [Vector3(h.x, -h.y, -h.z), Vector3(-h.x, -h.y, -h.z), Vector3(-h.x, h.y, -h.z), Vector3(h.x, h.y, -h.z)]],
-		[Vector3(1, 0, 0), [Vector3(h.x, -h.y, h.z), Vector3(h.x, -h.y, -h.z), Vector3(h.x, h.y, -h.z), Vector3(h.x, h.y, h.z)]],
-		[Vector3(-1, 0, 0), [Vector3(-h.x, -h.y, -h.z), Vector3(-h.x, -h.y, h.z), Vector3(-h.x, h.y, h.z), Vector3(-h.x, h.y, -h.z)]],
-		[Vector3(0, 1, 0), [Vector3(-h.x, h.y, h.z), Vector3(h.x, h.y, h.z), Vector3(h.x, h.y, -h.z), Vector3(-h.x, h.y, -h.z)]],
-		[Vector3(0, -1, 0), [Vector3(-h.x, -h.y, -h.z), Vector3(h.x, -h.y, -h.z), Vector3(h.x, -h.y, h.z), Vector3(-h.x, -h.y, h.z)]],
-	]
-	for f in faces:
-		var q: Array = f[1]
-		add_quad(st, xf * q[0], xf * q[1], xf * q[2], xf * q[3], xf.basis * f[0])
+	var x := xf.basis.x * size.x / 2
+	var y := xf.basis.y * size.y / 2
+	var z := xf.basis.z * size.z / 2
+	var o := xf.origin
+	var a := o - x - y + z   # 前面（+z）左下、右下、右上、左上
+	var b := o + x - y + z
+	var c := o + x + y + z
+	var d := o - x + y + z
+	var e := o - x - y - z   # 後面同順序
+	var f := o + x - y - z
+	var g := o + x + y - z
+	var h := o - x + y - z
+	add_quad(st, a, b, c, d, xf.basis.z)
+	add_quad(st, f, e, h, g, -xf.basis.z)
+	add_quad(st, b, f, g, c, xf.basis.x)
+	add_quad(st, e, a, d, h, -xf.basis.x)
+	add_quad(st, d, c, g, h, xf.basis.y)
+	add_quad(st, e, f, b, a, -xf.basis.y)
 
 
 ## 逆時針（從法向量那面看）四邊形 a-b-c-d

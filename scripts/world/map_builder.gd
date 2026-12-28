@@ -40,7 +40,7 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 		_plane(root, g, 0.0, _paving_mat())
 	var asphalt := TiledMesh.new()
 	for index in m.data.roads.size():
-		if index > 0 and index % 1024 == 0:
+		if index > 0 and index % 128 == 0:
 			await progress.call("鋪設道路", 2, float(index) / m.data.roads.size())
 		var r: Dictionary = m.data.roads[index]
 		var pts := Geom.to_pts(r.pts)
@@ -64,7 +64,7 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	var yellow := TiledMesh.new()
 	var red := TiledMesh.new()
 	for index in m.data.paints.size():
-		if index > 0 and index % 1024 == 0:
+		if index > 0 and index % 256 == 0:
 			await progress.call("繪製路面標線", 3, float(index) / m.data.paints.size() * 0.6)
 		var p: Dictionary = m.data.paints[index]
 		var c := Vector2(p.center[0], p.center[1])
@@ -74,7 +74,7 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 		var hl: Vector2 = along * p.size[1] / 2
 		MeshUtil.add_ground_quad(white.at(c), c - hw - hl, c + hw - hl, c + hw + hl, c - hw + hl, Y_PAINT)
 	for index in m.lines.size():
-		if index % 1024 == 0:
+		if index % 128 == 0:
 			await progress.call("繪製路面標線", 3, 0.6 + 0.4 * index / m.lines.size())
 		_line(white, yellow, m.lines[index], red)
 	white.commit(root, _flat_mat(WHITE))
@@ -86,9 +86,11 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	await progress.call("配置行道樹與路燈", 5)
 	_props(root, m.data)
 	await progress.call("安裝道路標誌", 6)
-	preload("res://scripts/world/road_signs.gd").new().build(root, m)
+	var signs := preload("res://scripts/world/road_signs.gd").new()   # 建到一半會讓出畫面，要留著參照才不會被釋放
+	await signs.build(root, m, progress)
+	await progress.call("建置房屋與地景", 6, 0.5)
 	_buildings(root, m.data.buildings)
-	Landscape.build(root, m.data)
+	await Landscape.build(root, m.data, progress)
 
 
 static func _plane(root: Node3D, area: Array, y: float, mat: Material) -> void:
@@ -198,7 +200,7 @@ static func _curbs(root: Node3D, curbs: Array, progress: Callable, pave: bool) -
 	var asphalt := TiledMesh.new()
 	var bricks := TiledMesh.new()
 	for index in curbs.size():
-		if index > 0 and index % 1024 == 0:
+		if index > 0 and index % 128 == 0:
 			await progress.call("建置人行道", 4, float(index) / curbs.size())
 		var c: Dictionary = curbs[index]
 		var kind: String = c.get("kind", "")

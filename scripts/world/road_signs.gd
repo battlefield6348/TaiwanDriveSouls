@@ -18,7 +18,7 @@ var markings := {}
 var root: Node3D
 
 
-func build(parent: Node3D, map: LaneMap) -> void:
+func build(parent: Node3D, map: LaneMap, progress := Callable()) -> void:
 	root = parent
 	for stop in map.stop_lines:
 		var pose := _pose((stop.a + stop.b) / 2, stop.dir)
@@ -34,7 +34,10 @@ func build(parent: Node3D, map: LaneMap) -> void:
 	for a in map.data.get("arrows", []):
 		var at := Vector2(a.pos[0], a.pos[1])
 		marks.get_or_add(Vector2i((at / 10.0).floor()), []).append([at, a.get("size", [1.0, 2.5])[1] / 2 if a.has("text") else 2.5])
-	for lane in map.data.lanes:
+	for n in map.data.lanes.size():
+		if progress.is_valid() and n % 128 == 0:
+			await progress.call("安裝道路標誌", 6, 0.3 * n / map.data.lanes.size())
+		var lane: Dictionary = map.data.lanes[n]
 		if String(lane.get("hw", "")).begins_with("motorway"):   # 國道的標誌由地圖資料指定
 			continue
 		if lane.get("no_scooter", false) and lane.i >= 0:   # 左轉車道太短，只畫指向線與「左彎專用」
@@ -61,6 +64,8 @@ func build(parent: Node3D, map: LaneMap) -> void:
 			_overhead(frame.translated_local(Vector3(-(LANE*(lane.n-1)+sep)/2,0,0)), LANE*lane.n + sep, lane.road)
 			if not light:
 				_paint("慢", frame.translated_local(Vector3(0,0,23)))
+	if progress.is_valid():
+		await progress.call("安裝道路標誌", 6, 0.35)
 	for a in map.data.get("arrows", []):
 		var pos := Vector2(a.pos[0], a.pos[1])
 		var dir := Vector2(a.dir[0], a.dir[1])
