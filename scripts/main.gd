@@ -219,7 +219,7 @@ func _show_menu() -> void:
 	subtitle.add_theme_color_override("font_color", Color("74e5ce"))
 	menu.add_child(subtitle)
 	var location := Label.new()
-	location.text = map.data.name + "\n" + ("市區、環狀高速公路、跨河橋、鄉間與山路　碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
+	location.text = map.data.name + "\n" + ("台北、台中、高雄、花蓮　國道1、3號　北中南橫與台9線\n碰撞即結算" if map_index == 0 else "無車流與行人　練習路口駕駛")
 	location.add_theme_font_size_override("font_size", 19)
 	menu.add_child(location)
 	var keys := not TouchControls.active   # 觸控模式不顯示鍵盤按鍵提示

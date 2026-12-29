@@ -22,6 +22,7 @@ from pathlib import Path
 
 import gen_country
 import gen_highway
+import gen_island
 import gen_river
 import gen_streets
 from check_map import Paved
@@ -1238,6 +1239,7 @@ def main():
     rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else SEED)   # 可指定種子試不同的街道
     net = gen_streets.Net(rng)
     gen_river.attach(net)
+    island = gen_island.Island(net, random.Random(SEED + 1000))   # 獨立亂數：台北的街道不受影響
     nodes, ways, node = gen_streets.to_ways(net, rng)
 
     def way(ids, hw, name="", lanes=None, oneway=False, **extra):
@@ -1252,19 +1254,30 @@ def main():
     feet = gen_highway.stubs(ring, node, way)
     mountain = gen_country.Mountain(net)
     mountain.ways(node, way)
-    m, edges, paved = build(nodes, ways, "台灣大地圖（隨機生成）", rng)
-    gen_country.lift(m, edges, mountain)
+    freeways = island.ways(node, way)
+    fw_feet = [gen_highway.stubs(fw, node, way) for fw in freeways]
+    m, edges, paved = build(nodes, ways, "台灣（縮小版）", rng)
+    gen_country.lift(m, edges, gen_country.Multi([mountain, island.range]))
     gen_highway.build(m, paved, ring, feet)
+    for fw, f in zip(freeways, fw_feet):
+        gen_highway.build(m, paved, fw, f)
     gen_river.build(m, edges, net, paved)
 
     def buildable(c):
-        """河岸、山區與國道旁的綠帶不蓋房子。"""
+        """河岸、山區與國道旁的綠帶不蓋房子；台北以外看島上的地形。"""
+        if not (gen_island.TAIPEI[0] < c[0] < gen_island.TAIPEI[2] and gen_island.TAIPEI[1] < c[1] < gen_island.TAIPEI[3]):
+            return island.buildable(c)
         return gen_streets.near_line(c, net.river) > gen_streets.BAND and not gen_streets.inside(c, mountain.area) \
             and (gen_streets.inside(c, net.city) or not gen_streets.inside(c, net.ring[:-1]))
     m["buildings"] = place_buildings(m, rng, buildable)
     gen_country.scenery(m, rng, net, mountain)
-    # 市區鋪面範圍；其餘地面是草地
+    island.scenery(m, random.Random(SEED + 2000))
+    # 市區鋪面範圍（台北）與其他城市的範圍；其餘地面是草地，海岸線外是海
     m["paving"] = [r2(p) for p in offset(net.city, -30.0)[::2]]
+    m["towns"] = island.towns()
+    m["coast"] = [list(p) for p in gen_island.COAST]
+    xs, zs = [p[0] for p in gen_island.COAST], [p[1] for p in gen_island.COAST]
+    m["ground"] = [min(xs) - 200, min(zs) - 200, max(xs) + 200, max(zs) + 200]
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else ROOT / "maps" / "taiwan.json"
     out.write_text(json.dumps(m, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {out.name} ({out.stat().st_size // 1024} KB): roads={len(m['roads'])} lanes={len(m['lanes'])} "

@@ -81,6 +81,14 @@ class Mountain:
             num, den = num + w * y, den + w
         return min(num / den, self.net.valley(p))
 
+    region, cell = REGION, CELL
+
+    def valley(self, p):
+        return self.net.valley(p)
+
+    def covers(self, p):
+        return REGION[0] <= p[0] <= REGION[2] and REGION[1] <= p[1] <= REGION[3]
+
     def surface(self, p):
         """地形高度：路旁貼著路面，溪谷處則往下切（路面以橋跨過）。"""
         d, y = self.on_road(p)
@@ -105,6 +113,26 @@ class Mountain:
                 way([node(p) for p in pts], "tertiary", name, kind="mountain")
 
 
+class Multi:
+    """幾個山區合起來給 lift 用：路面高度取最近的山路；地形、溪谷依位置交給涵蓋那裡的山區（範圍不重疊）。"""
+
+    def __init__(self, parts):
+        self.parts = parts
+        self.roads = [r for q in parts for r in q.roads]
+
+    def on_road(self, p):
+        return min((q.on_road(p) for q in self.parts), key=lambda r: r[0])
+
+    def _at(self, p):
+        return next((q for q in self.parts if q.covers(p)), self.parts[-1])
+
+    def ground(self, p):
+        return self._at(p).ground(p)
+
+    def valley(self, p):
+        return self._at(p).valley(p)
+
+
 def lift(m, edges, mt):
     """把山路的路面、車道、標線抬到路面高度，路緣分成山壁、護欄與橋欄，並產生地形網格。"""
     lifted = {i for i, e in enumerate(edges) if e["kind"] == "mountain"}
@@ -125,7 +153,7 @@ def lift(m, edges, mt):
         L, run = poly_len(road["pts"]), None
         for k in range(int(L / 2) + 2):
             p = point_at(road["pts"], min(L, k * 2.0))[0]
-            over = k * 2.0 <= L and mt.net.valley(p) < height(p) - SPAN
+            over = k * 2.0 <= L and mt.valley(p) < height(p) - SPAN
             if over and run is None:
                 run = k * 2.0
             if not over and run is not None:
@@ -162,10 +190,13 @@ def lift(m, edges, mt):
             i = j
     m["curbs"] = curbs
 
-    x0, z0, x1, z1 = REGION
-    nx, nz = round((x1 - x0) / CELL), round((z1 - z0) / CELL)
-    ys = [round(mt.surface((x0 + i * CELL, z0 + j * CELL)), 1) for j in range(nz + 1) for i in range(nx + 1)]
-    m["terrain"] = {"x": x0, "z": z0, "cell": CELL, "nx": nx, "ys": ys}
+    m["terrains"] = []
+    for part in getattr(mt, "parts", [mt]):   # 每個山區各一張地形網格
+        x0, z0, x1, z1 = part.region
+        cell = part.cell
+        nx, nz = round((x1 - x0) / cell), round((z1 - z0) / cell)
+        ys = [round(part.surface((x0 + i * cell, z0 + j * cell)), 1) for j in range(nz + 1) for i in range(nx + 1)]
+        m["terrains"].append({"x": x0, "z": z0, "cell": cell, "nx": nx, "ys": ys})
 
     # 彎道警告標誌與山路速限，立在行進方向右側護欄外
     for road in mt.roads:

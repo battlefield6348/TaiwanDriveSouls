@@ -1346,7 +1346,7 @@ func test_areas(path: String) -> void:
 	var t := Traffic.new()
 	t.setup(m, sig)
 	var total := {}
-	for at in ["-28,-13", "縣道", "山路"]:
+	for at in ["-28,-13", "縣道", "山路北線"]:
 		var s := m.pick_spawn(at)
 		var me := {"pos": Geom.v2(s.pos), "dir": Vector2.UP, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": s.pos.y}
 		t.npcs.clear()
