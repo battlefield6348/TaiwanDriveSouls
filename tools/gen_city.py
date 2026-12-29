@@ -8,7 +8,7 @@
 座標：+x 東、-z 北（公尺），與遊戲座標相同。
 車道與標線依道路等級推算：
   幹道雙向 → 中央雙黃線；其他有劃線道路 → 黃虛線（分向線）
-  同向車道間 → 白虛線，號誌路口前 30m 改白實線（禁止變換車道線）
+  同向車道間 → 白虛線，號誌路口前 30m 改雙白實線（禁止變換車道線）
   號誌路口 → 行人穿越道、機慢車停止線，同向 2 車道以上的幹道加機慢車停等區與汽車停止線
 號誌：兩條以上不同的主、次要道路交會處設號誌。依進入方向分 A（主軸）／B（垂直）／C（斜向）時相，
   綠燈秒數依道路等級配置。
@@ -294,9 +294,9 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
                     solid = min(NO_CHANGE, bays[end]) if twisty else NO_CHANGE   # 扭扭路的漸變段是可變換車道的白虛線
                     if sig_end and blen > solid + 2:
                         out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in cut(line, 0, blen - solid)], "style": "dashed"})
-                        out["lines"].append({"id": f"{eid}_s{k}", "pts": [r2(p) for p in cut(line, blen - solid, blen)], "style": "solid"})
+                        out["lines"].append({"id": f"{eid}_s{k}", "pts": [r2(p) for p in cut(line, blen - solid, blen)], "style": "double_white"})
                     else:
-                        out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in line], "style": "solid" if sig_end else "dashed"})
+                        out["lines"].append({"id": f"{eid}_d{k}", "pts": [r2(p) for p in line], "style": "double_white" if sig_end else "dashed"})
             if twisty:
                 # 分向限制線貼著直行車道左側，到路口前不跟著往右偏；路面邊線在最外側車道右側
                 twist_s = front_s - bays[end] - TWIST
@@ -629,7 +629,7 @@ def left_bay(out, eid, path, stop, n, gap, inner, twist=None):
     add_arrows(out, {"center": straight}, "L")
     out["lines"].append({"id": f"{eid}_bd", "style": "dashed", "pts": [r2(p) for p in (
         weave(path, s0, s1, lambda s: gap - BAY_W * (1.0 - smooth((s - s0) / TWIST))) if ahead else offset(cut(path, s0, s1), gap))]})
-    out["lines"].append({"id": f"{eid}_bs", "pts": [r2(p) for p in offset(cut(path, s1, stop), gap)], "style": "solid"})
+    out["lines"].append({"id": f"{eid}_bs", "pts": [r2(p) for p in offset(cut(path, s1, stop), gap)], "style": "double_white"})
     if twist:
         return lane
     # 與對向車道間為分向限制線；漸變段左側劃槽化線，邊線跟著車道往左偏

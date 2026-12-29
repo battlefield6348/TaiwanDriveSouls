@@ -65,7 +65,7 @@ def arm(name):
         # 內外車道分隔線：上游虛線 → S 型偏移（虛線）→ 路口前禁止變換車道線
         lines.append({"id": lid("lane12_up"), "pts": R([[LANE, LEN], [LANE, z0]], yaw), "style": "dashed"})
         lines.append({"id": lid("lane12_shift"), "pts": R([[LANE, z0], [2 * LANE, z1]], yaw), "style": "dashed"})
-        lines.append({"id": lid("lane12_near"), "pts": R([[2 * LANE, z1], [2 * LANE, CAR_LINE]], yaw), "style": "solid"})
+        lines.append({"id": lid("lane12_near"), "pts": R([[2 * LANE, z1], [2 * LANE, CAR_LINE]], yaw), "style": "double_white"})
         # 路面邊線（上游路肩）往外偏移
         lines.append({"id": lid("edge"), "pts": R([[2 * LANE, LEN], [2 * LANE, z0], [HALF - 0.15, z1]], yaw), "style": "edge"})
         lanes += [
@@ -77,7 +77,7 @@ def arm(name):
     else:
         for i, x in enumerate([LANE, 2 * LANE]):
             lines.append({"id": lid(f"in{i}_dash"), "pts": R([[x, LEN], [x, CAR_LINE + NO_CHANGE]], yaw), "style": "dashed"})
-            lines.append({"id": lid(f"in{i}_solid"), "pts": R([[x, CAR_LINE + NO_CHANGE], [x, CAR_LINE]], yaw), "style": "solid"})
+            lines.append({"id": lid(f"in{i}_solid"), "pts": R([[x, CAR_LINE + NO_CHANGE], [x, CAR_LINE]], yaw), "style": "double_white"})
         for i, x in enumerate([LANE / 2, LANE * 1.5, 8.3]):
             lanes.append({"id": lid(f"in{i}"), "type": "through", "center": R([[x, LEN], [x, CAR_LINE]], yaw)})
             paints += arrow(x, 24, "straight", yaw)

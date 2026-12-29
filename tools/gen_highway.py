@@ -148,9 +148,9 @@ def build(m, paved, ring, feet):
                   lambda t: ramp_y(c - t), 8.0)
             lanes(f"{k}n", c - S0, z, [AUX], f"h{tag}{k}n0", f"h{tag}{k}n1", [[(f"{nk}p0", 2)]], 90)
 
-            # 外側邊線；加減速車道旁是可變換車道的虛線，匝道分岔處是實線
-            for key, t0, t1, style in (("s", last, a, "shoulder"), ("x", a, c + S0, "dashed"), ("xg", c + S0, c + SEP, "solid"),
-                                       ("t", c + SEP, c - SEP, "shoulder"), ("ng", c - SEP, c - S0, "solid"), ("n", c - S0, z, "dashed")):
+            # 外側邊線；加減速車道旁是可變換車道的虛線，匝道分岔處是雙白實線
+            for key, t0, t1, style in (("s", last, a, "shoulder"), ("x", a, c + S0, "dashed"), ("xg", c + S0, c + SEP, "double_white"),
+                                       ("t", c + SEP, c - SEP, "shoulder"), ("ng", c - SEP, c - S0, "double_white"), ("n", c - S0, z, "dashed")):
                 line(f"{k}{key}", t0, t1, edge, style)
             half = (last + a) / 2
             nxt_c = stops[nk][0] + (T if nk == 0 else 0)

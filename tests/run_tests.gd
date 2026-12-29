@@ -245,10 +245,10 @@ func test_rules() -> void:
 	ids = _drive(e, Vector2(4.95, 35), Vector2(1.65, 25), atan2(3.3, 10), {"turn": -1, "turn_age": 3.0})
 	check(ids == ["cross_no_change_line"], "從實線側切入左轉道應違規，得到 %s" % [ids])
 
-	# 路口前白實線
+	# 路口前雙白實線
 	e = _engine()
 	ids = _drive(e, Vector2(4.95, 30), Vector2(8.3, 20), -atan2(3.3, 10), {"turn": 1, "turn_age": 3.0})
-	check(ids == ["cross_no_change_line"], "路口前跨白實線應違規，得到 %s" % [ids])
+	check(ids == ["cross_no_change_line"], "路口前跨雙白實線應違規，得到 %s" % [ids])
 
 	# 雙黃線
 	e = _engine()

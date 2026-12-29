@@ -84,7 +84,7 @@
      16.3
     ]
    ],
-   "style": "solid"
+   "style": "double_white"
   },
   {
    "id": "S_edge",
@@ -172,7 +172,7 @@
      -16.3
     ]
    ],
-   "style": "solid"
+   "style": "double_white"
   },
   {
    "id": "N_in1_dash",
@@ -200,7 +200,7 @@
      -16.3
     ]
    ],
-   "style": "solid"
+   "style": "double_white"
   },
   {
    "id": "N_out0",
@@ -270,7 +270,7 @@
      -3.3
     ]
    ],
-   "style": "solid"
+   "style": "double_white"
   },
   {
    "id": "E_in1_dash",
@@ -298,7 +298,7 @@
      -6.6
     ]
    ],
-   "style": "solid"
+   "style": "double_white"
   },
   {
    "id": "E_out0",
@@ -368,7 +368,7 @@
      3.3
     ]
    ],
-   "style": "solid"
+   "style": "double_white"
   },
   {
    "id": "W_in1_dash",
@@ -396,7 +396,7 @@
      6.6
     ]
    ],
-   "style": "solid"
+   "style": "double_white"
   },
   {
    "id": "W_out0",
