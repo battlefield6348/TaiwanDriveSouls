@@ -52,6 +52,8 @@ const GIVE_WAY := 20.0     # 路口出口塞住時，在停止線前最多等幾
 const HOPELESS := 40.0     # 停在路口裡這麼久、玩家又看不到，就收掉重補，免得整個路口卡死
 const STUCK := 8.0         # 在路口內互相禮讓超過這麼久就先走（碰到了還是會停）
 const CRASH_V := 4.5       # NPC 互撞時接近的速度（m/s）到這裡算車禍，更慢只是碰到停住
+const TOPPLE_V := 1.0      # 滑過來的車多快就會撞倒旁邊的機車
+const BIKE_DRAG := 0.87    # 汽車每撞開一台機車剩下的車速比例（約 1300kg 對 200kg）
 const BACK_V := 1.2        # 頂住別人時倒車讓開的速度
 const CLEAR := Vector2(20.0, 60.0)   # 車禍後幾秒清走：玩家看不到時、看得到時
 const REACT := 0.8         # 看到玩家減速到開始反應的時間
@@ -643,11 +645,11 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			continue
 		if n.crashed:   # 被撞：往撞擊方向滑行減速，機車倒地
 			_moving(n, dt)
-			var slid: Vector2 = n.pos + n.slide * dt
-			if n.near.any(func(m): return _touch(slid, n.dir, n.half, m) and not _touch(n.pos, n.dir, n.half, m)):
-				n.slide = Vector2.ZERO
-			else:
-				n.pos = slid
+			if n.scooter:
+				_shove(n, player)
+			if n.slide != Vector2.ZERO:
+				_slide_into(n, dt)
+			n.pos += n.slide * dt
 			n.slide = n.slide.move_toward(Vector2.ZERO, 6.0 * dt)
 			n.down += dt
 			if n.down > (CLEAR.x if unseen(n.pos, player) else CLEAR.y):
@@ -1512,10 +1514,50 @@ func _draw_lamps() -> void:
 	MeshUtil.mm_count(_lamps.mm, count)
 
 
-## 玩家車身（中心、車頭方向、半寬半長）撞到的 NPC 車，沒有回傳空字典
+## 倒地的機車被玩家的車頂到：至少跟車子一樣快，被推著走
+func _shove(n: Dictionary, player: Dictionary) -> void:
+	var v: Vector2 = player.dir * player.get("speed", 0.0)
+	if v.dot(n.pos - player.pos) > 0.0 and n.slide.dot(v) < v.length_squared() \
+			and absf(n.y - player.get("y", 0.0)) < LaneMap.LEVEL and _touch(player.pos, player.dir, player.half, n):
+		n.slide = v
+
+
+## 滑行中的車這一步碰到別台：機車被撞倒、分走一半速度，再去撞下一台；汽車太重，擋下來
+func _slide_into(n: Dictionary, dt: float) -> void:
+	for m in npcs:
+		if m.id == n.id or absf(m.y - n.y) > LaneMap.LEVEL or not _touch(n.pos + n.slide * dt, n.dir, n.half, m):
+			continue
+		var v: Vector2 = n.slide - (m.slide if m.crashed else m.dir * m.speed)
+		if v.dot(m.pos - n.pos) <= 0.0:   # 正在分開
+			continue
+		if not m.scooter:
+			if not _touch(n.pos, n.dir, n.half, m):
+				n.slide = Vector2.ZERO
+				return
+		elif v.length() >= TOPPLE_V:
+			if m.crashed:
+				m.slide += v * 0.5
+			else:
+				knock(m, v * 0.5, n.pos)
+			n.slide -= v * 0.5
+
+
+## 玩家的汽車往前撞開碰到的每一台車，回傳車速剩下的比例：機車只減速一點，撞上汽車就停住
+func ram(me: Dictionary) -> float:
+	var keep := 1.0
+	var v: Vector2 = me.dir * me.speed
+	for n in npcs:
+		if n.crashed or absf(n.y - me.y) > LaneMap.LEVEL or v.dot(n.pos - me.pos) <= 0.0 or not _touch(me.pos, me.dir, me.half, n):
+			continue
+		knock(n, v * keep, me.pos)
+		keep *= BIKE_DRAG if n.scooter else 0.0
+	return keep
+
+
+## 玩家車身（中心、車頭方向、半寬半長）撞到的 NPC 車，沒有回傳空字典。已經倒地的機車是被推開，不算再撞一次
 func hit(c: Vector2, f: Vector2, h: Vector2, y := 0.0) -> Dictionary:
 	for n in npcs:
-		if absf(n.y - y) < LaneMap.LEVEL and Geom.obb_overlap(c, f, h, n.pos, n.dir, n.half):
+		if not (n.crashed and n.scooter) and absf(n.y - y) < LaneMap.LEVEL and Geom.obb_overlap(c, f, h, n.pos, n.dir, n.half):
 			return n
 	return {}
 

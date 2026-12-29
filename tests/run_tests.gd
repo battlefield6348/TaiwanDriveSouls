@@ -53,6 +53,7 @@ func _initialize() -> void:
 	test_alleys()
 	test_river()
 	test_npc_collision(BIG_MAP)
+	test_ram_group(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
 	test_left_phase(BIG_MAP)
 	test_speed_feel()
@@ -616,6 +617,51 @@ func test_npc_collision(path: String) -> void:
 			last.pos += last.dir * 9.0 / 60
 	var gap: float = last.pos.distance_to(t._player.pos) - last.half.y - 2.25
 	check(gap < 0.0 and gap > -0.6, "NPC 撞上玩家的車應停在車尾，不能開進車裡（%.2f m）" % gap)
+	t.free()
+	crowd.free()
+	sig.free()
+
+
+## 汽車衝進一群停著的機車：整群都倒，不是只倒最近的一台；只撞倒一台，它滑出去也會連環撞倒別台
+func test_ram_group(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	var crowd := Crowd.new()
+	t.setup(m, sig)
+	t.crowd = crowd
+	t.density = 0.0
+	var lane: int = range(t._lane.size()).filter(func(i): return t._lane[i].alley and t._lane[i].len > 60.0)[0]
+	for car in [true, false]:
+		t.npcs.clear()
+		crowd.peds.clear()
+		for k in 9:
+			t._spawn(lane, 30.0, true)
+		var dir: Vector2 = t.npcs[0].dir
+		var at: Vector2 = t._lane[lane].ride.sample_baked(30.0)
+		for k in 9:   # 三排、每排三台
+			var n: Dictionary = t.npcs[k]
+			var side := (k % 3 - 1) * 0.8
+			n.merge({"s": 30.0 + (k / 3) * 2.0, "side": side, "side0": side, "habit": side, "weave": false, "speed": 0.0, "vmax": 0.0}, true)
+			t._place(n)
+		var me := {"pos": at - dir * 3.0, "dir": dir, "half": Vector2(0.9, 2.25), "speed": 12.0, "y": 0.0}
+		if not car:
+			me.speed = 0.0
+			t.knock(t.npcs[1], dir * 12.0, me.pos)
+		for k in 180:
+			me.speed *= t.ram(me)
+			t.step(1.0 / 60, me, PackedVector2Array())
+			me.speed = move_toward(me.speed, 0.0, 1.2 / 60)
+			me.pos += dir * me.speed / 60
+		var down: int = t.npcs.filter(func(n): return n.crashed).size()
+		print("  撞機車群（%s）：倒 %d 台，剩 %.1f m/s" % ["汽車" if car else "機車", down, me.speed])
+		check(down == 9 if car else down >= 3, "撞進機車群應倒一整群，只倒 %d 台" % down)
+		check(crowd.peds.size() == down, "每台倒地的機車各摔出一個騎士")
+		if car:
+			check(me.speed > 0.5 and me.speed < 8.0, "撞開機車應逐台減速但不會當場停住（%.1f m/s）" % me.speed)
+			check(t.hit(me.pos, me.dir, me.half).is_empty(), "倒地的機車不應再算一次車禍")
 	t.free()
 	crowd.free()
 	sig.free()
