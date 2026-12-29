@@ -35,7 +35,7 @@ static func run(main: Node3D) -> void:
 	_put(root, VehicleVisuals.bake_bus(), Vector3(4, 0, 0), Color.WHITE)
 	_put(root, VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, true), Vector3(-4, 0, 0))
 	_put(root, VehicleVisuals.bake_scooter(Traffic.SCOOTERS[1][0], c[1], c[2], false, true, true, false, true), Vector3(-6, 0, 0))
-	_put(root, VehicleVisuals.bake_car(load("res://assets/vehicles/sedan.glb")), Vector3(-10, 0, 0), Color(0.6, 0.62, 0.64))
+	_put(root, VehicleVisuals.bake_car(load("res://assets/vehicles/sedan.glb")), Vector3(-10, 0, 0), Color(0.75, 0.12, 0.1))   # 紅色：看飾條、輪子有沒有被染色
 	_put(root, VehicleVisuals.bake_car(load("res://assets/vehicles/taxi.glb")), Vector3(-13, 0, 0), Traffic.TAXI)
 	_put(root, VehicleVisuals.bake_scooter(c[0], c[1], c[2], true, true, true, true), Vector3(-4, 0, 6))   # 遠處用的簡化版
 	_put(root, VehicleVisuals.bake_bus(true), Vector3(4, 0, 14), Color.WHITE)

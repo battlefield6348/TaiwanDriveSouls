@@ -21,6 +21,11 @@ const LED_DIGITS := {
 }
 const PLATE_WHITE := Vector2(0.03, 0.85)   # Kenney 色票裡的白、深灰
 const PLATE_INK := Vector2(0.15, 0.6)
+const NEUTRALS := [   # Kenney 色票裡的中性色 [顏色, 貼圖座標]（烤漆那一列除外）
+	[Color("000000"), Vector2(0.5, 0.078)], [Color("38383d"), Vector2(0.156, 0.578)], [Color("494957"), Vector2(0.219, 0.578)],
+	[Color("4f5260"), Vector2(0.531, 0.578)], [Color("868ba1"), Vector2(0.406, 0.578)], [Color("a0a8c9"), Vector2(0.656, 0.578)],
+	[Color("acb4d7"), Vector2(0.719, 0.578)], [Color("e9e9f1"), Vector2(0.844, 0.578)], [Color("ffffff"), Vector2(0.031, 0.828)],
+]
 const PAINT := Color(0.88, 0.37, 0.27)   # 對照 Kenney 色票的車身紅
 const SKIRT := Color(0.42, 0.43, 0.51)
 const TRIM := Color(0.2, 0.2, 0.21)
@@ -120,22 +125,27 @@ static func car_axles(scene: PackedScene) -> Array:
 
 
 ## NPC 用：把 Kenney 車型（車身＋四輪）烘成單一網格，比例與玩家車相同，給 MultiMesh 一次畫完；
-## with_wheels 為 false 時不含輪子（輪子另外畫）；plates 前後掛車牌。烤漆獨立成一面，顏色由 MultiMesh 逐車指定
-static func bake_car(scene: PackedScene, with_wheels := true, plates := true) -> ArrayMesh:
+## with_wheels 為 false 時不含輪子（輪子另外畫）；plates 前後掛車牌；far 烘入不轉的簡單輪子。
+## 烤漆獨立成一面，顏色由 MultiMesh 逐車指定；輪子、車牌與轎車飾條都併進車身貼圖那一面，才不會被烤漆染色
+static func bake_car(scene: PackedScene, with_wheels := true, plates := true, far := false) -> ArrayMesh:
 	var model: Node3D = scene.instantiate()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var turn := Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)   # 模型車頭朝 +z，轉成 -z
 	var mat: Material
-	var wheels := Profile.new()
+	var parts := Profile.new()
+	var any := scene == SEDAN
 	if scene == SEDAN:
-		_sedan_trim(wheels)
+		_sedan_trim(parts)
 	for n in model.get_children():
 		if not n is MeshInstance3D:
 			continue
 		if n.name.begins_with("wheel-"):
 			if with_wheels:
-				_wheel_mesh(wheels, turn * _axle(n.position), WHEEL_R, 0.113)
+				_wheel_mesh(parts, turn * _axle(n.position), WHEEL_R, 0.113)
+			elif far:
+				_far_wheel(parts, turn * _axle(n.position), WHEEL_R, 0.113)
+			any = any or with_wheels or far
 			continue
 		var xf := Transform3D(Basis.from_scale(BODY_SCALE), Vector3.ZERO) * (n as Node3D).transform
 		for i in n.mesh.get_surface_count():
@@ -145,14 +155,12 @@ static func bake_car(scene: PackedScene, with_wheels := true, plates := true) ->
 	var arr := st.commit_to_arrays()
 	if plates:
 		arr = _car_plates(arr)
-	var mesh := _split_paint(arr, mat)
-	if with_wheels or scene == SEDAN:   # 沒有零件還呼叫 finish 會蓋掉車身的材質
-		wheels.finish(mesh)
-	return mesh
+	if any:
+		arr = _merge(arr, _on_palette(parts))
+	return _split_paint(arr, mat)
 
 
-## 前後保桿中間掛車牌：找車身在車牌高度最前、最後的位置。車牌併進車身貼圖那一面，
-## 用色票裡的白與深灰（頂點色的面會被逐車的烤漆顏色染色，白牌會變成車身色）
+## 前後保桿中間掛車牌：找車身在車牌高度最前、最後的位置。用色票裡的白與深灰
 static func _car_plates(arr: Array) -> Array:
 	var y := 0.42
 	var zf := 0.0
@@ -173,13 +181,44 @@ static func _car_plates(arr: Array) -> Array:
 			MeshUtil.add_box(st, Vector3(0.026, 0.08, 0.004), Transform3D(Basis(), at + Vector3(x, 0, 0.007 * end[1])))
 	st.index()
 	st.generate_tangents()
-	var add := st.commit_to_arrays()
+	return _merge(arr, st.commit_to_arrays())
+
+
+## 頂點色零件改用貼圖座標：每個頂點換成色票裡最接近的中性色（頂點色的面會被逐車的烤漆顏色染色）
+static func _on_palette(p: Profile) -> Array:
+	p.st.generate_normals()
+	var src := p.st.commit_to_arrays()
+	var vs: PackedVector3Array = src[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = src[Mesh.ARRAY_NORMAL]
+	var cs: PackedColorArray = src[Mesh.ARRAY_COLOR]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var uv_of := {}
+	for i in vs.size():
+		var c := cs[i]
+		if not uv_of.has(c):
+			var best := INF
+			for sw in NEUTRALS:
+				var d := Vector3(c.r - sw[0].r, c.g - sw[0].g, c.b - sw[0].b).length_squared()
+				if d < best:
+					best = d
+					uv_of[c] = sw[1]
+		st.set_normal(ns[i])
+		st.set_uv(uv_of[c])
+		st.add_vertex(vs[i])
+	st.index()
+	st.generate_tangents()
+	return st.commit_to_arrays()
+
+
+## 把 add 的三角形接到 arr 後面（兩邊要有相同的頂點資料）
+static func _merge(arr: Array, add: Array) -> Array:
 	var base: int = arr[Mesh.ARRAY_VERTEX].size()
 	for k in Mesh.ARRAY_MAX:
 		if arr[k] == null or k == Mesh.ARRAY_INDEX:
 			continue
 		if add[k] == null:
-			push_error("車牌缺少頂點資料 %d" % k)
+			push_error("合併網格缺少頂點資料 %d" % k)
 			continue
 		arr[k].append_array(add[k])
 	for i: int in add[Mesh.ARRAY_INDEX]:
@@ -189,11 +228,7 @@ static func _car_plates(arr: Array) -> Array:
 
 ## NPC 遠處用：車身連同不會轉的簡單輪子烘成一個網格，再簡化成約三分之一面數
 static func bake_car_far(scene: PackedScene) -> ArrayMesh:
-	var mesh := bake_car(scene, false)
-	var wheels := Profile.new()
-	for a in car_axles(scene):
-		_far_wheel(wheels, a[0], WHEEL_R, 0.113)
-	return MeshUtil.simplified(wheels.finish(mesh))
+	return MeshUtil.simplified(bake_car(scene, false, true, true))
 
 
 static func _far_wheel(m: Profile, pos: Vector3, r: float, width: float) -> void:
