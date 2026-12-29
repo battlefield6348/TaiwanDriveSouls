@@ -40,6 +40,7 @@ func _initialize() -> void:
 	v.controls.belt = true
 	v.controls.parked = false
 	v.global_position = Vector3(4.95, 0, 90)
+	main._practice = true   # 練習模式：違規當下要提示
 	for i in 240:   # 約 4 秒、每秒約 12m，跨過 z≈59 的偏移虛線
 		v.speed = 12.0
 		await physics_frame
@@ -47,6 +48,7 @@ func _initialize() -> void:
 	await physics_frame
 	var ids = main.violations.map(func(x): return x.id)
 	check(ids == ["lane_change_no_signal"], "應記錄一筆未打方向燈，得到 %s" % [ids])
+	check(main.hud._toast == "違規：變換車道未依規定顯示方向燈", "練習模式應當下提示違規項目，得到 %s" % main.hud._toast)
 	main.finish()
 	await process_frame
 	await process_frame
