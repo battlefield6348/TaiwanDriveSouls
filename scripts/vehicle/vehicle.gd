@@ -35,7 +35,9 @@ var _moved_once := false
 var _head := Node3D.new()   # 鏡頭的支點，撞擊震動加在這裡，不影響滑鼠轉的視角
 var _shake := 0.0           # 目前震動強度 0～1
 var _fov := 0.0             # 靜止時的視野角
-var _wind := AudioStreamPlayer.new()
+var _wind := AudioStreamPlayer.new()   # 車內行駛的聲音（路面＋風切），跟車速變大聲、變高
+var _horn := AudioStreamPlayer.new()
+var _horn_level := 0.0                 # 放開喇叭時很快淡出，聲音不會突然斷掉
 var clock := 0.0
 var height_at: Callable   # func(p: Vector2, near_y: float) -> float：腳下路面高度，沒設就是平地
 var _brake_light := false
@@ -77,10 +79,12 @@ func _ready() -> void:
 	_view.add_child(_head)
 	_head.add_child(cam)
 	cam.current = true
-	_wind.stream = _wind_sound()
+	_wind.stream = CABIN
 	_wind.volume_db = -80.0
 	add_child(_wind)
 	_wind.play()
+	_horn.stream = HORN_HOLD
+	add_child(_horn)
 	for m in view.mirrors:
 		_add_mirror(m)
 
@@ -248,8 +252,10 @@ func _physics_process(dt: float) -> void:
 	_shake *= exp(-6.0 * dt)
 	_head.rotation = Vector3(sin(clock * 71.0), 0.5 * sin(clock * 53.0), sin(clock * 89.0)) * (SHAKE * _shake + _speed_rumble())
 	cam.fov = _fov + RUSH_FOV * _rush()
-	_wind.volume_db = linear_to_db(maxf(0.0001, 0.6 * _rush()))
-	_wind.pitch_scale = 0.7 + 0.6 * _rush()
+	var v := clampf(absf(speed) / spec.max, 0.0, 1.0)
+	_wind.volume_db = linear_to_db(maxf(0.0001, 0.5 * (0.35 * v + 0.65 * v * v)))
+	_wind.pitch_scale = 0.8 + 0.4 * v
+	_update_horn(dt)
 	clock += dt
 	var cur := snapshot()
 	visuals.apply(cur)
@@ -268,30 +274,20 @@ func _speed_rumble() -> float:
 	return RUMBLE * 0.2 * smoothstep(150.0 / 3.6, 180.0 / 3.6, absf(speed))
 
 
-## 風切聲：低通雜訊，程式產生，不用音檔；尾端疊回開頭，循環時沒有接縫
-static func _wind_sound() -> AudioStreamWAV:
-	var rate := 22050
-	var n := rate * 2
-	var fade := rate / 4
-	var raw := PackedFloat32Array()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 1
-	var low := 0.0
-	for i in n + fade:
-		low = lerpf(low, rng.randf_range(-1.0, 1.0), 0.12)
-		raw.append(low)
-	var data := PackedByteArray()
-	data.resize(n * 2)
-	for i in n:
-		var v := lerpf(raw[n + i], raw[i], float(i) / fade) if i < fade else raw[i]
-		data.encode_s16(i * 2, int(clampf(v * 1.5, -1.0, 1.0) * 32767))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = rate
-	w.data = data
-	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	w.loop_end = n
-	return w
+## 實錄音檔（CC0，來源見 assets/audio/CREDITS.txt）。
+## 車內行駛聲是 10 秒的循環；喇叭先播一次起音，按住時在第 5600 個樣本～結尾之間循環（循環點寫在 .import）
+const CABIN := preload("res://assets/audio/cabin.ogg")
+const HORN_HOLD := preload("res://assets/audio/horn_hold.wav")
+
+
+## 喇叭：按下從起音播，按住循環，放開 0.04 秒淡出
+func _update_horn(dt: float) -> void:
+	_horn_level = 1.0 if controls.horn else maxf(0.0, _horn_level - dt / 0.04)
+	if controls.horn and not _horn.playing:
+		_horn.play()
+	elif _horn_level <= 0.0 and _horn.playing:
+		_horn.stop()
+	_horn.volume_db = linear_to_db(maxf(0.0001, 0.8 * _horn_level))
 
 
 ## 震動一下；strength 0～1，連續撞擊取較強的，不累加

@@ -151,4 +151,6 @@ docker compose -f docker/compose.yml up -d web         # http://localhost:8080
 
 汽車外觀（玩家轎車與 NPC 車輛）為 Kenney「Car Kit」模型（www.kenney.nl），採 CC0 1.0（見 `assets/vehicles/LICENSE-kenney-car-kit.txt`）。
 
+喇叭與車內行駛聲是 Freesound 上的 CC0 實錄音檔，經裁切與循環處理（來源見 `assets/audio/CREDITS.txt`）。
+
 汽車內裝與地圖全部由程式生成，未使用外部地圖資料。

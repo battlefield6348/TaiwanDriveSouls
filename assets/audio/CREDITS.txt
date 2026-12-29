@@ -1,0 +1,8 @@
+音檔都是 CC0（公眾領域），取自 Freesound，經過裁切、轉單聲道、正規化與循環接縫處理。
+
+horn.wav、horn_hold.wav
+  "car horn.wav" by keweldog — https://freesound.org/s/182474/ — CC0 1.0
+
+cabin.ogg
+  "Car Driving Interior Perspective" by Kinoton — https://freesound.org/s/397115/ — CC0 1.0
+  （取 236～246 秒）

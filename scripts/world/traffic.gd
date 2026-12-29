@@ -242,7 +242,7 @@ func setup(m: LaneMap, signals: SignalSystem) -> void:
 	var lamp_buf := PackedFloat32Array()
 	lamp_buf.resize(lamp_count * 16)
 	_lamps = {"mm": MeshUtil.multimesh(self, lamp, lamp_count, true), "buf": lamp_buf}
-	var horn := _horn_sound()
+	var horn: AudioStream = preload("res://assets/audio/horn.wav")   # 實錄的汽車喇叭單響（CC0）
 	for k in 3:
 		var a := AudioStreamPlayer3D.new()
 		a.stream = horn
@@ -1335,24 +1335,6 @@ func _play_horn(at: Vector3) -> void:
 			a.global_position = at
 			a.play()
 			return
-
-
-## 兩個音高的汽車喇叭聲，程式產生，不用音檔
-static func _horn_sound() -> AudioStreamWAV:
-	var rate := 22050
-	var data := PackedByteArray()
-	var n := int(rate * 0.5)
-	data.resize(n * 2)
-	for i in n:
-		var t := float(i) / rate
-		var env := minf(1.0, minf(t / 0.02, (0.5 - t) / 0.05))
-		var v := tanh(2.5 * (sin(TAU * 415.0 * t) + sin(TAU * 523.0 * t))) * 0.35 * env
-		data.encode_s16(i * 2, int(v * 32767))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS
-	w.mix_rate = rate
-	w.data = data
-	return w
 
 
 static func _stop_speed(dist: float) -> float:
