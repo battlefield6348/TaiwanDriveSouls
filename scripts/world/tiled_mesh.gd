@@ -44,6 +44,8 @@ func commit(root: Node3D, mat: Material, cast_shadow := false) -> void:
 	for key in _tools:
 		var center := Vector3((key.x + 0.5) * TILE, 0, (key.y + 0.5) * TILE)
 		var arr: Array = _tools[key].commit_to_arrays()
+		if arr[Mesh.ARRAY_VERTEX] == null:   # 這塊沒有畫到任何三角形（例如地面格子全被裁掉）
+			continue
 		arr[Mesh.ARRAY_VERTEX] = Transform3D(Basis(), -center) * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)

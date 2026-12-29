@@ -1212,6 +1212,13 @@ func _signal(n: Dictionary, di: int, secs: float) -> void:
 
 
 ## 要左轉的車開到漸變段起點就接進左轉車道（起點在內側車道中心線上，位置連續），之前 15m 開始打方向燈
+## 換到新車道時想開的車速：照速限；特殊車輛（垃圾車、微電車等）維持自己的車速，不等下次看路才蓋回來
+func _vmax(n: Dictionary) -> float:
+	if quirks and n.get("mode", "") not in ["", "chase", "wait"]:
+		return quirks.pace(n)
+	return _lane[n.lane].limit / 3.6 * n.pace
+
+
 func _enter_bay(n: Dictionary, moved: float) -> void:
 	var l: Dictionary = _lane[n.lane]
 	if n.s > l.from - 15.0 and n.s <= l.from + moved:
@@ -1242,7 +1249,7 @@ func _shift(n: Dictionary, k: int, di: int, tight := false) -> bool:
 		n.scan = 0.0
 	n.annoy = 0.0
 	_signal(n, di, 3.0)
-	n.vmax = _lane[k].limit / 3.6 * n.pace
+	n.vmax = _vmax(n)
 	_choose(n)
 	return true
 
@@ -1374,7 +1381,7 @@ func _advance(n: Dictionary) -> bool:
 				n.s += n.enter
 				n.enter = 0.0
 				n.side = Quirks.U_SIDE
-			n.vmax = _lane[n.lane].limit / 3.6 * n.pace
+			n.vmax = _vmax(n)
 			n.go = false
 			n.full = 0.0
 			n.halt = 0.0
