@@ -31,6 +31,8 @@ const NAMES := {"garbage": "垃圾車", "ebike": "微電車", "trike": "回收�
 const BIG := ["garbage", "gravel", "coach", "procession"]
 const FAR := Vector2(60.0, 130.0)   # 特殊車輛生成在玩家多遠處
 
+const LAPSE := Vector2(8.0, 16.0)   # 每隔幾秒讓鏡頭前的一台車違規一次（找得到合適的車才會發生）
+var _lapse := LAPSE.x
 var t: Traffic
 var odd: Oddities
 var _kind := {}              # 名稱 -> Traffic._kinds 的索引
@@ -108,6 +110,37 @@ func _become(n: Dictionary, kind: String) -> void:
 	n.kind = _kind[kind]
 	n.half = t._kinds[n.kind].half
 	n.paint = null if n.scooter else (Color(0.95, 0.75, 0.85) if kind == "coach" else t._kinds[n.kind].paints.pick_random())
+
+
+## 讓玩家鏡頭前的一台車違規，行車紀錄器才有東西可拍：搶紅燈、在路口前的雙白實線硬切、不打燈轉彎或換道
+func misbehave(dt: float) -> void:
+	_lapse -= dt
+	if _lapse > 0.0:
+		return
+	_lapse = 1.0   # 這次沒有合適的車，一秒後再找
+	var seen := t.npcs.filter(func(n): return not n.link and not n.bus and not n.extra and not n.crashed and n.speed > 3.0 and t.player_sees(n))
+	seen.shuffle()
+	for n in seen:
+		var l: Dictionary = t._lane[n.lane]
+		var left: float = n.len - n.s
+		if l.group != "" and t._signals.state(l.group) == "R" and left < 30.0:
+			n.runs_red = true
+		elif l.group != "" and left > 26.0 and left < 40.0:
+			if not [-1, 1].any(func(di): return _cut(n, di)):
+				continue
+		elif left > 45.0 and not l.motorway:
+			n.signals = false
+			if n.next_turn == 0 and not [-1, 1].any(func(di): return _cut(n, di)):
+				continue
+		else:
+			continue
+		_lapse = randf_range(LAPSE.x, LAPSE.y)
+		return
+
+
+func _cut(n: Dictionary, di: int) -> bool:
+	var k := t._beside(t._lane[n.lane], di)
+	return k >= 0 and not (n.scooter and t._lane[k].no_scooter) and t._shift(n, k, di)
 
 
 ## 每步呼叫一次：把附近的停車點放上車，偶爾生成特殊車輛

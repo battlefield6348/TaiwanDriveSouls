@@ -59,6 +59,7 @@ func _initialize() -> void:
 	await _hit_pole(2.0)
 	await _hit_pole(12.0)
 	await _touch()
+	await _dashcam()
 	await _river(12.0)
 	await _river(1.5)
 	print("smoke done, failures = %d" % _fail)
@@ -80,6 +81,75 @@ func _restart(main) -> void:
 	check(main.vehicle.cam.current and not main._ended, "重新開始後可以再開一局")
 	check(main.get_child_count() <= world, "上一局的東西應清乾淨")
 	await main.get_tree().process_frame   # 訊號發完才能釋放場景
+
+
+## 行車紀錄器：前方的車跨雙白實線 → 自動存一段 → 停妥才能看 → 看片時車流與號誌照走、畫面演錄下的 → 檢舉 → 結算公布
+func _dashcam() -> void:
+	load("res://scripts/main.gd").map_index = 0
+	var main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await main.menu_ready
+	main.spawn()
+	await main.driving_ready
+	var v: Vehicle = main.vehicle
+	var t: Traffic = main.traffic
+	var cam: Dashcam = main.dashcam
+	t.density = 0.0
+	t.quirks._lapse = INF
+	await physics_frame
+	t.npcs.clear()
+	main.crowd.peds.clear()
+	var lane: int = range(t._lane.size()).filter(func(i): return t._lane[i].len > 100.0 and t._lane[i].group != "" and t._lane[i].i == 1 and not t._lane[i].motorway and t._beside(t._lane[i], -1) >= 0)[0]
+	var l: Dictionary = t._lane[lane]
+	var at: Vector2 = l.curve.sample_baked(l.len - 52.0)
+	var dir: Vector2 = at.direction_to(l.curve.sample_baked(l.len - 47.0))
+	v.global_position = Vector3(at.x, 0, at.y)
+	v.rotation.y = atan2(-dir.x, -dir.y)
+	t._spawn(lane, l.len - 38.0, false)
+	var n: Dictionary = t.npcs[0]
+	n.merge({"next_turn": 0, "bay": false, "speed": 9.0, "signals": true, "quirk": "", "wander": INF}, true)
+	for k in 20:
+		await physics_frame
+	check(t._shift(n, t._beside(l, -1), -1), "前車應開始換道")
+	for k in 240:
+		await physics_frame
+	var got: Array = cam.clips.filter(func(c): return c.who == n.id and "cross_no_change_line" in c.ids)
+	check(got.size() == 1 and got[0].has("clip"), "前車跨雙白實線應自動存一段，得到 %s" % [cam.clips.map(func(c): return c.ids)])
+	check(main.violations.all(func(x): return x.who == RuleEngine.PLAYER), "別人的違規不應算到玩家頭上")
+	cam.clips = got
+	v.controls.parked = false
+	main._open_review()
+	check(main._review == null, "沒拉手煞車不能看片")
+	v.controls.parked = true
+	main._open_review()
+	check(main._review != null and not v.input_enabled, "停妥拉手煞車可以看片")
+	var clock: float = main.signals.clock
+	var sim: float = t._clock
+	for k in 30:
+		await physics_frame
+		await process_frame
+	check(main.signals.clock > clock and t._clock > sim and main.signals.override_clock == null, "看片時車流與號誌應照常進行")
+	check(t.replaying and main.signals.replay_clock < clock, "看片時畫面應演錄下的時刻")
+	if not got.is_empty():
+		check(main._review._replay._target().size() == 3, "重播應框出違規的車")
+		main._review._report("cross_no_change_line")
+	check(cam.clips.is_empty() and cam.reports.size() == 1, "檢舉後應移出待處理清單")
+	main._close_review()
+	await process_frame
+	check(not t.replaying and main.signals.replay_clock == null and v.visible and v.input_enabled and not root.disable_3d, "關掉後應回到駕駛")
+	v.controls.parked = false
+	var before: float = main.drive_time
+	for k in 60:
+		v.speed = 5.0
+		await physics_frame
+	check(absf(main.drive_time - before - 1.0) < 0.1, "行進 1 秒應加 1 分（%.2f）" % (main.drive_time - before))
+	v.speed = 0.0
+	main.finish()
+	await process_frame
+	check(main._screen._points == Dashcam.POINTS and main._screen._summary().contains("檢舉 +30"), "結算應公布檢舉成立並加分")
+	main._screen._select(main.violations.size())
+	check(main._screen._detail.text.contains("成立"), "結算可以重看檢舉的片段")
+	main.free()
 
 
 ## 從河岸矮牆內側往河中心開：應落水並結算

@@ -31,6 +31,7 @@ const BUTTONS := [
 	{"key": KEY_L, "label": "報警", "corner": 2, "rect": Rect2(280, 20, 120, 76)},
 	{"key": KEY_SPACE, "label": "手煞車", "corner": 2, "rect": Rect2(410, 20, 120, 76)},
 	{"key": KEY_I, "label": "發動", "corner": 2, "rect": Rect2(540, 20, 120, 76)},
+	{"key": KEY_V, "label": "紀錄器", "corner": 2, "rect": Rect2(670, 106, 120, 76)},
 	{"key": KEY_B, "label": "安全帶", "corner": 2, "rect": Rect2(670, 20, 120, 76)},
 ]
 

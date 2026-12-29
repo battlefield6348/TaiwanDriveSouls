@@ -88,6 +88,37 @@ func step(prev: Dictionary, cur: Dictionary) -> Array:
 	return out
 
 
+## 別台車（NPC、日後的其他玩家）：只判從行車紀錄器看得出來的違規，兩步之間可以隔久一點。
+## 機車的停止線在停等區前方、可以待轉，不判停等越線、待轉區與轉彎
+func step_seen(prev: Dictionary, cur: Dictionary, scooter: bool) -> Array:
+	var out: Array = []
+	var dt: float = cur.t - prev.t
+	var p1 := Geom.v2(prev.pos)
+	var p2 := Geom.v2(cur.pos)
+	var fwd := Geom.forward_of(cur.yaw)
+	var f2: Vector2 = p2 + fwd * cur.half_len
+	if absf(cur.speed) <= STOP_SPEED:
+		_halt_front = f2
+		_halt_t = cur.t
+	_check_red_light(p1 + Geom.forward_of(prev.yaw) * prev.half_len, f2, cur, out)
+	if scooter:
+		_stopped_for = _stopped_for + dt if absf(cur.speed) <= STOP_SPEED else 0.0
+	else:
+		_check_overhang(f2, fwd, cur, dt, out)
+	if cur.pos.y < LaneMap.LEVEL:
+		_check_box(p2, cur, out)
+		if not scooter:
+			_check_wait_box(p2, cur, out)
+	_check_lines(p1, p2, fwd, cur, out)
+	var lane := map.lane_at(p2, cur.pos.y)
+	if not lane.is_empty():
+		_check_direction(lane, p2, fwd, cur, dt, out)
+		if not scooter:
+			_check_turn(lane, p2, fwd, cur, out)
+	_check_watch(p2, cur, out)
+	return out
+
+
 ## 由外部（需要 NPC 資訊的判定）回報違規，一樣套用車種與重複處罰限制
 func report(id: String, s: Dictionary) -> Array:
 	var out: Array = []

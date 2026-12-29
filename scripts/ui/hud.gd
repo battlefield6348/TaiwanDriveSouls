@@ -8,7 +8,7 @@ I 發動/熄火　空白鍵 手煞車
 Q/E 左/右方向燈　X 雙黃燈
 K 按住＝閃遠光；連按兩下＝固定/解除遠光
 F/G 前/後霧燈　H 喇叭　T 雨刷
-B 安全帶　O 車門　P 後車廂　L 事故現場停妥報警
+B 安全帶　O 車門　P 後車廂　L 事故現場停妥報警　V 停妥後看行車紀錄器
 M 全圖/小地圖　F3 顯示幀率　Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
 
 var _label: RichTextLabel
@@ -18,6 +18,10 @@ var _started := false   # 車子第一次開動後就不再顯示開場提示
 var _map: MiniMap
 var _fps: Label
 var _wheels := WheelGauge.new()
+var score := 0
+var clips := 0     # 行車紀錄器裡還沒處理的片段
+var _toast := ""
+var _toast_until := 0
 var quality := 0   # 自動畫質目前降了幾級
 var _mirror: TextureRect   # 右後照鏡在畫面外時的小畫面
 var _touch := false   # 目前是觸控版面：觸控鍵佔了左下、右下與右上，儀表改放左上
@@ -149,6 +153,12 @@ func _unhandled_input(e: InputEvent) -> void:
 		_map.toggle_full()
 
 
+## 畫面上方短暫顯示一句話
+func toast(text: String) -> void:
+	_toast = text
+	_toast_until = Time.get_ticks_msec() + 3000
+
+
 func show_state(v: Vehicle, lane: Dictionary) -> void:
 	if TouchControls.active != _touch:
 		_layout(TouchControls.active)
@@ -172,16 +182,21 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 		parts.append("[color=yellow]後車廂開[/color]")
 	if c.horn:
 		parts.append("[color=yellow]叭！[/color]")
-	_hint.text = "" if _started or _help.visible else _next_step(v)
+	if Time.get_ticks_msec() < _toast_until:
+		_hint.text = _toast
+	else:
+		_hint.text = "" if _started or _help.visible else _next_step(v)
 	if _fps.visible:
 		_fps.text = "FPS %d　畫質 %d/%d　繪製 %d　三角形 %dk" % [Engine.get_frames_per_second(), Quality.LEVELS.size() - quality, Quality.LEVELS.size(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
 	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
 	var direction := "[color=#ffcc70]倒車[/color]" if v.speed < -0.05 else ""
-	var display := "[font_size=30][b]%d[/b][/font_size] km/h　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]%s[/color]" % [
-		roundi(absf(v.speed) * 3.6), direction, lane_txt, "  ".join(parts),
+	var display := "[font_size=30][b]%d[/b][/font_size] km/h　分數 [b]%d[/b]　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]%s[/color]" % [
+		roundi(absf(v.speed) * 3.6), score, direction, lane_txt, "  ".join(parts),
 		"停妥後按「結算」　空白處滑動轉頭看" if _touch else "F1 按鍵說明　Enter 停妥後結算"]
+	if clips > 0:
+		display += "\n[color=#ffcc70]行車紀錄器有 %d 段，停妥後按%s查看[/color]" % [clips, "「紀錄器」" if _touch else " V "]
 	if _label.text != display:
 		_label.text = display
 

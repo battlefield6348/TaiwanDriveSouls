@@ -55,6 +55,7 @@ func _initialize() -> void:
 	test_npc_collision(BIG_MAP)
 	test_ram_group(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
+	test_dashcam()
 	test_left_phase(BIG_MAP)
 	test_speed_feel()
 	test_building_budget(BIG_MAP)
@@ -665,6 +666,44 @@ func test_ram_group(path: String) -> void:
 	t.free()
 	crowd.free()
 	sig.free()
+
+
+## 玩家的行車紀錄器：片段的去留、選項、檢舉成立與駁回；別台車跟玩家用同一套判定
+func test_dashcam() -> void:
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))
+	for id in Dashcam.CHOICES:
+		check(data.rules.has(id), "選項 %s 應在規則裡" % id)
+	var m := LaneMap.load_json("res://maps/test_intersection.json")
+	var cam := Dashcam.new(data, m, func(_g): return "G")
+	var t := Traffic.new()
+	t._kinds = [{"name": "轎車"}]
+	var car := {"kind": 0, "half": Vector2(0.9, 2.2), "bus": false}
+	for k in Dashcam.MAX + 1:
+		check(cam._save({"id": "red_light", "who": k, "t": k * 10.0}, car, t), "第 %d 段應存下" % k)
+		if k == 0:
+			cam.clips[0].locked = true
+	check(cam.clips.size() == Dashcam.MAX and cam.clips[0].who == 0 and cam.clips[1].who == 2, "存滿時刪最舊、沒鎖定的")
+	check(not cam._save({"id": "signal_off_early", "who": Dashcam.MAX, "t": Dashcam.MAX * 10.0 + 1.0}, car, t) and cam.clips[-1].ids.size() == 2, "同一台車接連違規算同一段")
+	var v: Dictionary = cam.clips[1]
+	var opts := Dashcam.options(v)
+	check(opts.size() == 4 and "red_light" in opts and opts == Dashcam.options(v), "四個選項要含拍到的違規，每次打開都一樣")
+	cam.report(cam.clips[1], "red_light")   # 對
+	cam.report(cam.clips[1], "wrong_way")   # 影片裡沒有
+	cam.clips[1].ids = ["box_stop"]
+	cam.report(cam.clips[1], "box_stop")    # 有，但民眾不能檢舉
+	check(cam.reports.map(func(r): return Dashcam.upheld(r, data.rules)) == [true, false, false], "檢舉成立與駁回")
+	check(cam.points() == -Dashcam.POINTS and cam.clips.size() == Dashcam.MAX - 3, "一成立兩駁回應扣一次的分")
+	t.free()
+	# 直直開過虛線沒打燈：每 0.1 秒看一次也要抓到，並記下是哪台車
+	var e := RuleEngine.new(data, m, func(_g): return "G")
+	e.who = 7
+	var got := []
+	var prev := _snap(Vector2(4.95, 120), 0.0, 0.0, {})
+	for k in range(1, 71):
+		var cur := _snap(Vector2(4.95, 120 - k), 0.0, k * 0.1, {})
+		got.append_array(e.step_seen(prev, cur, false))
+		prev = cur
+	check(got.map(func(x): return [x.id, x.who]) == [["lane_change_no_signal", 7]], "別台車的違規應記下車輛編號，得到 %s" % [got])
 
 
 ## 油門：越快加速越慢，仍開得到極速

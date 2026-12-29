@@ -1577,9 +1577,6 @@ func knock(n: Dictionary, push: Vector2, from: Vector2) -> void:
 ## 玩家越靠近畫面中央、距離越接近 15m 越優先；都拍不到就回傳 {}。
 ## skip：射線要略過的碰撞體（玩家自己的車）
 func witness_for(pos: Vector2, exclude := -1, skip: Array = [], y := 0.0) -> Dictionary:
-	var space := get_world_3d().direct_space_state
-	var ignore: Array[RID] = []
-	ignore.assign(skip)
 	var best: Dictionary = {}
 	var best_score := INF
 	for n in npcs:
@@ -1593,9 +1590,7 @@ func witness_for(pos: Vector2, exclude := -1, skip: Array = [], y := 0.0) -> Dic
 		var off := absf(rel.angle_to(n.dir))
 		if off > deg_to_rad(40):
 			continue
-		var ray := PhysicsRayQueryParameters3D.create(Vector3(eye.x, n.y + _eye(n), eye.y), Vector3(pos.x, y + 1.4, pos.y))
-		ray.exclude = ignore
-		if not space.intersect_ray(ray).is_empty() or _hidden_by_car(eye, pos, y, n.id):
+		if not _clear_view(Vector3(eye.x, n.y + _eye(n), eye.y), Vector3(pos.x, y + 1.4, pos.y), skip, n.id):
 			continue
 		var score := off / deg_to_rad(40) + absf(d - 15.0) / 35.0
 		if score < best_score:
@@ -1604,6 +1599,24 @@ func witness_for(pos: Vector2, exclude := -1, skip: Array = [], y := 0.0) -> Dic
 	if best.is_empty():
 		return {}
 	return {"type": "npc", "id": best.id, "label": "路過%s的行車紀錄器" % _kinds[best.kind].name}
+
+
+## 中間沒有房子（碰撞體）也沒有汽車、公車擋住。skip：略過的碰撞體；id：略過的車
+func _clear_view(from: Vector3, to: Vector3, skip: Array, id: int) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(from, to)
+	var ignore: Array[RID] = []
+	ignore.assign(skip)
+	ray.exclude = ignore
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty() and not _hidden_by_car(Geom.v2(from), Geom.v2(to), to.y - 1.4, id)
+
+
+## 玩家的行車紀錄器（前鏡頭）現在拍不拍得清楚 n
+func player_sees(n: Dictionary, skip: Array = []) -> bool:
+	var eye: Vector2 = _player.pos + _player.dir * 0.6
+	var rel: Vector2 = n.pos - eye
+	var y: float = _player.get("y", 0.0)
+	return rel.length() > 4.0 and rel.length() < 45.0 and absf(rel.angle_to(_player.dir)) < deg_to_rad(40) \
+		and absf(n.y - y) < LaneMap.LEVEL and _clear_view(Vector3(eye.x, y + 1.25, eye.y), Vector3(n.pos.x, n.y + 1.4, n.pos.y), skip, n.id)
 
 
 func name_of(n: Dictionary) -> String:

@@ -119,6 +119,10 @@ func _show(offset: float) -> void:
 		"own":
 			_dashcam(Geom.v2(v.pos), v.yaw, v.pos.y + 1.25 - 0.95 * absf(sin(v.get("roll", 0.0))))
 			_cam.rotation.z = v.get("roll", 0.0)   # 機車倒地，裝在車上的鏡頭跟著倒
+			var target := _target()
+			if not target.is_empty():   # 拍到別人違規：放大對準那台車，才看得清有沒有壓線、打燈
+				_cam.fov = 28
+				_cam.look_at(target[0].origin + Vector3.UP * 0.5)
 		"cam":
 			_speed_photo(view.cam, v)
 		"own_rear":   # 後鏡頭裝在後擋風玻璃，往後拍

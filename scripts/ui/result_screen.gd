@@ -16,6 +16,9 @@ var _world: Node3D
 var _signals: SignalSystem
 var _rules: Dictionary
 var _violations: Array
+var _reports: Array = []   # 玩家用行車紀錄器檢舉的
+var _drive_time := 0.0
+var _points := 0           # 檢舉加扣的分數
 var _video: TextureRect
 var _detail: RichTextLabel
 var _replay: ReplayView
@@ -24,7 +27,11 @@ var _rec_head := ""
 var _map_name: String
 
 
-func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, violations: Array, map_name: String) -> void:
+func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, violations: Array, map_name: String, drive_time := 0.0, dashcam: Dashcam = null) -> void:
+	_drive_time = drive_time
+	if dashcam:
+		_reports = dashcam.reports
+		_points = dashcam.points()
 	_map_name = map_name
 	_world = world
 	_signals = signals
@@ -66,6 +73,15 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, violat
 		b.focus_entered.connect(_select.bind(i))
 		list.add_child(b)
 		buttons.append(b)
+	for i in _reports.size():
+		var v: Dictionary = _reports[i]
+		var b := Button.new()
+		b.text = "檢舉%s：%s" % [v.name, "成立 +%d" % Dashcam.POINTS if Dashcam.upheld(v, rules) else "駁回 -%d" % Dashcam.POINTS]
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_font_size_override("font_size", 20)
+		b.focus_entered.connect(_select.bind(violations.size() + i))
+		list.add_child(b)
+		buttons.append(b)
 	left.add_child(_text("[color=#afc3d1]點選或 ↑↓、滾輪瀏覽違規　R 重新開始[/color]", 18))
 	var again := Button.new()   # 手機沒有鍵盤，要有按得到的重新開始
 	again.text = "重新開始"
@@ -99,7 +115,8 @@ func _summary() -> String:
 	var fines := 0
 	for v in _violations:
 		fines += int(_rules[v.id].fine.get("car", 0))
-	return "違規 %d 筆　罰鍰合計 [b]%d 元[/b]\n記點 0 點（只有警察當場舉發才記點）\n評等：[b]%s[/b]" % [
+	return "分數 [b]%d[/b]（行進 %d 分 %02d 秒，檢舉 %+d）\n違規 %d 筆　罰鍰合計 [b]%d 元[/b]\n記點 0 點（只有警察當場舉發才記點）\n評等：[b]%s[/b]" % [
+		int(_drive_time) + _points, int(_drive_time) / 60, int(_drive_time) % 60, _points,
 		_violations.size(), fines, _grade(fines, _violations.any(func(v): return v.id in load("res://scripts/main.gd").CRASHES))]
 
 
@@ -118,7 +135,7 @@ static func _grade(fines: int, crashed := false) -> String:
 
 
 func _select(i: int) -> void:
-	var v: Dictionary = _violations[i]
+	var v: Dictionary = (_violations + _reports)[i]
 	var r: Dictionary = _rules[v.id]
 	if _replay:
 		_replay.free()   # 馬上釋放，不然它收尾時會把下一段重播借來的畫面還回去
@@ -141,10 +158,21 @@ func _select(i: int) -> void:
 	rec.add_theme_color_override("font_outline_color", Color.BLACK)
 	rec.size.x = 600
 	_video.add_child(rec)
+	if v.has("report"):
+		_detail.text = "[b]你檢舉%s：%s[/b]\n%s\n\n影片裡的違規：%s\n%s\n%s" % [v.name, _rules[v.report].name, _verdict(v),
+			"、".join(v.ids.map(func(id): return _rules[id].name)), r.law, r.explain]
+		return
 	var note := "" if r.get("verified", true) else "\n[color=orange]※ 法條對應為推定，尚待查證[/color]"
 	_detail.text = "[b]%s[/b]\n%s\n\n%s\n\n罰鍰 %d 元　若被警察當場舉發記 %d 點\n舉發來源：%s（%s）%s" % [
 		r.name, r.law, r.explain, int(r.fine.get("car", 0)), int(r.points), v.witness.label,
 		"可民眾檢舉" if r.reportable else "民眾不可檢舉", note]
+
+
+func _verdict(v: Dictionary) -> String:
+	if Dashcam.upheld(v, _rules):
+		return "[color=#74e5ce]成立，加 %d 分[/color]" % Dashcam.POINTS
+	return "[color=#ff8176]駁回，扣 %d 分[/color]：%s" % [Dashcam.POINTS,
+		"這項違規民眾不可檢舉" if v.report in v.ids else "影片看不出這項違規"]
 
 
 ## 測速照片：逕行舉發通知單上的採證照片，上緣資料列、右下角車牌特寫

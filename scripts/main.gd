@@ -1,5 +1,5 @@
 extends Node3D
-## 選地圖 → 開車上路 → Enter 停妥後結算。
+## 選地圖 → 開車上路 → Enter 停妥後結算。行進越久分數越高；停車時可以看行車紀錄器檢舉別人。
 ## 測試模式：所有違規都記錄（檢舉機率、警察攔停在 M2 才加入）；超速例外，只有開過測速點才記。
 ## 城市地圖（tools/gen_city.py 隨機生成）有 NPC 車輛與行人；撞到後讓車禍演完，5 秒後結算。
 ## 檢舉與重播都來自其他車輛的行車紀錄器；車禍重播自己與對方的行車紀錄器。
@@ -21,6 +21,8 @@ var vehicle: Vehicle
 var engine: RuleEngine
 var recorder := StateRecorder.new()
 var violations: Array = []   # {id, who, t, pos, yaw, witness, clip}
+var dashcam: Dashcam         # 玩家的行車紀錄器；沒有 NPC 的地圖沒有
+var drive_time := 0.0        # 行進了幾秒，每秒 1 分
 var hud: Hud
 var touch: TouchControls   # 手機、平板的觸控鍵
 var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
@@ -37,6 +39,7 @@ var _chooser: CanvasLayer
 var _preview: Camera3D
 var _ended := false
 var _screen: ResultScreen
+var _review: DashcamScreen   # 正在看行車紀錄器
 var _start := {}       # 這一局的出生點 {pos, yaw}
 var _loading := CanvasLayer.new()
 var _stage := Label.new()
@@ -138,6 +141,8 @@ func restart() -> void:
 	engine = null
 	recorder = StateRecorder.new()
 	violations = []
+	dashcam = null
+	drive_time = 0.0
 	_crash_t = -1.0
 	_incidents.clear()
 	_notice_until = 0.0
@@ -303,6 +308,11 @@ func _unhandled_input(e: InputEvent) -> void:
 			_switch_map()
 		elif e.physical_keycode == KEY_1:
 			spawn()
+	elif _review:   # 看片時其他按鍵都不作用
+		if e.physical_keycode in [KEY_V, KEY_ESCAPE]:
+			_close_review()
+	elif e.physical_keycode == KEY_V:
+		_open_review()
 	elif e.physical_keycode == KEY_L and not _ended and vehicle.stopped():
 		for incident in _incidents:
 			if incident.state == "pending" and vehicle.position.distance_to(incident.pos) <= 30.0:
@@ -310,6 +320,41 @@ func _unhandled_input(e: InputEvent) -> void:
 				incident.remaining = 12.0
 	elif e.physical_keycode == KEY_ENTER and not _ended and vehicle.stopped():
 		finish()
+
+
+## 停妥、拉手煞車才能看行車紀錄器。看片時不畫街景，省下來給重播；車流與號誌照常進行
+func _open_review() -> void:
+	if _ended or not dashcam or _crash_t >= 0.0:
+		return
+	if not (vehicle.stopped() and vehicle.controls.parked):
+		hud.toast("停妥並拉起手煞車，才能看行車紀錄器")
+		return
+	_show_driving(false)
+	_review = DashcamScreen.new()
+	_review.setup(self, signals, rules_data.rules, dashcam)
+	_review.closed.connect(_close_review)
+	add_child(_review)
+
+
+func _close_review() -> void:
+	if not _review:
+		return
+	_review.queue_free()
+	_review = null
+	_show_driving(true)
+
+
+func _show_driving(on: bool) -> void:
+	vehicle.input_enabled = on
+	vehicle.visible = on
+	vehicle.set_mirrors_active(on)
+	hud.visible = on
+	touch.release_all()
+	touch.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+	touch.visible = on and TouchControls.active
+	quality.set_process(on)
+	get_viewport().disable_3d = not on
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if on and not TouchControls.active else Input.MOUSE_MODE_VISIBLE
 
 
 ## 還在載入畫面時，先把會用到的兩種畫法各往四個方向畫一幀，著色器都編好：
@@ -383,6 +428,7 @@ func spawn() -> void:
 		crowd.odd = true
 		traffic.fill(Geom.v2(vehicle.global_position), vehicle.global_position.y)
 		engine.major_coming = traffic.major_coming
+		dashcam = Dashcam.new(rules_data, map, signals.state)
 	await _show_stage("準備駕駛視角", int(_progress.max_value))
 	get_viewport().disable_3d = false
 	if DisplayServer.get_name() != "headless":
@@ -409,6 +455,7 @@ func _touch_lit(key: Key) -> bool:
 		KEY_B: return c.belt
 		KEY_I: return c.engine_on
 		KEY_SPACE: return c.parked
+		KEY_V: return dashcam != null and not dashcam.clips.is_empty()
 		KEY_L: return _incidents.any(func(i): return i.state == "pending")
 	return false
 
@@ -416,6 +463,8 @@ func _touch_lit(key: Key) -> bool:
 func _process(_delta: float) -> void:
 	if vehicle and not _ended:
 		hud.quality = quality.level
+		hud.score = int(drive_time)
+		hud.clips = dashcam.clips.size() if dashcam else 0
 		if traffic:   # 畫面時間＝最後一次 NPC 模擬之後又過了多久（含物理步之間的零頭）
 			var lag := _npc_dt + Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
 			traffic.set_lag(lag)
@@ -448,6 +497,12 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 			npc = [traffic.snapshot(), crowd.snapshot(), traffic.poses(), oddities.snapshot()]
 	recorder.push(cur, signals.clock, npc)
 	Bench.lap("record")
+	if absf(cur.speed) > 1.0:
+		drive_time += cur.t - prev.t
+	if dashcam and dashcam.step(cur.t, traffic, [vehicle.get_rid()]):
+		hud.toast("行車紀錄器已存下一段")
+	if _review and _crash_t >= 0.0:   # 看片時被撞
+		_close_review()
 	_update_incidents(cur, maxf(0.0, cur.t - prev.t))
 	if _crash_t >= 0.0:
 		if not vehicle.input_enabled and cur.t >= _crash_t + CRASH_HOLD:
@@ -464,6 +519,12 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 		var post := CRASH_HOLD if v.id in CRASHES else StateRecorder.POST
 		if not v.has("clip") and cur.t >= v.t + post:
 			v.clip = recorder.clip_around(v.t, post)
+	if dashcam:
+		for v in dashcam.clips:
+			if not v.has("clip") and cur.t >= v.t + StateRecorder.POST:
+				v.clip = recorder.clip_around(v.t)
+				if _review:
+					_review.refresh()
 
 
 ## 撞上號誌桿：慢速被擋下；快的算車禍，會把桿子撞斷
@@ -513,6 +574,8 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 		if vehicle.controls.horn:
 			traffic.quirks.honked()
 		traffic.quirks.step(dt)
+		if dashcam and not traffic._player.is_empty():
+			traffic.quirks.misbehave(dt)
 		Bench.lap("odd")
 		traffic.step(dt, me, crowd.positions())
 		Bench.lap("traffic")
@@ -692,4 +755,4 @@ func finish() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_screen = ResultScreen.new()
 	add_child(_screen)
-	_screen.show_result(self, signals, rules_data.rules, violations, map.data.name)
+	_screen.show_result(self, signals, rules_data.rules, violations, map.data.name, drive_time, dashcam)
