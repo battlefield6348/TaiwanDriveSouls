@@ -1,7 +1,7 @@
 class_name SignalSystem
 extends Node3D
 ## 各路口號誌：燈號完全由「時鐘＋路口時制＋偏移」決定，
-## 所以證據紀錄只需存時鐘，重播時設定 override_clock 即可還原所有燈號。
+## 所以證據紀錄只需存時鐘，重播時設定 replay_clock 即可還原所有燈號。
 ## 台灣常見橫式燈頭：綠色燈箱、每顆燈一格、上有遮簷，由左至右紅、黃、綠；左轉不會遇到對向綠燈的方向，綠燈用箭頭。
 ## 有左轉時相的路口（head.left）：圓形紅燈和箭頭綠燈並亮（§206-2），先直行、右轉，走完才換左轉。
 
@@ -17,7 +17,8 @@ const LABEL_RANGE := 150.0
 const LAMP_RANGE := 300.0    # 燈面看得到的距離；每個燈面各是一次繪製，不限距離會佔掉整個畫面一半的繪製次數
 
 var clock := 0.0
-var override_clock = null    # 重播時為錄下的時鐘
+var override_clock = null    # 更新燈面時暫時換成重播的時鐘
+var replay_clock = null      # 重播時為錄下的時鐘；只影響畫面，車流看的仍是現在的燈號
 var _sig := {}               # 路口 id -> {cycle, offset, total}
 var _groups := {}            # 群組 "J1:A" -> [路口 id, "A"]
 var _lamps := {}             # 群組 -> {R/Y/G: 燈槽}
@@ -350,8 +351,8 @@ func countdown(group: String) -> Array:
 
 
 func _process(delta: float) -> void:
-	if override_clock == null:
-		clock += delta
+	clock += delta
+	override_clock = replay_clock
 	_pose_fallen()
 	if _order.is_empty():
 		_order = [_ped.keys(), _split.keys(), _lamps.keys()]
@@ -361,6 +362,7 @@ func _process(delta: float) -> void:
 	_slice = (_slice + 1) % SLICES
 	for k in SLICES if jump else 1:
 		_update((_slice + k) % SLICES)
+	override_clock = null
 
 
 ## 更新第 part 份號誌的燈號與倒數

@@ -53,7 +53,7 @@ func _initialize() -> void:
 	check(main.violations.all(func(x): return x.has("clip") and not x.clip.is_empty()), "每筆違規都應有證據片段")
 	for i in 30:
 		await process_frame
-	check(main.signals.override_clock != null, "重播時號誌應顯示錄下的燈號")
+	check(main.signals.replay_clock != null, "重播時號誌應顯示錄下的燈號")
 	await _restart(main)
 	main.free()
 	await _hit_pole(2.0)

@@ -110,6 +110,7 @@ var _lead_hist := PackedFloat32Array()   # 玩家近 REACT 秒的車速，後車
 var _rear_end: Dictionary = {}
 var _player_obs := 0       # 玩家在障礙物清單裡的位置（迴圈中會回收 NPC，不能用 npcs.size()）
 var _dirty := false
+var replaying := false     # 正在看重播：車流照常模擬，但畫面交給重播（ReplayView）
 var _clock := 0.0          # 模擬時間（累加每步的 dt）
 var lag := 0.0             # 畫面時間落後最後一步模擬幾秒（main 每幀設定），畫面在前後兩步之間平順移動
 var density := 1.0         # 車流比例（自動畫質調整）；超出的車在 THIN 公尺外才收掉
@@ -1472,14 +1473,11 @@ func _draw() -> void:
 			MeshUtil.mm_put(_tires[t].buf, tire_counts[t], body * Transform3D(wb.scaled(Vector3.ONE * (1.41 if n.bus else 1.0)), a[0]))
 			tire_counts[t] += 1
 	for i in _kinds.size():
-		_kinds[i].mm.buffer = _kinds[i].buf
-		MeshUtil.mm_count(_kinds[i].mm, counts[i])
+		MeshUtil.mm_show(_kinds[i], counts[i], replaying)
 		if _kinds[i].far:
-			_kinds[i].far.mm.buffer = _kinds[i].far.buf
-			MeshUtil.mm_count(_kinds[i].far.mm, far_counts[i])
+			MeshUtil.mm_show(_kinds[i].far, far_counts[i], replaying)
 	for t in 2:
-		_tires[t].mm.buffer = _tires[t].buf
-		MeshUtil.mm_count(_tires[t].mm, tire_counts[t])
+		MeshUtil.mm_show(_tires[t], tire_counts[t], replaying)
 	_draw_lamps()
 
 
@@ -1510,8 +1508,7 @@ func _draw_lamps() -> void:
 					if count < cap:
 						MeshUtil.mm_put(_lamps.buf, count, body * Transform3D(Basis.from_scale(Vector3(0.14, 0.12, 0.05)), Vector3(dx * (n.half.x - 0.05), y, z)), AMBER)
 						count += 1
-	_lamps.mm.buffer = _lamps.buf
-	MeshUtil.mm_count(_lamps.mm, count)
+	MeshUtil.mm_show(_lamps, count, replaying)
 
 
 ## 倒地的機車被玩家的車頂到：至少跟車子一樣快，被推著走
@@ -1649,7 +1646,7 @@ func positions() -> PackedVector2Array:
 
 ## 只存畫得到的那幾台，省記憶體（重播存 5 秒、每秒 30 份）
 func snapshot() -> Array:
-	return (_kinds + _fars + _tires + [_lamps]).map(func(k): return [k.mm.visible_instance_count, k.buf.slice(0, k.mm.visible_instance_count * (k.buf.size() / k.mm.instance_count))])
+	return (_kinds + _fars + _tires + [_lamps]).map(func(k): return [k.get("n", 0), k.buf.slice(0, k.get("n", 0) * (k.buf.size() / k.mm.instance_count))])
 
 
 func show_snapshot(snap: Array) -> void:

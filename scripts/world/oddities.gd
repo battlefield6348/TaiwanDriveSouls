@@ -37,6 +37,7 @@ const RICE_GRIP := 0.45
 const DOG_V := 3.5
 const FLEE_V := 4.5
 
+var replaying := false   # 同 Traffic
 var items: Array = []    # {kind, pos, dir, y, half, block: NPC 要不要繞, vel, spin, up, ...}
 var spots: Array = []    # 停在路邊的車 {lane, s, side, model, mode, secs, id: 目前的 NPC, done}
 var _map: LaneMap
@@ -356,19 +357,15 @@ func _draw() -> void:
 		MeshUtil.mm_put(m.buf, i, Transform3D(basis, Vector3(pos.x, o.y + lift, pos.y)))
 		counts[o.kind] = i + 1
 	for kind in _mm:
-		var n: int = counts.get(kind, 0)
-		if n > 0:
-			_mm[kind].mm.buffer = _mm[kind].buf
-		MeshUtil.mm_count(_mm[kind].mm, n)
+		MeshUtil.mm_show(_mm[kind], counts.get(kind, 0), replaying)
 
 
 ## 重播用，格式同 Traffic.snapshot
 func snapshot() -> Array:
-	return _mm.values().map(func(m): return [m.mm.visible_instance_count, m.buf.duplicate() if m.mm.visible_instance_count > 0 else m.buf])
+	return _mm.values().map(func(m): return [m.get("n", 0), m.buf.duplicate() if m.get("n", 0) > 0 else m.buf])
 
 
 func show_snapshot(snap: Array) -> void:
-	set_process(false)
 	var i := 0
 	for m in _mm.values():
 		m.mm.buffer = snap[i][1]

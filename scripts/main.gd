@@ -20,7 +20,7 @@ var signals: SignalSystem
 var vehicle: Vehicle
 var engine: RuleEngine
 var recorder := StateRecorder.new()
-var violations: Array = []   # {id, t, pos, yaw, witness, clip}
+var violations: Array = []   # {id, who, t, pos, yaw, witness, clip}
 var hud: Hud
 var touch: TouchControls   # 手機、平板的觸控鍵
 var traffic: Traffic   # 測試路口地圖沒有 NPC，違規測試才可重現
@@ -569,7 +569,7 @@ func _crash(cur: Dictionary, car: Dictionary, ped: Dictionary, id := "crash") ->
 		var w := traffic.witness_for(Geom.v2(cur.pos), -1, [vehicle.get_rid()], cur.pos.y)
 		if not w.is_empty():
 			views.append(w)
-	violations.append({"id": id, "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
+	violations.append({"id": id, "who": RuleEngine.PLAYER, "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
 		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
 
 
@@ -585,7 +585,7 @@ func _rear_ended(cur: Dictionary, me: Dictionary, rear: Dictionary) -> void:
 		_report_stop(cur, rear)
 	var views := [{"type": "own_rear", "label": "自己的行車紀錄器（後鏡頭）"},
 		{"type": "npc", "id": rear.id, "label": "後車（%s）的行車紀錄器" % traffic.name_of(rear)}]
-	violations.append({"id": "rear_end", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
+	violations.append({"id": "rear_end", "who": RuleEngine.PLAYER, "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
 		"witness": {"label": "、".join(views.map(func(x): return x.label)), "views": views}})
 
 
@@ -640,7 +640,7 @@ func _update_incidents(cur: Dictionary, dt: float) -> void:
 		var distance: float = cur.pos.distance_to(incident.pos)
 		if distance > 80.0:
 			incident.state = "fled"
-			violations.append({"id": "hit_and_run", "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
+			violations.append({"id": "hit_and_run", "who": RuleEngine.PLAYER, "t": cur.t, "pos": cur.pos, "yaw": cur.yaw,
 				"witness": {"type": "own", "label": "事故後駛離紀錄"}})
 			message = "已記錄事故後駛離現場；可繼續駕駛"
 		elif incident.state == "pending":

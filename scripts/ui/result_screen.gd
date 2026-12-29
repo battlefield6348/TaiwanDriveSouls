@@ -121,10 +121,10 @@ func _select(i: int) -> void:
 	var v: Dictionary = _violations[i]
 	var r: Dictionary = _rules[v.id]
 	if _replay:
-		_replay.queue_free()
+		_replay.free()   # 馬上釋放，不然它收尾時會把下一段重播借來的畫面還回去
 	_replay = ReplayView.new()
 	add_child(_replay)
-	_replay.setup(_world, v.clip, v.witness, _signals)
+	_replay.setup(_world, v, _signals)
 	_video.texture = _replay.get_texture()
 	for c in _video.get_children():
 		c.queue_free()

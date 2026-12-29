@@ -1,6 +1,6 @@
 class_name ReplayView
 extends SubViewport
-## 結算重播：從行車紀錄器的視角，讓幽靈車與 NPC 照錄下的狀態重演，號誌也顯示當時燈號。
+## 重播違規片段：從行車紀錄器的視角，讓幽靈車與 NPC 照錄下的狀態重演，號誌也顯示當時燈號。
 ## 視角（witness.views，沒有就用 witness 本身）每播完一輪換下一個：
 ##   own：自己的行車紀錄器；own_rear：自己的後鏡頭；npc：某台 NPC 車的行車紀錄器（依 id 從錄下的 NPC 位置找）；
 ##   cam：測速照相，從儀器的位置定格拍車尾；
@@ -12,6 +12,8 @@ const MARK := Color(1.0, 0.25, 0.2)
 const HALF := Vector3(0.95, 1.5, 2.3)
 
 var label := ""     # 目前視角的名稱，結算畫面顯示用
+var _event: Dictionary
+var _npc = null     # 這一刻的 NPC 紀錄
 var _clip: Array = []
 var _views: Array = []
 var _view := 0
@@ -23,7 +25,7 @@ var _cam: Camera3D
 var _t := 0.0
 var plate := Rect2()   # 測速照片裡車牌的位置（像素），給特寫用
 const PLATE := ["TDS-0520", Vector3(0, 0.52, 2.36)]   # 車牌、位置
-var _overlay: Control   # 在別人的行車紀錄器畫面上框出玩家的車
+var _overlay: Control   # 在行車紀錄器畫面上框出違規的車
 
 
 func _init() -> void:
@@ -32,11 +34,14 @@ func _init() -> void:
 
 
 ## world：幽靈車要放進的 3D 場景節點（main，NPC 也從它取得）
-func setup(world: Node3D, clip: Array, witness: Dictionary, signals: SignalSystem) -> void:
-	_clip = clip
-	_views = witness.get("views", [witness])
+## event：違規紀錄 {who, clip, witness, box}；box 是 NPC 車身的半尺寸，標記框用
+func setup(world: Node3D, event: Dictionary, signals: SignalSystem) -> void:
+	_event = event
+	_clip = event.clip
+	_views = event.witness.get("views", [event.witness])
 	_signals = signals
 	_world = world
+	_borrow(true)
 	_ghost = Node3D.new()
 	world.add_child(_ghost)
 	_vis = VehicleVisuals.build(_ghost)
@@ -62,7 +67,16 @@ func _exit_tree() -> void:
 	if is_instance_valid(_ghost):
 		_ghost.queue_free()
 	if _signals:
-		_signals.override_clock = null
+		_signals.replay_clock = null
+	if is_instance_valid(_world):
+		_borrow(false)
+
+
+## 重播期間借用 NPC 的畫面；模擬照常進行，還回去後就畫出最新的位置
+func _borrow(on: bool) -> void:
+	for n in [_world.get("traffic"), _world.get("crowd"), _world.get("oddities")]:
+		if n:
+			n.replaying = on
 
 
 func _process(delta: float) -> void:
@@ -85,6 +99,7 @@ func _show(offset: float) -> void:
 	for c in _clip:
 		if c.get("npc") != null:
 			npc = c.npc
+			_npc = npc
 		if c.t >= want:
 			f = c
 			break
@@ -96,7 +111,7 @@ func _show(offset: float) -> void:
 	_ghost.global_position = v.pos
 	_ghost.rotation = Vector3(v.get("pitch", 0.0), v.yaw, v.get("roll", 0.0))
 	_vis.apply(v)
-	_signals.override_clock = f.sig
+	_signals.replay_clock = f.sig
 	var view: Dictionary = _views[_view]
 	label = view.label
 	_ghost.visible = not view.type.begins_with("own")   # 自己的行車紀錄器在車內，不畫自己的車身
@@ -119,9 +134,18 @@ func _show(offset: float) -> void:
 	_overlay.queue_redraw()
 
 
-## 框出玩家的車並標「你」；被擋住也照樣框，出了畫面就在邊緣用箭頭指方向
+## 違規的車在哪裡：[車身位置與朝向, 半尺寸, 標示文字]；不用框就回傳空陣列
+func _target() -> Array:
+	if _event.get("who", RuleEngine.PLAYER) == RuleEngine.PLAYER:
+		return [_ghost.global_transform, HALF, "你"] if _ghost.visible else []
+	var p := _pose_of(_npc, _event.who)
+	return [] if p.is_empty() else [Transform3D(Basis(Vector3.UP, p[1]), Vector3(p[0].x, p[2], p[0].y)), _event.box, "這台"]
+
+
+## 框出違規的車並標示；被擋住也照樣框，出了畫面就在邊緣用箭頭指方向
 func _draw_mark() -> void:
-	if not _ghost.visible:
+	var target := _target()
+	if target.is_empty():
 		return
 	if _views[_view].type == "cam":
 		if _views[_view].cam.kind == "police":   # 手持式雷射測速儀的瞄準標記
@@ -130,8 +154,10 @@ func _draw_mark() -> void:
 			for d: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
 				_overlay.draw_line(at + d * 14, at + d * 52, MARK, 3)
 		return
-	var h: Vector3 = HALF
-	var xf := _ghost.global_transform
+	var xf: Transform3D = target[0]
+	var h: Vector3 = target[1]
+	var text: String = target[2]
+	var half_w := Vector2(-13.0 * text.length(), 0)
 	var lo := Vector2(INF, INF)
 	var hi := Vector2(-INF, -INF)
 	var seen := 0
@@ -156,8 +182,8 @@ func _draw_mark() -> void:
 			_overlay.draw_line(c[0], c[0] + Vector2(arm * c[1].x, 0), MARK, 3)
 			_overlay.draw_line(c[0], c[0] + Vector2(0, arm * c[1].y), MARK, 3)
 		var tag := Vector2(box.get_center().x, maxf(box.position.y - 10, 30))
-		_overlay.draw_string_outline(font, tag + Vector2(-12, 0), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 6, Color.BLACK)
-		_overlay.draw_string(font, tag + Vector2(-12, 0), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, MARK)
+		_overlay.draw_string_outline(font, tag + half_w, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, 6, Color.BLACK)
+		_overlay.draw_string(font, tag + half_w, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, MARK)
 		return
 	# 不在畫面內：從畫面中心朝玩家方向，在邊緣畫箭頭
 	var local := _cam.global_transform.affine_inverse() * xf.origin
@@ -169,8 +195,8 @@ func _draw_mark() -> void:
 	var tip := c + dir * reach
 	var side := dir.orthogonal() * 14
 	_overlay.draw_colored_polygon(PackedVector2Array([tip + dir * 18, tip + side, tip - side]), MARK)
-	_overlay.draw_string_outline(font, tip - dir * 26 + Vector2(-12, 9), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, Color.BLACK)
-	_overlay.draw_string(font, tip - dir * 26 + Vector2(-12, 9), "你", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, MARK)
+	_overlay.draw_string_outline(font, tip - dir * 26 + half_w + Vector2(0, 9), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, Color.BLACK)
+	_overlay.draw_string(font, tip - dir * 26 + half_w + Vector2(0, 9), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, MARK)
 
 
 ## 從測速儀的鏡頭拍車尾

@@ -24,6 +24,9 @@ const CURB_SEC := 3.0         # 紅線旁停住超過幾秒算臨時停車（遊
 const CURB_NEAR := 1.0        # 車身中心離紅線多近算「靠邊停」（在車道中間排隊約 1.4m）
 const QUEUE_LOOK := 25.0      # 前方這麼遠內有自己方向的停止線＝在路口前排隊，不算
 
+const PLAYER := -1            # 玩家自己的編號；NPC 用 Traffic 給的編號（0 起）
+
+var who := PLAYER             # 這個判定器看的是哪一台車
 var rules: Dictionary
 var map: LaneMap
 var signal_state: Callable    # func(group: String) -> "R" / "Y" / "G"
@@ -53,7 +56,7 @@ func _init(rule_data: Dictionary, lane_map: LaneMap, state_fn: Callable) -> void
 	signal_state = state_fn
 
 
-## 回傳本幀成立的違規：[{id, t, pos, yaw}]
+## 回傳本幀成立的違規：[{id, who, t, pos, yaw}]
 func step(prev: Dictionary, cur: Dictionary) -> Array:
 	var out: Array = []
 	var dt: float = cur.t - prev.t
@@ -99,7 +102,7 @@ func _emit(id: String, s: Dictionary, out: Array) -> void:
 	if last and s.t - last.t < DEDUPE_SEC and last.inter == intersections:
 		return
 	_last[id] = {"t": s.t, "inter": intersections}
-	out.append({"id": id, "t": s.t, "pos": s.pos, "yaw": s.yaw})
+	out.append({"id": id, "who": who, "t": s.t, "pos": s.pos, "yaw": s.yaw})
 
 
 ## 車頭越過「進入路口」的停止線（機慢車停止線，或唯一的停止線）
@@ -311,7 +314,7 @@ func _check_cams(lane: Dictionary, p1: Vector2, p2: Vector2, s: Dictionary, out:
 			continue
 		_photo = {"t": s.t, "inter": intersections}
 		var tier := clampi(ceili((kmh - limit) / 20.0) - 1, 0, 3)
-		out.append({"id": SPEED_RULES[lane.get("hw", "").begins_with("motorway")][tier], "t": s.t, "pos": s.pos, "yaw": s.yaw,
+		out.append({"id": SPEED_RULES[lane.get("hw", "").begins_with("motorway")][tier], "who": who, "t": s.t, "pos": s.pos, "yaw": s.yaw,
 			"cam": c, "kmh": int(kmh), "limit": int(limit), "date": Time.get_datetime_dict_from_system()})
 
 

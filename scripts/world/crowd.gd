@@ -25,6 +25,7 @@ const PANTS := [Color(0.15, 0.18, 0.28), Color(0.12, 0.12, 0.13), Color(0.55, 0.
 const DRAW_RANGE := 110.0   # 行人多遠內才畫，再遠只剩幾個像素
 var _center := Vector2.ZERO
 var _dirty := false
+var replaying := false   # 同 Traffic
 var _dt := 1.0 / 60.0   # 上一步的時間，畫面依 lag 在前後兩步之間平順移動（同 Traffic）
 var lag := 0.0
 var odd := false     # 開啟怪行為：闖紅燈、慢慢走、滑手機、從車陣中穿越（main 開啟，測試預設關）
@@ -380,9 +381,7 @@ func _draw() -> void:
 			_put("hand", i * 2 + k, arm, n.skin)
 		i += 1
 	for name in _parts:
-		var p: Dictionary = _parts[name]
-		p.mm.buffer = p.buf
-		MeshUtil.mm_count(p.mm, i * (2 if name in ["arm", "hand", "leg"] else 1))
+		MeshUtil.mm_show(_parts[name], i * (2 if name in ["arm", "hand", "leg"] else 1), replaying)
 
 
 func _put(part: String, i: int, xf: Transform3D, color: Color) -> void:
@@ -451,7 +450,7 @@ func throw_rider(pos: Vector2, dir: Vector2, tip: float, push: Vector2, shirt: C
 func snapshot() -> Array:
 	var out := []
 	for name in _parts:
-		out.append([_parts[name].mm.visible_instance_count, _parts[name].buf.duplicate()])
+		out.append([_parts[name].get("n", 0), _parts[name].buf.duplicate()])
 	return out
 
 

@@ -171,6 +171,16 @@ static func mm_count(mm: MultiMesh, n: int) -> void:
 	(mm.get_meta("mi") as Node3D).visible = n > 0
 
 
+## 更新一組 {mm, buf} 的數量並上傳。hold：畫面正借給重播用，只記下數量，不動畫面
+static func mm_show(k: Dictionary, n: int, hold: bool) -> void:
+	k.n = n
+	if hold:
+		return
+	if n > 0:
+		k.mm.buffer = k.buf
+	mm_count(k.mm, n)
+
+
 ## 把第 i 個物件的變換（與顏色）寫進 MultiMesh buffer；格式見 MultiMesh.buffer 說明
 static func mm_put(buf: PackedFloat32Array, i: int, xf: Transform3D, color = null) -> void:
 	var k := i * (12 if color == null else 16)
