@@ -7,6 +7,8 @@ extends Node3D
 const MAPS := ["res://maps/taiwan.json", "res://maps/test_intersection.json"]
 const TEST_MAP := 1   # 測試路口沒有 NPC，違規測試才可重現
 const RULES_PATH := "res://data/rules.json"
+## 民眾不可檢舉、現場也沒有警察的違規
+const UNREPORTED := "無人舉發（民眾不可檢舉，當時附近沒有警察或科技執法）"
 const CRASHES := ["crash", "rear_end", "struck", "hit_signal", "river", "hit_object", "hit_animal", "fall"]
 const POLE_BREAK := 20.0 / 3.6   # 撞上號誌桿的車速到這裡才算車禍（汽車會撞斷），更慢只是被擋下
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
@@ -716,15 +718,22 @@ func _stop_reason(me: Dictionary) -> bool:
 	return false
 
 
-## 檢舉都來自其他車的行車紀錄器：找當時拍得到玩家的 NPC 車；沒有 NPC 的地圖假想同車道後方一台車
+## 舉發來源：測速照相（科技執法、警察測速）；民眾可檢舉（§7-1）的才由其他車的行車紀錄器檢舉，
+## 找當時拍得到玩家的 NPC 車，沒有 NPC 的地圖假想同車道後方一台車。
+## 民眾不可檢舉、現場又沒有警察或科技執法的違規沒有人能開單：標 unreported，不罰錢，結算只拿來說明法規
 func _pick_witness(v: Dictionary) -> Dictionary:
 	if v.has("cam"):
 		return {"type": "cam", "cam": v.cam, "t": v.t, "label": "測速照相"}
+	var view := {"type": "follow", "label": "後方車輛的行車紀錄器"}
 	if traffic:
 		var w := traffic.witness_for(Geom.v2(v.pos), -1, [vehicle.get_rid()], v.pos.y)
 		if not w.is_empty():
-			return w
-	return {"type": "follow", "label": "後方車輛的行車紀錄器"}
+			view = w
+	if rules_data.rules[v.id].reportable:
+		return view
+	v.unreported = true
+	view.label = "重播（路過車輛的畫面）"
+	return {"label": UNREPORTED, "views": [view]}
 
 
 ## 簡化事故處理：現場停車報警，等待到場及處理；完成後繼續本局。

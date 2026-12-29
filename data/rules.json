@@ -143,9 +143,9 @@
    "vehicles": ["car"],
    "fine": {"car": 900},
    "points": 0,
-   "reportable": false,
+   "reportable": true,
    "camera": false,
-   "report_chance": 0,
+   "report_chance": 0.15,
    "verified": false,
    "explain": "槽化線用來引導車輛循指示路線行駛，禁止跨越或壓線行駛，也不得在上面停車。分隔島前的黃色斜紋區就是槽化線。"
   },

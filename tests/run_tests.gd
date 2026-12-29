@@ -56,6 +56,7 @@ func _initialize() -> void:
 	test_ram_group(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
 	test_dashcam()
+	test_public_report()
 	test_left_phase(BIG_MAP)
 	test_speed_feel()
 	test_building_budget(BIG_MAP)
@@ -206,6 +207,28 @@ func _snap(p: Vector2, yaw: float, t: float, extra: Dictionary) -> Dictionary:
 		"turn": 0, "turn_age": 0.0, "hazard": false, "fog_front": false, "fog_rear": false}
 	s.merge(extra, true)
 	return s
+
+
+## 民眾可檢舉（§7-1）與只能由警察、科技執法舉發的違規要分清楚：rules.json 的 reportable 逐條對照法條
+func test_public_report() -> void:
+	check(PublicReport.cites("處罰條例 §48 第2款、第7款；安全規則") == ["48-1-2", "48-1-7"], "法條解析：§48 不分項")
+	check(PublicReport.cites("處罰條例 §43 第1項第6款、第4項；高速公路") == ["43-1-6", "43-4"], "法條解析：同條不同項")
+	check(PublicReport.cites("處罰條例 §60 第2項第3款（推定）；設置規則") == ["60-2-3"], "法條解析：去掉括號註記")
+	check(PublicReport.verdict("處罰條例 §40；安全規則 §93") == 0, "超速民眾不可檢舉")
+	check(PublicReport.verdict("處罰條例 §42；安全規則") == 1, "燈光整條可檢舉")
+	check(PublicReport.verdict("處罰條例 §55 第1項第3款") == 0, "網狀線、紅線臨停民眾不可檢舉")
+	var rules: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json")).rules
+	var crashes: Array = load("res://scripts/main.gd").CRASHES
+	for id in rules:
+		var r: Dictionary = rules[id]
+		if id in crashes or id == "hit_and_run":   # 事故由警方到場處理，不是檢舉
+			check(not r.reportable, "%s 是事故，不能標成民眾可檢舉" % id)
+			continue
+		var want: int = PublicReport.verdict(r.law)
+		check(want != -1, "%s 的法條有的可檢舉有的不行，要拆開或人工確認：%s" % [id, r.law])
+		if want != -1:
+			check(r.reportable == (want == 1), "%s reportable 應為 %s（%s）" % [id, want == 1, r.law])
+		check(r.reportable == (r.report_chance > 0.0), "%s 只有民眾可檢舉的違規才有檢舉機率" % id)
 
 
 func test_rules() -> void:

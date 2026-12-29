@@ -67,7 +67,7 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, violat
 	for i in violations.size():
 		var v: Dictionary = violations[i]
 		var b := Button.new()
-		b.text = "%d. %s（第 %.0f 秒）" % [i + 1, rules[v.id].name, v.t]
+		b.text = "%d. %s（第 %.0f 秒）%s" % [i + 1, rules[v.id].name, v.t, "　無人舉發" if v.get("unreported", false) else ""]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 20)
 		b.focus_entered.connect(_select.bind(i))
@@ -113,18 +113,22 @@ func show_result(world: Node3D, signals: SignalSystem, rules: Dictionary, violat
 
 func _summary() -> String:
 	var fines := 0
+	var free := 0
 	for v in _violations:
-		fines += int(_rules[v.id].fine.get("car", 0))
-	return "分數 [b]%d[/b]（行進 %d 分 %02d 秒，檢舉 %+d）\n違規 %d 筆　罰鍰合計 [b]%d 元[/b]\n記點 0 點（只有警察當場舉發才記點）\n評等：[b]%s[/b]" % [
+		if v.get("unreported", false):   # 沒有人能開單，不罰錢
+			free += 1
+		else:
+			fines += int(_rules[v.id].fine.get("car", 0))
+	return "分數 [b]%d[/b]（行進 %d 分 %02d 秒，檢舉 %+d）\n違規 %d 筆%s　罰鍰合計 [b]%d 元[/b]\n記點 0 點（只有警察當場舉發才記點）\n評等：[b]%s[/b]" % [
 		int(_drive_time) + _points, int(_drive_time) / 60, int(_drive_time) % 60, _points,
-		_violations.size(), fines, _grade(fines, _violations.any(func(v): return v.id in load("res://scripts/main.gd").CRASHES))]
+		_violations.size(), "（%d 筆無人舉發）" % free if free > 0 else "", fines, _grade(fines, _violations.any(func(v): return v.id in load("res://scripts/main.gd").CRASHES), free > 0)]
 
 
-static func _grade(fines: int, crashed := false) -> String:
+static func _grade(fines: int, crashed := false, got_away := false) -> String:
 	if crashed:
 		return "F 肇事"
 	if fines == 0:
-		return "S 模範駕駛"
+		return "A 沒被抓到" if got_away else "S 模範駕駛"
 	if fines <= 1200:
 		return "A"
 	if fines <= 3000:
@@ -163,9 +167,16 @@ func _select(i: int) -> void:
 			"、".join(v.ids.map(func(id): return _rules[id].name)), r.law, r.explain]
 		return
 	var note := "" if r.get("verified", true) else "\n[color=orange]※ 法條對應為推定，尚待查證[/color]"
-	_detail.text = "[b]%s[/b]\n%s\n\n%s\n\n罰鍰 %d 元　若被警察當場舉發記 %d 點\n舉發來源：%s（%s）%s" % [
-		r.name, r.law, r.explain, int(r.fine.get("car", 0)), int(r.points), v.witness.label,
-		"可民眾檢舉" if r.reportable else "民眾不可檢舉", note]
+	var crash: bool = v.id in load("res://scripts/main.gd").CRASHES or v.id == "hit_and_run"
+	var source: String = v.witness.label
+	if v.get("unreported", false):
+		source = "無人舉發。這項民眾不可檢舉，只有警察當場舉發或科技執法能開單；這次沒被抓到，不罰錢"
+	elif crash:
+		source = "事故由警方處理（重播：%s）" % source
+	else:
+		source += "（民眾可檢舉）" if r.reportable else "（民眾不可檢舉）"
+	_detail.text = "[b]%s[/b]\n%s\n\n%s\n\n罰鍰 %d 元　若被警察當場舉發記 %d 點\n舉發來源：%s%s" % [
+		r.name, r.law, r.explain, int(r.fine.get("car", 0)), int(r.points), source, note]
 
 
 func _verdict(v: Dictionary) -> String:
