@@ -29,6 +29,9 @@ var input_enabled := true
 var visuals: VehicleVisuals
 var cockpit: Cockpit
 var cam: Camera3D
+var _view := Node3D.new()   # 看得到的部分（車身、座艙、鏡頭、後照鏡）掛在這裡，每幀畫在兩個物理步之間
+var _from := Transform3D()   # 這個物理步開始時的位置
+var _moved_once := false
 var _head := Node3D.new()   # 鏡頭的支點，撞擊震動加在這裡，不影響滑鼠轉的視角
 var _shake := 0.0           # 目前震動強度 0～1
 var _fov := 0.0             # 靜止時的視野角
@@ -60,9 +63,10 @@ func _ready() -> void:
 	cs.shape = shape
 	cs.position.y = spec.size.y / 2 + 0.15   # 底部離地，可壓過緣石
 	add_child(cs)
-	visuals = VehicleVisuals.build(self, true)
+	add_child(_view)
+	visuals = VehicleVisuals.build(_view, true)
 	var view: Dictionary = Cockpit.SEDAN
-	cockpit = Cockpit.build(self, view)
+	cockpit = Cockpit.build(_view, view)
 	cam = Camera3D.new()
 	cam.position = view.eye
 	cam.rotation.x = view.pitch
@@ -70,7 +74,7 @@ func _ready() -> void:
 	_fov = view.fov
 	cam.fov = _fov
 	cam.cull_mask &= ~MIRROR_SUN_LAYER
-	add_child(_head)
+	_view.add_child(_head)
 	_head.add_child(cam)
 	cam.current = true
 	_wind.stream = _wind_sound()
@@ -99,7 +103,7 @@ func _add_mirror(m: Dictionary) -> void:
 	var marker := Node3D.new()
 	marker.position = m.cam
 	marker.rotation.y = m.yaw
-	add_child(marker)
+	_view.add_child(marker)
 	var quad := MeshInstance3D.new()
 	var qm := QuadMesh.new()
 	qm.size = m.size
@@ -111,7 +115,7 @@ func _add_mirror(m: Dictionary) -> void:
 	quad.material_override = mat
 	quad.position = m.quad
 	quad.rotation.y = m.turn
-	add_child(quad)
+	_view.add_child(quad)
 	_mirrors.append({"vp": vp, "cam": c, "marker": marker})
 
 
@@ -120,7 +124,7 @@ func hidden_right_mirror() -> Texture2D:
 	var m: Dictionary = Cockpit.SEDAN.mirrors[1]
 	var seen := true
 	for side in [-0.5, 0.5]:
-		seen = seen and cam.is_position_in_frustum(to_global(m.quad + Basis(Vector3.UP, m.turn).x * m.size.x * side))
+		seen = seen and cam.is_position_in_frustum(_view.to_global(m.quad + Basis(Vector3.UP, m.turn).x * m.size.x * side))
 	return null if seen else _mirrors[1].vp.get_texture()
 
 
@@ -128,9 +132,20 @@ func set_mirrors_active(on: bool) -> void:
 	_mirrors_on = on
 
 
+## 物理每秒 60 步，畫面可能是 120 幀以上：看得到的部分從這一步開始的位置平順移到現在的位置，
+## 高更新率螢幕上鏡頭才不會一跳一跳（碰撞與規則判定仍用物理步的位置）
+func _process(_dt: float) -> void:
+	if _moved_once:
+		var f := Engine.get_physics_interpolation_fraction()
+		_view.transform = global_transform.affine_inverse() * _from.interpolate_with(global_transform, f)
+	for m in _mirrors:
+		m.cam.global_transform = m.marker.global_transform
+	_redraw_mirrors()
+
+
 ## 三面後照鏡輪流重畫：順的時候每幀兩面（60 幀時每面每秒 40 次），幀數不足就只畫一面，優先保住主畫面；
 ## 畫質再降就隔幀才畫一面
-func _process(_dt: float) -> void:
+func _redraw_mirrors() -> void:
 	if not _mirrors_on or _mirrors.is_empty():
 		return
 	var rate := mirror_rate if mirror_rate < 2.0 or Engine.get_frames_per_second() >= 50.0 else 1.0
@@ -193,6 +208,8 @@ func _key(k: Key) -> bool:
 
 func _physics_process(dt: float) -> void:
 	Bench.lap()
+	_from = global_transform   # 含上一步之後被擋回、撞停的修正
+	_moved_once = true
 	var prev := snapshot()
 	var gas := _key(KEY_W)
 	var brake := _key(KEY_S)
@@ -237,8 +254,6 @@ func _physics_process(dt: float) -> void:
 	var cur := snapshot()
 	visuals.apply(cur)
 	cockpit.apply(cur)
-	for m in _mirrors:
-		m.cam.global_transform = m.marker.global_transform
 	moved.emit(prev, cur)
 
 

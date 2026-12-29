@@ -365,10 +365,44 @@ func _prewarm() -> void:
 	for mode in [[false, Quality.LEVELS[3].scale * full], [true, full]]:
 		quality.sun.shadow_enabled = mode[0]
 		get_viewport().scaling_3d_scale = mode[1]
+		vehicle.cam.rotation.y = 0.0
+		var shown := _showcase()
+		var t0 := Time.get_ticks_msec()
+		await RenderingServer.frame_post_draw
+		if Bench.on:
+			print("BENCH_PREWARM 展示所有車種 %d 毫秒" % (Time.get_ticks_msec() - t0))
+		_showcase_end(shown)
 		for k in 4:
 			vehicle.cam.rotation.y = k * PI / 2
 			await RenderingServer.frame_post_draw
 	vehicle.cam.rotation.y = 0.0
+
+
+## 車流、行人、路上物件的每個 MultiMesh 各拿一個放到鏡頭前排成一片，畫一幀就把著色器都編好：
+## 特殊車輛（垃圾車、陣頭…）平常要等第一次出現才編，行駛中會卡一下。回傳原本的狀態給 _showcase_end 還原
+func _showcase() -> Array:
+	var saved := []
+	if not traffic:
+		return saved
+	var eye := vehicle.cam.global_transform
+	for root in [traffic, crowd, oddities]:
+		for mi: MultiMeshInstance3D in root.find_children("*", "MultiMeshInstance3D", true, false):
+			var mm := mi.multimesh
+			if mm.instance_count == 0:
+				continue
+			saved.append([mi, mi.visible, mm.visible_instance_count, mm.get_instance_transform(0)])
+			var i := saved.size() - 1
+			mm.set_instance_transform(0, Transform3D(Basis(), eye * Vector3((i % 8 - 3.5) * 2.4, -1.2, -8.0 - i / 8 * 3.5)))
+			mm.visible_instance_count = 1
+			mi.visible = true
+	return saved
+
+
+func _showcase_end(saved: Array) -> void:
+	for s in saved:
+		s[0].multimesh.set_instance_transform(0, s[3])
+		s[0].multimesh.visible_instance_count = s[2]
+		s[0].visible = s[1]
 
 
 func spawn() -> void:
