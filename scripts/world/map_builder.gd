@@ -38,8 +38,14 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	# 相容渲染器的霧是逐頂點計算，一整塊大地面會全被霧蓋白，所以用細分過的平面
 	if m.data.has("paving"):   # 市區（外環路以內）是水泥地，以外是草地；河道的地方挖空。地磚只鋪在幹道旁（_curbs）
 		var holes := _river_holes(m.data)
-		_ground(root, g, -0.015, CONCRETE, NOISE, holes, Geom.to_pts(m.data.paving))
-		_ground(root, g, -0.03, Landscape.GRASS, FLAT, holes)
+		var towns := [Geom.to_pts(m.data.paving)]
+		for t in m.data.get("towns", []):
+			towns.append(Geom.to_pts(t))
+		_ground(root, g, -0.015, CONCRETE, NOISE, holes, towns)
+		var land := [Geom.to_pts(m.data.coast)] if m.data.has("coast") else []
+		_ground(root, g, -0.03, Landscape.GRASS, FLAT, holes, land)
+		if m.data.has("coast"):
+			_sea(root, g, land[0])
 	else:
 		_plane(root, g, 0.0, _paving_mat())
 	var ground := TiledMesh.new()   # 路面、標線、路緣、人行道：每塊一個網格、一次繪製
@@ -140,26 +146,67 @@ static func _river_holes(data: Dictionary) -> Dictionary:
 	return out
 
 
-## 細分成方格的地面（霧是逐頂點計算，不能用一整塊大平面），扣掉 holes；給了 within 就只鋪這個範圍內
-static func _ground(root: Node3D, area: Array, y: float, color: Color, pattern: int, holes: Dictionary, within := PackedVector2Array()) -> void:
-	var st := _tool()
-	st.set_color(color)
-	st.set_uv2(Vector2(pattern, 0))
-	for i in range(floori(area[0] / GROUND_CELL), ceili(area[2] / GROUND_CELL)):
-		for j in range(floori(area[1] / GROUND_CELL), ceili(area[3] / GROUND_CELL)):
-			var o := Vector2(i, j) * GROUND_CELL
-			var cell := PackedVector2Array([o, o + Vector2(GROUND_CELL, 0), o + Vector2.ONE * GROUND_CELL, o + Vector2(0, GROUND_CELL)])
-			var pieces: Array = [cell] if within.is_empty() else Array(Geometry2D.intersect_polygons(cell, within))
-			for quad in holes.get(Vector2i(i, j), []):
-				var left := []
+## 細分成方格的地面（霧是逐頂點計算，不能用一整塊大平面），扣掉 holes；給了 within（多邊形陣列）就只鋪在這些範圍內。
+## 依 TiledMesh 分塊，太遠的塊不畫；整格都在範圍內的格子不必裁切
+static func _ground(root: Node3D, area: Array, y: float, color: Color, pattern: int, holes: Dictionary, within: Array = []) -> void:
+	var tiles := TiledMesh.new()
+	var paint := tiles.layer(color, pattern)
+	var areas := within if not within.is_empty() else [PackedVector2Array([Vector2(area[0], area[1]), Vector2(area[2], area[1]), Vector2(area[2], area[3]), Vector2(area[0], area[3])])]
+	for poly: PackedVector2Array in areas:
+		var box := Rect2(poly[0], Vector2.ZERO)
+		for p in poly:
+			box = box.expand(p)
+		box = box.intersection(Rect2(area[0], area[1], area[2] - area[0], area[3] - area[1]))
+		for i in range(floori(box.position.x / GROUND_CELL), ceili(box.end.x / GROUND_CELL)):
+			for j in range(floori(box.position.y / GROUND_CELL), ceili(box.end.y / GROUND_CELL)):
+				var o := Vector2(i, j) * GROUND_CELL
+				var cell := PackedVector2Array([o, o + Vector2(GROUND_CELL, 0), o + Vector2.ONE * GROUND_CELL, o + Vector2(0, GROUND_CELL)])
+				var pieces: Array = [cell] if within.is_empty() or _cell_inside(cell, poly) else Array(Geometry2D.intersect_polygons(cell, poly))
+				for quad in holes.get(Vector2i(i, j), []):
+					var left := []
+					for p in pieces:
+						left.append_array(Geometry2D.clip_polygons(p, quad))
+					pieces = left
 				for p in pieces:
-					left.append_array(Geometry2D.clip_polygons(p, quad))
-				pieces = left
-			for p in pieces:
-				_polygon(st, p, y)
+					_polygon(paint.at(o + Vector2.ONE * GROUND_CELL / 2), p, y)
+	tiles.commit(root, ground_mat())
+
+
+## 方格整個在多邊形內：四角都在裡面、多邊形也沒有頂點落在格子裡（凹進來的海岸）
+static func _cell_inside(cell: PackedVector2Array, poly: PackedVector2Array) -> bool:
+	for c in cell:
+		if not Geometry2D.is_point_in_polygon(c, poly):
+			return false
+	var box := Rect2(cell[0], cell[2] - cell[0])
+	for p in poly:
+		if box.has_point(p):
+			return false
+	return true
+
+
+const SEA := Color(0.16, 0.3, 0.36)
+const SEA_CELL := 200.0
+const SEA_PAD := 3000.0   # 海面往地圖外延伸，遠處的霧裡看起來是海平線
+
+
+## 海岸線外的海面：方格（霧逐頂點計算）扣掉陸地，比地面低一點
+static func _sea(root: Node3D, area: Array, coast: PackedVector2Array) -> void:
+	var st := _tool()
+	st.set_color(SEA)
+	for i in range(floori((area[0] - SEA_PAD) / SEA_CELL), ceili((area[2] + SEA_PAD) / SEA_CELL)):
+		for j in range(floori((area[1] - SEA_PAD) / SEA_CELL), ceili((area[3] + SEA_PAD) / SEA_CELL)):
+			var o := Vector2(i, j) * SEA_CELL
+			var cell := PackedVector2Array([o, o + Vector2(SEA_CELL, 0), o + Vector2.ONE * SEA_CELL, o + Vector2(0, SEA_CELL)])
+			for p in Geometry2D.clip_polygons(cell, coast):
+				if not Geometry2D.is_polygon_clockwise(p):   # 順時針的是挖空的洞（整塊陸地在格子內，不會發生）
+					_polygon(st, p, -0.25)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
-	mi.material_override = ground_mat()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.2
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
 
@@ -270,10 +317,12 @@ static func _props(root: Node3D, data: Dictionary) -> void:
 		var at: Array = g.pos
 		if at.size() == 2:   # 橋上、山路的標誌在護欄外，撞不到
 			_post(walls, Vector2(at[0], at[1]))
-	var g: Array = data.ground   # 地圖邊界
+	var g: Array = data.ground   # 地圖邊界；有海岸線就沿海岸線擋住，車子不會開進海裡
 	var ring := [Vector3(g[0], 0, g[1]), Vector3(g[2], 0, g[1]), Vector3(g[2], 0, g[3]), Vector3(g[0], 0, g[3])]
-	for i in 4:
-		Landscape._wall(walls, ring[i], ring[(i + 1) % 4], 0.0, WALL_H)
+	if data.has("coast"):
+		ring = data.coast.map(func(p): return Vector3(p[0], 0, p[1]))
+	for i in ring.size():
+		Landscape._wall(walls, ring[i], ring[(i + 1) % ring.size()], 0.0, WALL_H)
 	Landscape.add_walls(root, walls)
 	_multimesh(root, trees, _tree_mesh())
 	_multimesh(root, lights, _light_mesh())

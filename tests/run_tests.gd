@@ -385,11 +385,15 @@ func test_quality() -> void:
 
 func test_mini_map() -> void:
 	var road := {"pts": PackedVector2Array([Vector2(0, 0), Vector2(0, 100)]), "w": 8.0, "color": Color.RED}
-	var mesh := MiniMap._build_mesh([road, road])
+	var tiles := MiniMap._build_tiles([road, road])
+	check(tiles.size() == 1, "100 m 的路應在同一塊小地圖網格（%d 塊）" % tiles.size())
+	var mesh: ArrayMesh = tiles.values()[0]
 	var arr := mesh.surface_get_arrays(0)
 	check(arr[Mesh.ARRAY_VERTEX].size() == 2 * (2 * 24 + 6) and arr[Mesh.ARRAY_COLOR].size() == arr[Mesh.ARRAY_VERTEX].size(), "小地圖網格每段路要有路面與兩端圓角")
 	var box := mesh.get_aabb()
 	check(is_equal_approx(box.size.x, 8.0) and is_equal_approx(box.size.y, 108.0), "小地圖路寬應等於實際路寬")
+	var long := {"pts": PackedVector2Array([Vector2(10, 10), Vector2(10, 500), Vector2(10, 1000)]), "w": 8.0, "color": Color.RED}
+	check(MiniMap._build_tiles([long]).size() == 3, "長路應依線段中點分到不同塊")
 
 
 func test_cockpit() -> void:

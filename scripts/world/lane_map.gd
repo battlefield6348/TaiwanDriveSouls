@@ -37,10 +37,13 @@ static func load_json(path: String) -> LaneMap:
 		m.lines.append({"id": l.id, "pts": Geom.to_pts(l.pts), "ys": Geom.to_ys(l.pts), "style": l.style,
 			"dashed_side": l.get("dashed_side", "")})
 		m._index("lines", m.lines.size() - 1, m.lines[-1].pts, m.lines[-1].ys)
-	var town := Geom.to_pts(parsed.get("paving", []))   # 市區範圍；沒有這項資料的地圖整張算市區
+	var towns := [Geom.to_pts(parsed.get("paving", []))]   # 市區範圍（台北與其他城市）；沒有這項資料的地圖整張算市區
+	for t in parsed.get("towns", []):
+		towns.append(Geom.to_pts(t))
 	for l in parsed.lanes:
 		var mid: Array = l.center[l.center.size() / 2]
-		m.lanes.append({"city": town.is_empty() or Geometry2D.is_point_in_polygon(Vector2(mid[0], mid[1]), town),
+		var at := Vector2(mid[0], mid[1])
+		m.lanes.append({"city": towns[0].is_empty() or towns.any(func(t): return Geometry2D.is_point_in_polygon(at, t)),
 			"id": l.id, "type": l.type, "center": Geom.to_pts(l.center), "ys": Geom.to_ys(l.center),
 			"hw": String(l.get("hw", "")), "oneway": bool(l.get("oneway", false)),
 			"no_scooter": bool(l.get("no_scooter", false)),

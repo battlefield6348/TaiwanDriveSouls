@@ -41,8 +41,8 @@ static func build(root: Node3D, data: Dictionary, progress: Callable, shared: Ti
 	for f in data.get("fields", []):
 		_field(tiles, f)
 	await progress.call("建置房屋與地景", 6, 0.8)
-	if data.has("terrain"):
-		_terrain(tiles, walls, data.terrain)
+	for t in data.get("terrains", [data.terrain] if data.has("terrain") else []):   # 每個山區一張地形網格
+		_terrain(tiles, walls, t)
 	await progress.call("建置房屋與地景", 6, 0.85)
 	if not shared:
 		var mat := MeshUtil.vertex_color_mat()
