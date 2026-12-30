@@ -946,12 +946,17 @@ static func _touch(pos: Vector2, dir: Vector2, half: Vector2, m: Dictionary) -> 
 	return pos.distance_squared_to(m.pos) < far * far and Geom.obb_overlap(pos, dir, half, m.pos, m.dir, m.half)
 
 
-## 行人往前半步會不會走進車子裡
-func in_the_way(p: Vector2, dir: Vector2) -> bool:
-	for n in npcs:
-		if n.pos.distance_squared_to(p) < 40.0 and n.y < LaneMap.LEVEL and Geom.obb_overlap(p + dir * 0.35, dir, Vector2(0.25, 0.2), n.pos, n.dir, n.half):
-			return true
-	return false
+## 行人 p 附近走路會碰到的車與東西（玩家的車另外看，它每步都是新資料）
+func things_near(p: Vector2) -> Array:
+	return (npcs + blocks.map(func(b): return b[4])).filter(func(m): return m.y < LaneMap.LEVEL and m.pos.distance_to(p) < m.half.y + 4.0)
+
+
+## 行人在 p、往前 reach 公尺內碰到的車或東西，沒有回傳空字典。things 來自 things_near
+func in_the_way(p: Vector2, dir: Vector2, things: Array, reach := 0.0) -> Dictionary:
+	for m in things + ([_player] if _player.has("half") and _player.get("y", 0.0) < LaneMap.LEVEL else []):
+		if _touch(p + dir * reach / 2.0, dir, Vector2(0.25, 0.2 + reach / 2.0), m):
+			return m
+	return {}
 
 
 ## 這一步車頭會不會碰到別的車或行人。慢慢碰到只是停住，快的就是車禍。

@@ -284,17 +284,15 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 				peds.remove_at(i)
 			continue
 		if traffic and n.moving:
-			if (Engine.get_physics_frames() + i) % 5 == 0:   # 分批檢查，每人每秒 12 次
-				n.hold = traffic.in_the_way(n.pos, n.dir)
-			if n.get("hold", false):
-				n.held = n.get("held", 0.0) + dt
-				if n.held < 3.0:
-					continue
-				if n.has("path") and n.xw == null:   # 等太久就回頭走
-					n.sign = -n.sign
-					n.dir = -n.dir
-					n.hold = false
-			n.held = 0.0 if not n.get("hold", false) else n.held
+			n.look = n.get("look", randf() * 0.2) - dt
+			if n.look <= 0.0:   # 每人每秒重新找 5 次附近的車，錯開時間
+				n.look = 0.2
+				n.things = traffic.things_near(n.pos)
+			var wall := traffic.in_the_way(n.pos, n.dir, n.get("things", []), 0.35)
+			if not wall.is_empty():
+				_go_around(n, wall, dt)
+				continue
+			n.held = maxf(0.0, n.get("held", 0.0) - dt)
 		if n.has("path"):
 			n.s += n.sign * n.speed * dt
 			if n.s < 0.0 or n.s > n.len:
@@ -302,11 +300,13 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 					peds.remove_at(i)
 					continue
 				n.sign = -n.sign
+				n.avoid = -n.get("avoid", 0.0)
 				n.s = clampf(n.s, 0.0, n.len)
 			var p: Vector2 = n.path.sample_baked(n.s)
 			var ahead: Vector2 = n.path.sample_baked(clampf(n.s + n.sign, 0.0, n.len)) - p
 			if ahead.length() > 0.01:
 				n.dir = ahead.normalized()
+			var from: Vector2 = n.pos
 			n.pos = p
 			if n.get("sway", 0.0) > 0.0:
 				var inward: Vector2 = n.dir.orthogonal() * n.sign
@@ -318,6 +318,15 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 						break
 				n.dodge = move_toward(n.get("dodge", 0.0), DODGE if near else 0.0, 1.2 * dt)
 				n.pos += inward * (n.sway * sin(n.s * 0.2 + n.scale * 40.0) * (1.0 - n.dodge / DODGE) - n.dodge)
+			if n.get("avoid", 0.0) != 0.0:   # 繞過擋路的車後，走回原本的路線
+				var side: Vector2 = n.dir.orthogonal()
+				var back := move_toward(n.avoid, 0.0, 0.8 * dt)
+				if _free(n, n.pos + side * back, 1.0):
+					n.avoid = back
+				n.pos += side * n.avoid
+			if not _free(n, n.pos) and _free(n, from):   # 往旁邊讓時不走進車裡
+				n.pos = from
+				n.s -= n.sign * n.speed * dt
 		elif not n.moving:
 			# 闖紅燈的人只看玩家離得夠不夠遠；走得慢的人綠燈亮了就走，走到變燈
 			if n.has("red"):
@@ -327,7 +336,10 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 		elif n.get("phone", 0.0) > 0.0 and n.pos.distance_to(n.target) < n.xw.a.distance_to(n.xw.b) * 0.5:
 			n.phone -= dt
 		else:
-			n.pos = n.pos.move_toward(n.target, n.speed * dt)
+			var to: Vector2 = n.pos.move_toward(n.target, n.speed * dt)
+			if not _free(n, to, 1.0):   # 還在車旁邊：先直走，過了車再走回穿越道
+				to = n.pos + n.dir * n.speed * dt
+			n.pos = to
 			if n.pos == n.target:
 				n.path = n.exit_path
 				n.len = n.path.get_baked_length()
@@ -336,6 +348,36 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 		if n.moving:
 			n.phase += n.speed * dt * 5.0
 	_dirty = true
+
+
+## 行人站在 p、往前 reach 公尺沒有碰到車或東西
+func _free(n: Dictionary, p: Vector2, reach := 0.0) -> bool:
+	return traffic == null or traffic.in_the_way(p, n.dir, n.get("things", []), reach).is_empty()
+
+
+## 被車或東西擋住：先等一下，還不走就從比較近的那一端繞過去；兩邊都過不去時，走人行道的回頭、過馬路的繼續等
+func _go_around(n: Dictionary, wall: Dictionary, dt: float) -> void:
+	n.held = n.get("held", 0.0) + dt
+	if n.held < 1.0:
+		return
+	var side: Vector2 = n.dir.orthogonal()
+	if n.held - dt < 1.0:
+		n.way = 1.0 if (n.pos - wall.pos).dot(side) >= 0.0 else -1.0
+	if n.held > 8.0:
+		n.held = 0.0
+		if n.has("path") and n.xw == null:
+			n.sign = -n.sign
+			n.dir = -n.dir
+			n.avoid = -n.get("avoid", 0.0)
+		return
+	var step: Vector2 = side * n.way * n.speed * dt
+	if not _free(n, n.pos + step) and _free(n, n.pos):
+		n.way = -n.way
+		return
+	n.pos += step
+	n.phase += n.speed * dt * 5.0
+	if n.has("path"):
+		n.avoid = n.get("avoid", 0.0) + n.way * n.speed * dt
 
 
 func set_lag(t: float) -> void:
