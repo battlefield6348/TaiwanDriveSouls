@@ -110,6 +110,7 @@ var _player := {}          # 本幀玩家 {pos, dir, half, speed}
 var _player_at := {}       # 玩家在哪條車道 {lane, s, side}；不在車道上是空的
 var _lead_hist := PackedFloat32Array()   # 玩家近 REACT 秒的車速，後車照延遲後的車速反應
 var _rear_end: Dictionary = {}
+var _still := 0.0         # 玩家停住多久了
 var _player_obs := 0       # 玩家在障礙物清單裡的位置（迴圈中會回收 NPC，不能用 npcs.size()）
 var _dirty := false
 var replaying := false     # 正在看重播：車流照常模擬，但畫面交給重播（ReplayView）
@@ -611,6 +612,7 @@ func _place(n: Dictionary) -> void:
 func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 	_player = player
 	_clock += dt
+	_still = _still + dt if absf(player.get("speed", 0.0)) < 0.5 else 0.0
 	_odd_step = 1 - _odd_step
 	_lead_hist.append(player.get("speed", 0.0))
 	if _lead_hist.size() > int(REACT / maxf(dt, 0.001)):
@@ -674,6 +676,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		if n.scan <= 0.0:
 			n.scan = SCAN
 			var around := _around(n, obs)
+			obs[_player_obs][1] = _span(player, n.dir)   # 玩家斜停、橫停時佔的寬度不同
 			if n.scooter or _lane[n.lane].alley and not n.link:
 				_pick_side(n, i, obs, around)
 			elif quirks and not n.link:
@@ -681,7 +684,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 			n.want = _target_speed(n, i, obs, around)
 			if quirks:
 				n.want = quirks.speed(n, n.want)
-			_find_near(n, i, obs)
+			_find_near(n, i, obs, around)
 		n.still = n.still + h if n.link and n.speed < 0.3 and n.two != 2 else 0.0
 		if quirks and n.still > HOPELESS and unseen(n.pos, player):
 			npcs.remove_at(i)
@@ -740,7 +743,7 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 		var to := move_toward(n.side, n.side0, rate * h)
 		if to != n.side:
 			var beside: Vector2 = n.pos + Vector2(-n.dir.y, n.dir.x) * (to - n.side)
-			if n.near.any(func(m): return _touch(beside, n.dir, n.half, m) and not _touch(n.pos, n.dir, n.half, m)):
+			if (n.near + ([player] if absf(n.y - py) < LaneMap.LEVEL else [])).any(func(m): return _touch(beside, n.dir, n.half, m) and not _touch(n.pos, n.dir, n.half, m)):
 				to = n.side
 		var tilt: float = clampf(atan2(to - n.side, n.speed * h), -0.08, 0.08) if n.speed > 2.0 else 0.0
 		n.lean = move_toward(n.lean, tilt, 1.5 * h)
@@ -923,12 +926,10 @@ static func following_speed(gap: float, lead: float, speed: float, headway: floa
 
 
 ## 附近可能碰到的車與行人，每次重新看路時更新，每一步只檢查這些
-func _find_near(n: Dictionary, me: int, obs: Array) -> void:
+func _find_near(n: Dictionary, me: int, obs: Array, around: Array) -> void:
 	n.near = []
 	n.near_peds = []
-	if not n.link and not _lane[n.lane].alley and n.swing == 0 and not n.rev:   # 一般車道內跟車就會煞停，省下檢查
-		return
-	for j in obs.size():
+	for j: int in around:
 		var o: Array = obs[j]
 		if j == me or j == _player_obs or absf(o[3] - n.y) > LaneMap.LEVEL:
 			continue
@@ -944,6 +945,13 @@ func _find_near(n: Dictionary, me: int, obs: Array) -> void:
 static func _touch(pos: Vector2, dir: Vector2, half: Vector2, m: Dictionary) -> bool:
 	var far: float = half.x + half.y + m.half.x + m.half.y   # 大多數離得遠，先用距離排除
 	return pos.distance_squared_to(m.pos) < far * far and Geom.obb_overlap(pos, dir, half, m.pos, m.dir, m.half)
+
+
+## m 沿 dir 方向看過去佔的半寬半長
+static func _span(m: Dictionary, dir: Vector2) -> Vector2:
+	var c := absf(m.dir.dot(dir))
+	var s := absf(m.dir.cross(dir))
+	return Vector2(m.half.x * c + m.half.y * s, m.half.y * c + m.half.x * s)
 
 
 ## 行人 p 附近走路會碰到的車與東西（玩家的車另外看，它每步都是新資料）
@@ -967,8 +975,15 @@ func _blocked(n: Dictionary, dt: float) -> bool:
 	var nose: Vector2 = n.pos + n.dir * (n.half.y - 0.2 + n.speed * dt)
 	var strip := Vector2(n.half.x * (0.7 if n.scooter else 0.9), 0.2)   # 並排的機車輕輕擦到不算
 	# 玩家的車：讓車頭先碰到 0.3m（main 靠重疊判定車禍），之後就擋住，不會開進車裡
-	if _player.has("half") and absf(_player.get("y", 0.0) - n.y) < LaneMap.LEVEL and _touch(nose - n.dir * 0.5, n.dir, strip, _player):
-		return true
+	if _player.has("half") and absf(_player.get("y", 0.0) - n.y) < LaneMap.LEVEL:
+		if _still > REACT:   # 玩家已經停好：再急也看得到，先急煞，最後一定停在車外
+			var brake: float = n.speed * n.speed / (4.0 * HARD_BRAKE) + 0.4
+			if _touch(nose + n.dir * brake, n.dir, Vector2(n.half.x, brake), _player):
+				n.want = 0.0
+			if _touch(nose + n.dir * 0.2, n.dir, Vector2(n.half.x, 0.2), _player):
+				return true
+		elif _touch(nose - n.dir * 0.5, n.dir, strip, _player):
+			return true
 	var careful: bool = n.link or _lane[n.lane].alley   # 路口與巷弄會有人從旁邊切出來，快撞上就急煞
 	var stop: float = n.speed * n.speed / (2.0 * HARD_BRAKE) * 0.5 + 0.2
 	for m in n.near:
@@ -986,6 +1001,10 @@ func _blocked(n: Dictionary, dt: float) -> bool:
 			if m.scooter and not n.scooter:   # 汽車撞機車不會當場停住
 				n.slide = keep
 			return true
+		var along: float = m.speed * m.dir.dot(n.dir)
+		if along > 0.5:   # 同向行進中擦到：退到比對方慢一點，不會突然停在車陣裡
+			n.speed = minf(n.speed, along * 0.9)
+			continue
 		return true
 	for p in n.near_peds:
 		if p.has("fall") or not Geom.obb_overlap(nose, n.dir, strip, p.pos, p.dir, Vector2(0.25, 0.2)):

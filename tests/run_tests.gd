@@ -55,6 +55,7 @@ func _initialize() -> void:
 	test_npc_collision(BIG_MAP)
 	test_ram_group(BIG_MAP)
 	test_slide_hits(BIG_MAP)
+	test_solid(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
 	test_dashcam()
 	test_public_report()
@@ -640,6 +641,7 @@ func test_npc_collision(path: String) -> void:
 	t._spawn(lane, 20.0, false)
 	var last: Dictionary = t.npcs[0]
 	t._player = {"pos": last.pos + last.dir * 9.0, "dir": last.dir, "half": Vector2(0.9, 2.25), "y": 0.0}
+	t._still = 0.0
 	for k in 300:
 		last.speed = 9.0
 		if not t._blocked(last, 1.0 / 60):
@@ -729,6 +731,90 @@ func test_slide_hits(path: String) -> void:
 		check(crowd.peds[0].has("fall") == fast, "滑行的機車%s撞倒行人" % ("應" if fast else "很慢，不應"))
 		check((things[0].vel != Vector2.ZERO) == fast and things[1].vel == Vector2.ZERO, "三角錐應撞飛、護欄不動")
 		check(went > 4.0 and went < 5.2 if fast else went < 1.0, "應%s（滑了 %.1f m）" % ["被護欄擋住" if fast else "停在行人前", went])
+	t.free()
+	crowd.free()
+	sig.free()
+
+
+## 車與人都是實體：行人繞過停著的車（玩家與 NPC），NPC 不撞停好的玩家，汽車撞到人只慢一點
+func test_solid(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	var crowd := Crowd.new()
+	t.setup(m, sig)
+	t.crowd = crowd
+	crowd.traffic = t
+	t.density = 0.0
+	crowd.density = 0.0
+	crowd._refresh = 1e9
+	var lane: int = range(t._lane.size()).filter(func(i): return not t._lane[i].alley and not t._lane[i].motorway and t._lane[i].ys.is_empty() and t._lane[i].len > 90.0)[0]
+	var c: Curve2D = t._lane[lane].curve
+	var at := c.sample_baked(60.0)
+	var dir := at.direction_to(c.sample_baked(61.0))
+	var side := dir.orthogonal()
+	var me := {"pos": at, "dir": dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+	# 行人過街，玩家的車（或 NPC 的車）停在正中間
+	for mine in [true, false]:
+		t.npcs.clear()
+		crowd.peds.clear()
+		if not mine:
+			t._spawn(lane, 60.0, false)
+			t.npcs[0].vmax = 0.0
+		me.pos = at if mine else at + dir * 25.0
+		for by_path in [false, true]:
+			var ped := crowd._new_ped(at + side * 5.0)
+			ped.dir = -side
+			ped.target = at - side * 5.0
+			ped.xw = {"walk": "", "a": at + side * 5.0, "b": ped.target}
+			ped.exit_path = Curve2D.new()
+			ped.exit_path.add_point(ped.target)
+			ped.exit_path.add_point(ped.target - side * 20.0)
+			if by_path:
+				ped.path = Curve2D.new()
+				ped.path.add_point(at + side * 5.0)
+				ped.path.add_point(at - side * 20.0)
+				ped.len = 25.0
+				ped.s = 0.0
+				ped.sign = 1.0
+			crowd.peds = [ped]
+			var inside := false
+			var car: Dictionary = me if mine else t.npcs[0]
+			for k in 600:
+				t.step(1.0 / 30, me, crowd.positions())
+				crowd.step(1.0 / 30, me.pos, PackedVector2Array(), {})
+				inside = inside or Geom.obb_overlap(ped.pos, ped.dir, Vector2(0.2, 0.15), car.pos, car.dir, car.half)
+			var what := "%s的車%s" % ["玩家" if mine else "NPC", "（沿路線走）" if by_path else ""]
+			check(not inside, "行人不應穿過%s" % what)
+			check((ped.pos - at).dot(side) < -3.0, "行人應繞過%s走到對面（%.1f）" % [what, (ped.pos - at).dot(side)])
+	# 玩家斜停、橫停在車道上
+	crowd.peds.clear()
+	for turn in [0.0, 0.7, PI / 2]:
+		for bike in [true, false]:
+			t.npcs.clear()
+			t._still = 9.0
+			me.pos = at + side * (1.2 if turn == 0.7 else 0.0)
+			me.dir = dir.rotated(turn)
+			t._spawn(lane, 20.0, bike)
+			var n: Dictionary = t.npcs[0]
+			n.speed = 14.0
+			var hit := false
+			for k in 450:
+				t.step(1.0 / 30, me, PackedVector2Array())
+				hit = hit or Geom.obb_overlap(me.pos, me.dir, me.half, n.pos, n.dir, n.half)
+			check(not hit, "%s不應撞上停著的玩家（車身轉 %.1f）" % ["機車" if bike else "汽車", turn])
+	# 高速撞到人
+	t.npcs.clear()
+	me.pos = at + dir * 80.0
+	t._spawn(lane, 40.0, false)
+	var n: Dictionary = t.npcs[0]
+	n.speed = 12.0
+	crowd.stand(n.pos + n.dir * (n.half.y + 0.1), n.dir, 99.0)
+	n.near_peds = [crowd.peds[0]]
+	t._blocked(n, 1.0 / 30)
+	check(crowd.peds[0].has("fall") and n.crashed and n.slide.length() > 11.0, "汽車撞到人只應慢一點（剩 %.1f m/s）" % n.slide.length())
 	t.free()
 	crowd.free()
 	sig.free()
@@ -1181,6 +1267,7 @@ func test_slow_lanes(path: String) -> void:
 
 ## 玩家停在車道中：後車閃燈按喇叭後換道繞過；玩家急煞：跟太近的後車追撞，保持距離的不會
 func test_rear_traffic(path: String) -> void:
+	seed(1)
 	var m := LaneMap.load_json(path)
 	var sig := SignalSystem.new()
 	sig.setup(m.data.signals)
@@ -1200,7 +1287,7 @@ func test_rear_traffic(path: String) -> void:
 	var n: Dictionary = t.npcs[0]
 	n.tailgate = false
 	var honked := false
-	for f in 900:   # 15 秒
+	for f in 1200:   # 20 秒
 		t.step(1.0 / 60, me, PackedVector2Array())
 		honked = honked or n.flash > 0.0
 		t.npcs = t.npcs.filter(func(x): return x.id == n.id)   # 只留這台，避免補進來的車干擾
