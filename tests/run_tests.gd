@@ -627,6 +627,8 @@ func test_speed_feel() -> void:
 	v.setup("car")
 	v.speed = 50.0 / 3.6
 	check(v._rush() < 0.1, "時速 50 不應有明顯的速度特效")
+	v.speed = 90.0 / 3.6
+	check(v._rush() > 0.5, "時速 90 應明顯感覺比市區快")
 	for kmh in [0.0, 50.0, 100.0, 150.0]:
 		v.speed = kmh / 3.6
 		check(is_zero_approx(v._speed_rumble()), "汽車 150 以下不應因速度自動震動")

@@ -16,7 +16,7 @@ const DETAIL_LAYER := 16      # 牌面文字、路面標字、號誌燈面：後
 const MIRROR_PX := 1900.0   # 後照鏡畫面每公尺幾個像素（約等於 1080p 螢幕上看到的大小）
 const MOUSE_SENS := 0.003
 const SHAKE := 0.05   # 撞擊時畫面晃動的最大角度（弧度）
-const RUSH_FOV := 16.0   # 極速時視野多張開幾度，周圍景物往後退得更快
+const RUSH_FOV := 16.0   # 國道車速時視野多張開幾度，周圍景物往後退得更快
 const RUMBLE := 0.003   # 極速時路面細微震動的角度（弧度）
 const GRIP := 10.0   # 輪胎最大側向加速度 m/s²，超過就轉不過去；比真車（約 8）高，過彎較靈活
 const STEER_RATE := 9.0   # 方向盤反應快慢：約 0.25 秒打到九成
@@ -263,9 +263,9 @@ func _physics_process(dt: float) -> void:
 	moved.emit(prev, cur)
 
 
-## 速度感 0～1：跟車速平方成正比，市區車速幾乎沒有，高速才明顯
+## 速度感 0～1：市區車速沒有，50 km/h 起慢慢變大，國道車速（120）全開
 func _rush() -> float:
-	return pow(clampf(speed / spec.max, 0.0, 1.0), 2.0)
+	return smoothstep(50.0 / 3.6, 120.0 / 3.6, speed)
 
 
 ## 汽車平路 150 km/h 以下不額外搖鏡頭；接近極速才有很輕的振動。
