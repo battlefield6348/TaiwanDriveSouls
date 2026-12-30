@@ -20,8 +20,7 @@ var _fps: Label
 var _wheels := WheelGauge.new()
 var score := 0
 var clips := 0     # 行車紀錄器裡還沒處理的片段
-var _toast := ""
-var _toast_until := 0
+var drawer := Drawer.new()
 var quality := 0   # 自動畫質目前降了幾級
 var _mirror: TextureRect   # 右後照鏡在畫面外時的小畫面
 var _touch := false   # 目前是觸控版面：觸控鍵佔了左下、右下與右上，儀表改放左上
@@ -67,6 +66,10 @@ func _ready() -> void:
 	_fps.offset_top = 8
 	_fps.visible = false
 	add_child(_fps)
+	drawer.anchor_left = 1.0
+	drawer.anchor_right = 1.0
+	drawer.offset_top = 296.0   # 車內後照鏡（觸控是右上按鍵與後照鏡小畫面）下方，不擋住鏡子
+	add_child(drawer)
 	_wheels.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_KEEP_SIZE)
 	_wheels.offset_right = -MiniMap.MINI_SIZE - 24
 	_wheels.offset_left = _wheels.offset_right - WheelGauge.SIZE.x
@@ -158,12 +161,6 @@ func map_open() -> bool:
 	return _map != null and _map.full
 
 
-## 畫面上方短暫顯示一句話
-func toast(text: String) -> void:
-	_toast = text
-	_toast_until = Time.get_ticks_msec() + 3000
-
-
 func show_state(v: Vehicle, lane: Dictionary) -> void:
 	if TouchControls.active != _touch:
 		_layout(TouchControls.active)
@@ -187,10 +184,7 @@ func show_state(v: Vehicle, lane: Dictionary) -> void:
 		parts.append("[color=yellow]後車廂開[/color]")
 	if c.horn:
 		parts.append("[color=yellow]叭！[/color]")
-	if Time.get_ticks_msec() < _toast_until:
-		_hint.text = _toast
-	else:
-		_hint.text = "" if _started or _help.visible else _next_step(v)
+	_hint.text = "" if _started or _help.visible else _next_step(v)
 	if _fps.visible:
 		_fps.text = "FPS %d　畫質 %d/%d　繪製 %d　三角形 %dk" % [Engine.get_frames_per_second(), Quality.LEVELS.size() - quality, Quality.LEVELS.size(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),

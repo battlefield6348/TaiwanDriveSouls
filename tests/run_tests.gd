@@ -31,6 +31,7 @@ func _initialize() -> void:
 	test_left_bays(BIG_MAP)
 	test_mini_map()
 	test_map_zoom()
+	test_drawer()
 	test_quality()
 	test_city_map(BIG_MAP)
 	test_player_after_junction("res://maps/taiwan.json")
@@ -420,6 +421,21 @@ func test_map_zoom() -> void:
 	check(map._bounds.grow(0.1).has_point(map._center), "拖曳不應離開地圖範圍")
 	map.free()
 	car.free()
+
+
+## 抽屜提示：同 key 只更新、超過上限收掉最舊的、時間到自己收起
+func test_drawer() -> void:
+	var d := Drawer.new()
+	d.push("事故", "12 秒", Drawer.INFO, 5.0, "incident")
+	d.push("事故", "11 秒", Drawer.INFO, 5.0, "incident")
+	check(d.cards.size() == 1 and d.cards[0].body.text == "11 秒", "同一件事只更新，不多一張")
+	for i in 5:
+		d.push("違規 %d" % i)
+	d._process(1.0)
+	check(d.cards.size() == Drawer.MOST and d.cards[-1].title.text == "違規 4", "超過上限，先收最舊的（%d）" % d.cards.size())
+	d._process(10.0)
+	check(d.cards.is_empty(), "時間到應收起")
+	d.free()
 
 
 func test_cockpit() -> void:

@@ -41,7 +41,6 @@ func _initialize() -> void:
 	v.controls.belt = true
 	v.controls.parked = false
 	v.global_position = Vector3(4.95, 0, 90)
-	main._practice = true   # 練習模式：違規當下要提示
 	for i in 240:   # 約 4 秒、每秒約 12m，跨過 z≈59 的偏移虛線
 		v.speed = 12.0
 		await physics_frame
@@ -49,7 +48,8 @@ func _initialize() -> void:
 	await physics_frame
 	var ids = main.violations.map(func(x): return x.id)
 	check(ids == ["lane_change_no_signal"], "應記錄一筆未打方向燈，得到 %s" % [ids])
-	check(main.hud._toast == "違規：變換車道未依規定顯示方向燈", "練習模式應當下提示違規項目，得到 %s" % main.hud._toast)
+	var told: Array = main.hud.drawer.cards.map(func(c): return [c.title.text, c.body.text])
+	check(told.size() == 1 and told[0][0] == "違規：變換車道未依規定顯示方向燈" and told[0][1].ends_with("檢舉"), "違規當下應從抽屜提示項目與檢舉者，得到 %s" % [told])
 	main.finish()
 	await process_frame
 	await process_frame
@@ -79,6 +79,7 @@ func _restart(main) -> void:
 	await main.get_tree().process_frame
 	check(main.vehicle == null and main._preview.current and main.violations.is_empty(), "重新開始應回到選車畫面")
 	check(is_same(main.map, map) and not main.signals.poles[0].down, "地圖沿用、號誌桿立回來")
+	check(main._told == 0, "重新開始後違規提示要從頭算")
 	main.spawn()
 	await main.driving_ready
 	check(main.vehicle.cam.current and not main._ended, "重新開始後可以再開一局")

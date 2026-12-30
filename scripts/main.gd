@@ -12,7 +12,6 @@ const UNREPORTED := "無人舉發（民眾不可檢舉，當時附近沒有警�
 const CRASHES := ["crash", "rear_end", "struck", "hit_signal", "river", "hit_object", "hit_animal", "fall"]
 const POLE_BREAK := 20.0 / 3.6   # 撞上號誌桿的車速到這裡才算車禍（汽車會撞斷），更慢只是被擋下
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
-const SETTINGS := "user://settings.cfg"
 
 static var spawn_at := ""   # 指定出生點（"x,z" 或路名），空字串＝隨機；也可用網址 ?spawn= 或命令列 -- --spawn= 指定
 static var map_index := 0   # 切換地圖時重載場景，用 static 保留選擇
@@ -36,8 +35,6 @@ var npc_every := 2     # 車流與行人每幾個物理步走一次（每秒 30 
 var _npc_dt := 0.0
 var _crash_t := -1.0   # 車禍發生的時間，沒有為 -1
 var _incidents: Array = []
-var _incident_notice: Label
-var _notice_until := 0.0
 var _chooser: CanvasLayer
 var _preview: Camera3D
 var _ended := false
@@ -50,8 +47,7 @@ var _built := false        # 街景與號誌建好了
 var _wanted := ""          # 街景還沒建完就選好的車
 var _yielded := 0          # 上次讓出畫面的時間（毫秒）
 var _status: Label         # 選單上的街景進度
-var _told := 0             # 練習模式：已經提示過的違規筆數
-var _practice := false     # 這一局開了練習模式
+var _told := 0             # 已經提示過的違規筆數
 var _loading_title := "台灣駕駛魂"
 var _progress := ProgressBar.new()
 signal menu_ready
@@ -146,13 +142,11 @@ func restart() -> void:
 	engine = null
 	recorder = StateRecorder.new()
 	violations = []
+	_told = 0
 	dashcam = null
 	drive_time = 0.0
 	_crash_t = -1.0
 	_incidents.clear()
-	_notice_until = 0.0
-	if is_instance_valid(_incident_notice):
-		_incident_notice.queue_free()
 	_ended = false
 	await get_tree().process_frame
 	if signals.poles.any(func(p): return p.down):
@@ -235,14 +229,6 @@ func _show_menu() -> void:
 			button.add_theme_stylebox_override(state, style)
 		button.pressed.connect(item[1])
 		menu.add_child(button)
-	var practice := CheckButton.new()   # 預設關：違規要到結算才知道；打開後違規當下就提示
-	practice.text = "練習模式：違規當下提示"
-	practice.button_pressed = practice_mode()
-	practice.add_theme_font_size_override("font_size", 20)
-	practice.custom_minimum_size = Vector2(370, 48)   # 觸控也好按
-	practice.focus_mode = Control.FOCUS_NONE
-	practice.toggled.connect(_set_practice)
-	menu.add_child(practice)
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 18)
 	_status.add_theme_color_override("font_color", Color("74e5ce"))
@@ -259,31 +245,16 @@ func _show_menu() -> void:
 	_chooser.add_child(credits)
 
 
-## 練習模式存在 user://settings.cfg（網頁版存在瀏覽器裡），下次開遊戲還記得
-static func practice_mode() -> bool:
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS)
-	return cfg.get_value("play", "practice", false)
-
-
-func _set_practice(on: bool) -> void:
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS)
-	cfg.set_value("play", "practice", on)
-	cfg.save(SETTINGS)
-
-
-## 練習模式：新記下的違規馬上在畫面上方提示（車禍另有現場處理的提示，不重複）
+## 新記下的違規馬上從側邊抽屜提示，並說明被誰舉發
 func _tell_new_violations() -> void:
-	if _told >= violations.size():
-		return
-	var names := []
 	for v in violations.slice(_told):
-		if v.id not in CRASHES:
-			names.append(rules_data.rules[v.id].name + ("（無人舉發）" if v.get("unreported", false) else ""))
+		var by: String = v.witness.label
+		if v.get("unreported", false):
+			by = "無人舉發"
+		elif v.id not in CRASHES and v.id != "hit_and_run":
+			by = "被" + by + ("拍到" if v.has("cam") else "檢舉")
+		hud.drawer.push("違規：" + rules_data.rules[v.id].name, by, Drawer.BAD, 6.0)
 	_told = violations.size()
-	if not names.is_empty():
-		hud.toast("違規：" + "、".join(names))
 
 
 func _switch_map() -> void:
@@ -367,7 +338,7 @@ func _open_review() -> void:
 	if _ended or not dashcam or _crash_t >= 0.0:
 		return
 	if not (vehicle.stopped() and vehicle.controls.parked):
-		hud.toast("停妥並拉起手煞車，才能看行車紀錄器")
+		hud.drawer.push("停妥並拉起手煞車，才能看行車紀錄器")
 		return
 	_show_driving(false)
 	_review = DashcamScreen.new()
@@ -457,7 +428,6 @@ func spawn() -> void:
 		# 讓瀏覽器合成器在 WebGL 忙碌時仍能顯示動態回饋。
 		JavaScriptBridge.get_interface("document").body.setAttribute("data-driving", _loading_title)
 	_chooser.hide()
-	_practice = practice_mode()
 	get_viewport().disable_3d = true
 	if not TouchControls.active:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -576,7 +546,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	if absf(cur.speed) > 1.0:
 		drive_time += cur.t - prev.t
 	if dashcam and dashcam.step(cur.t, traffic, [vehicle.get_rid()]):
-		hud.toast("行車紀錄器已存下一段")
+		hud.drawer.push("行車紀錄器已存下一段")
 	if _review and _crash_t >= 0.0:   # 看片時被撞
 		_close_review()
 	_update_incidents(cur, maxf(0.0, cur.t - prev.t))
@@ -589,8 +559,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	for v in engine.step(prev, cur):
 		v.witness = _pick_witness(v)
 		violations.append(v)
-	if _practice:
-		_tell_new_violations()
+	_tell_new_violations()
 	Bench.lap("rules")
 	# 違規後再錄 POST 秒才定稿證據片段
 	for v in violations:
@@ -809,19 +778,7 @@ func _update_incidents(cur: Dictionary, dt: float) -> void:
 	if not active_message.is_empty():
 		message = active_message
 	if not message.is_empty():
-		_notice_until = cur.t + 5.0
-		if not is_instance_valid(_incident_notice):
-			_incident_notice = Label.new()
-			_incident_notice.position = Vector2(24, 340)
-			_incident_notice.size.x = 650
-			_incident_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			_incident_notice.add_theme_font_size_override("font_size", 20)
-			_incident_notice.add_theme_constant_override("outline_size", 6)
-			_incident_notice.add_theme_color_override("font_outline_color", Color.BLACK)
-			hud.add_child(_incident_notice)
-		_incident_notice.text = message
-	if is_instance_valid(_incident_notice):
-		_incident_notice.visible = cur.t < _notice_until
+		hud.drawer.push("事故處理", message, Drawer.INFO, 5.0, "incident")
 
 
 func finish() -> void:
