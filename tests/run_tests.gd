@@ -443,12 +443,14 @@ func test_cockpit() -> void:
 	var parent := Node3D.new()
 	var c := Cockpit.build(parent, Cockpit.SEDAN)
 	var s := {"t": 0.0, "speed": 10.0, "steer": 0.5, "turn": -1, "hazard": false, "high": false, "fog_front": false,
-		"engine": true, "belt": false, "parked": false}
+		"fog_rear": false, "engine": true, "belt": false, "parked": false, "door": true, "trunk": false}
 	c.apply(s)
+	c.show_trip(66, {"type": "through"}, 2)
+	check(c._score.text == "分數 66" and c._lane.text == "直行車道" and c._clips.text == "紀錄器 2" and not c._gear.visible, "儀表應顯示分數、車道與待處理片段")
 	check(c._speed_label.text == "36", "車速應顯示 36，得到 %s" % c._speed_label.text)
 	check(c._wheel.rotation.z > 0, "左轉時方向盤從駕駛看應逆時針")
-	check(c._lamps.turn_l.emission_enabled and not c._lamps.turn_r.emission_enabled, "左方向燈指示應單獨亮")
-	check(c._lamps.belt.emission_enabled, "未繫安全帶指示應亮")
+	check(c._lamps.turn_l.visible and not c._lamps.turn_r.visible, "左方向燈指示應單獨亮")
+	check(c._lamps.belt.visible and c._lamps.door.visible and c._lamps.belt.position.x != c._lamps.door.position.x, "未繫安全帶、車門未關應同時亮且不重疊")
 	parent.free()
 
 

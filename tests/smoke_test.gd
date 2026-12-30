@@ -35,8 +35,8 @@ func _initialize() -> void:
 	var v: Vehicle = main.vehicle
 	check(not root.disable_3d and v.cam.current, "選車後切回駕駛視角")
 	v.speed = -2.0
-	main.hud.show_state(v, {})
-	check(main.hud._label.text.contains("倒車"), "倒退時應標示倒車")
+	v.cockpit.apply(v.snapshot())
+	check(v.cockpit._gear.visible, "倒退時儀表應標示倒車")
 	v.controls.engine_on = true
 	v.controls.belt = true
 	v.controls.parked = false
@@ -243,8 +243,8 @@ func _touch() -> void:
 	var pad: TouchControls = main.touch
 	check(pad.visible and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED, "觸控模式應顯示按鈕、不鎖滑鼠")
 	await process_frame
-	main.hud.show_state(v, {})
-	check(main.hud._label.anchor_top == 0.0 and main.hud._hint.text.contains("「發動」"), "觸控版面：狀態列移到上方，提示改成按鈕名稱")
+	main.hud.show_state(v)
+	check(main.hud._wheels.anchor_top == 0.0 and main.hud._hint.text.contains("「發動」"), "觸控版面：輪胎角度移到上方，提示改成按鈕名稱")
 	var center := func(key: Key) -> Vector2:
 		return pad._rect_of(TouchControls.BUTTONS[TouchControls.BUTTONS.find_custom(func(b): return b.key == key)]).get_center()
 	var tap := func(finger: int, at: Vector2, down: bool) -> void:

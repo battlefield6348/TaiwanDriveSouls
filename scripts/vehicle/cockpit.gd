@@ -16,10 +16,10 @@ const SEDAN := {
 	],
 }
 
-const AMBER := VehicleVisuals.AMBER
 const PAINT := VehicleVisuals.PAINT
 const SKIRT := VehicleVisuals.SKIRT
 const LAYER := 2               # 內裝自己一層，車內鏡不必重畫
+const LAMP_Y := 0.0285          # 儀表上警示燈那一排的高度
 const WHEEL_TILT := -0.42      # 盤面朝向駕駛
 const MODEL_WHEEL_R := 0.17    # 模型方向盤的半徑
 const MODEL_MIRRORS := {"MirrorL": Vector2(0.2, 0.12), "MirrorR": Vector2(0.2, 0.12), "MirrorIn": Vector2(0.17, 0.045)}   # 模型外殼對應的鏡面大小
@@ -29,9 +29,12 @@ static var _mats := {}
 var cfg: Dictionary
 var _wheel: Node3D
 var _screen: Node3D   # 儀表螢幕
-var _needle: Node3D
 var _speed_label: Label3D
-var _lamps := {}   # 名稱 -> StandardMaterial3D
+var _gear: Label3D
+var _score: Label3D
+var _lane: Label3D
+var _clips: Label3D
+var _lamps := {}   # 名稱 -> Label3D
 
 
 static func build(parent: Node3D, config: Dictionary) -> Cockpit:
@@ -98,24 +101,22 @@ func _model() -> void:
 		model.get_node(names[i]).transform = Transform3D(basis * Basis.from_scale(Vector3(ratio.x, ratio.y, 1)), m.quad - basis.z * 0.0015)
 
 
-## 儀表：從方向盤上緣內側看得到
+## 儀表：從方向盤上緣內側看得到的範圍是面板中間偏上，字都排在那裡
 func _cluster() -> void:
-	var face := _screen
-	_needle = Node3D.new()
-	_needle.position = Vector3(-0.1, 0.0, 0.003)
-	face.add_child(_needle)
-	var needle := MeshUtil.box(_needle, Vector3(0.005, 0.042, 0.002), Vector3(0, 0.021, 0), AMBER, MeshUtil.lamp_mat(AMBER))
-	MeshUtil.set_lamp(needle.material_override, true)
-	_speed_label = _text(face, "0", 72, Vector3(0.04, 0.014, 0.002), Color(0.9, 0.95, 1))
-	_text(face, "km/h", 28, Vector3(0.1, 0.004, 0.002), Color(0.6, 0.65, 0.7))
 	var green := Color(0.2, 1, 0.3)
-	var red := Color(1, 0.15, 0.1)
-	for ind in [   # 名稱、顏色、儀表上的 x 位置
-		["turn_l", green, -0.165], ["high", Color(0.3, 0.6, 1), -0.02], ["fog", green, 0.01],
-		["belt", red, 0.04], ["park", red, 0.07], ["engine", AMBER, 0.1], ["turn_r", green, 0.165],
-	]:
-		_lamps[ind[0]] = MeshUtil.lamp_mat(ind[1])
-		MeshUtil.box(face, Vector3(0.016, 0.01, 0.003), Vector3(ind[2], 0.044, 0.001), ind[1], _lamps[ind[0]])
+	var red := Color(1, 0.35, 0.3)
+	var amber := Color(1, 0.75, 0.25)
+	for ind in [["turn_l", "◀", green], ["turn_r", "▶", green], ["high", "遠光", Color(0.4, 0.7, 1)], ["fog", "前霧", green], ["fog_rear", "後霧", amber],
+			["belt", "安全帶", red], ["park", "手煞車", red], ["engine", "未發動", red], ["door", "車門", red], ["trunk", "後車廂", amber]]:
+		_lamps[ind[0]] = _text(_screen, ind[1], 30, Vector3(0, LAMP_Y, 0.002), ind[2])
+	_lamps.turn_l.position.x = -0.13
+	_lamps.turn_r.position.x = 0.13
+	_speed_label = _text(_screen, "0", 58, Vector3(-0.012, 0.0, 0.002), Color(0.9, 0.95, 1))
+	_text(_screen, "km/h", 22, Vector3(0.048, -0.006, 0.002), Color(0.6, 0.65, 0.7))
+	_score = _text(_screen, "", 28, Vector3(-0.12, 0.006, 0.002), Color(0.9, 0.95, 1))
+	_clips = _text(_screen, "", 28, Vector3(-0.12, -0.016, 0.002), amber)
+	_lane = _text(_screen, "", 28, Vector3(0.12, 0.006, 0.002), Color(0.45, 0.9, 0.8))
+	_gear = _text(_screen, "倒車", 28, Vector3(0.12, -0.016, 0.002), amber)
 
 
 func _text(p: Node3D, text: String, size: int, pos: Vector3, color: Color) -> Label3D:
@@ -134,11 +135,21 @@ func apply(snap: Dictionary) -> void:
 	var blink := fmod(snap.t, VehicleControls.BLINK_PERIOD) < VehicleControls.BLINK_PERIOD / 2
 	for state in [
 		["turn_l", blink and (snap.hazard or snap.turn == -1)], ["turn_r", blink and (snap.hazard or snap.turn == 1)],
-		["high", snap.high], ["fog", snap.fog_front], ["belt", snap.engine and not snap.belt],
-		["park", snap.engine and snap.parked], ["engine", not snap.engine],
+		["high", snap.high], ["fog", snap.fog_front], ["fog_rear", snap.fog_rear], ["belt", snap.engine and not snap.belt],
+		["park", snap.parked], ["engine", not snap.engine], ["door", snap.door], ["trunk", snap.trunk],
 	]:
-		MeshUtil.set_lamp(_lamps[state[0]], state[1])
+		_lamps[state[0]].visible = state[1]
+	# 亮著的警示燈由中間往兩側排開
+	var lit := _lamps.keys().filter(func(k): return not k.begins_with("turn") and _lamps[k].visible)
+	for i in lit.size():
+		_lamps[lit[i]].position.x = (i - (lit.size() - 1) / 2.0) * 0.06
 	_wheel.rotation.z = snap.steer * Vehicle.SPECS.car.wheel_turns   # 左轉（steer > 0）從駕駛看是逆時針
-	var kmh: float = absf(snap.speed) * 3.6
-	_needle.rotation.z = deg_to_rad(120) - kmh / 200.0 * deg_to_rad(240)
-	_speed_label.text = "%d" % roundi(kmh)
+	_speed_label.text = "%d" % roundi(absf(snap.speed) * 3.6)
+	_gear.visible = snap.speed < -0.05
+
+
+## 行車電腦：分數、目前車道、行車紀錄器待處理的片段
+func show_trip(score: int, lane: Dictionary, clips: int) -> void:
+	_score.text = "分數 %d" % score
+	_lane.text = {"through": "直行車道", "left_only": "左轉專用"}.get(lane.get("type", ""), "")
+	_clips.text = "紀錄器 %d" % clips if clips > 0 else ""

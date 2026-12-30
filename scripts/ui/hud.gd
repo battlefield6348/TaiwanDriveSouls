@@ -1,6 +1,6 @@
 class_name Hud
 extends CanvasLayer
-## 儀表與指示燈。F1 顯示完整按鍵說明。
+## 畫面上的提示、小地圖與違規抽屜；車速、警示燈、分數等在車內儀表（cockpit.gd）。F1 顯示完整按鍵說明。
 
 const HELP := """[b]按鍵[/b]（滑鼠：轉頭看）
 W 油門　S 煞車（停住後放開再按住＝倒車）　A/D 轉向
@@ -11,19 +11,16 @@ F/G 前/後霧燈　H 喇叭　T 雨刷
 B 安全帶　O 車門　P 後車廂　L 事故現場停妥報警　V 停妥後看行車紀錄器
 M 全圖/小地圖　F3 顯示幀率　Enter 停妥後結束測試並結算　Esc 釋放/鎖定滑鼠"""
 
-var _label: RichTextLabel
 var _help: RichTextLabel
 var _hint: Label
 var _started := false   # 車子第一次開動後就不再顯示開場提示
 var _map: MiniMap
 var _fps: Label
 var _wheels := WheelGauge.new()
-var score := 0
-var clips := 0     # 行車紀錄器裡還沒處理的片段
 var drawer := Drawer.new()
 var quality := 0   # 自動畫質目前降了幾級
 var _mirror: TextureRect   # 右後照鏡在畫面外時的小畫面
-var _touch := false   # 目前是觸控版面：觸控鍵佔了左下、右下與右上，儀表改放左上
+var _touch := false   # 目前是觸控版面：觸控鍵佔了左下、右下與右上，其餘改放左上
 
 
 static func panel_style() -> StyleBoxFlat:
@@ -40,9 +37,6 @@ static func panel_style() -> StyleBoxFlat:
 
 
 func _ready() -> void:
-	_label = _rich(Vector2(20, -176), Vector2(520, 158))   # 不蓋住儀表與方向盤
-	_label.anchor_top = 1.0
-	_label.anchor_bottom = 1.0
 	_help = _rich(Vector2(20, 20), Vector2(850, 310))
 	_help.text = HELP
 	_help.visible = false
@@ -94,13 +88,9 @@ func _ready() -> void:
 	add_child(_mirror)
 
 
-## 觸控版面：狀態列、輪胎角度、小地圖移到左上，右後照鏡小畫面移到右上觸控鍵列下方；鍵盤版面照原樣
+## 觸控版面：輪胎角度、小地圖移到左上，右後照鏡小畫面移到右上觸控鍵列下方；鍵盤版面照原樣
 func _layout(touch: bool) -> void:
 	_touch = touch
-	_label.anchor_top = 0.0 if touch else 1.0
-	_label.anchor_bottom = _label.anchor_top
-	_label.offset_top = 20.0 if touch else -176.0
-	_label.offset_bottom = _label.offset_top + 158.0
 	_hint.offset_top = 210.0 if touch else 60.0
 	if touch:
 		_wheels.set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -161,43 +151,17 @@ func map_open() -> bool:
 	return _map != null and _map.full
 
 
-func show_state(v: Vehicle, lane: Dictionary) -> void:
+func show_state(v: Vehicle) -> void:
 	if TouchControls.active != _touch:
 		_layout(TouchControls.active)
 	_mirror.texture = v.hidden_right_mirror()
 	_mirror.visible = _mirror.texture != null
 	_wheels.show_angle(v.steer * v.spec.lock)
-	var c := v.controls
-	var blink := c.blink_lit(v.clock)
-	var parts := []
-	parts.append(_ind("◀", "green", c.turn == -1 and blink or c.hazard and blink))
-	parts.append(_ind("▶", "green", c.turn == 1 and blink or c.hazard and blink))
-	parts.append(_ind("⚠雙黃燈", "orange", c.hazard))
-	parts.append(_ind("遠光", "deepskyblue", c.high_beam()))
-	parts.append(_ind("前霧", "green", c.fog_front))
-	parts.append(_ind("後霧", "orange", c.fog_rear))
-	parts.append("[color=white]引擎[/color]" if c.engine_on else "[color=#ff8176]引擎未發動[/color]")
-	parts.append(_ind("手煞車", "red", c.parked))
-	if c.door_open:
-		parts.append("[color=#ff8176]車門開[/color]")
-	if c.trunk_open:
-		parts.append("[color=yellow]後車廂開[/color]")
-	if c.horn:
-		parts.append("[color=yellow]叭！[/color]")
 	_hint.text = "" if _started or _help.visible else _next_step(v)
 	if _fps.visible:
 		_fps.text = "FPS %d　畫質 %d/%d　繪製 %d　三角形 %dk" % [Engine.get_frames_per_second(), Quality.LEVELS.size() - quality, Quality.LEVELS.size(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000]
-	var lane_txt: String = {"through": "直行車道", "left_only": "左轉專用道"}.get(lane.get("type", ""), "—")
-	var direction := "[color=#ffcc70]倒車[/color]" if v.speed < -0.05 else ""
-	var display := "[font_size=30][b]%d[/b][/font_size] km/h　分數 [b]%d[/b]　%s　[color=#74e5ce]%s[/color]\n%s\n[color=#afc3d1]%s[/color]" % [
-		roundi(absf(v.speed) * 3.6), score, direction, lane_txt, "  ".join(parts),
-		"停妥後按「結算」　空白處滑動轉頭看" if _touch else "F1 按鍵說明　Enter 停妥後結算"]
-	if clips > 0:
-		display += "\n[color=#ffcc70]行車紀錄器有 %d 段，停妥後按%s查看[/color]" % [clips, "「紀錄器」" if _touch else " V "]
-	if _label.text != display:
-		_label.text = display
 
 
 ## 開場提示：依序帶玩家完成上路前的動作，只顯示下一步
@@ -210,10 +174,6 @@ func _next_step(v: Vehicle) -> String:
 	if c.parked:
 		return "按「手煞車」放下手煞車" if _touch else "按 空白鍵 放下手煞車"
 	if v.stopped():
-		return "按住「油門」前進" if _touch else "按 W 前進（F1 看全部按鍵）"
+		return "按住「油門」前進（空白處滑動轉頭看）" if _touch else "按 W 前進（F1 看全部按鍵）"
 	_started = true
 	return ""
-
-
-func _ind(text: String, color: String, on: bool) -> String:
-	return "[color=%s]%s[/color]" % [color if on else "#8599ab", text]

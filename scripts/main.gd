@@ -552,14 +552,13 @@ func _touch_lit(key: Key) -> bool:
 func _process(_delta: float) -> void:
 	if vehicle and not _ended:
 		hud.quality = quality.level
-		hud.score = int(drive_time)
-		hud.clips = dashcam.clips.size() if dashcam else 0
 		if traffic:   # 畫面時間＝最後一次 NPC 模擬之後又過了多久（含物理步之間的零頭）
 			var lag := _npc_dt + Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
 			traffic.set_lag(lag)
 			crowd.set_lag(lag)
 			oddities.lag = lag
-		hud.show_state(vehicle, map.lane_at(Geom.v2(vehicle.global_position), vehicle.global_position.y))
+		hud.show_state(vehicle)
+		vehicle.cockpit.show_trip(int(drive_time), map.lane_at(Geom.v2(vehicle.global_position), vehicle.global_position.y), dashcam.clips.size() if dashcam else 0)
 
 
 func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
@@ -589,7 +588,7 @@ func _on_moved(prev: Dictionary, cur: Dictionary) -> void:
 	if absf(cur.speed) > 1.0:
 		drive_time += cur.t - prev.t
 	if dashcam and dashcam.step(cur.t, traffic, [vehicle.get_rid()]):
-		hud.drawer.push("行車紀錄器已存下一段")
+		hud.drawer.push("行車紀錄器已存下一段", "停妥拉手煞車後按%s查看" % ("「紀錄器」" if TouchControls.active else " V "))
 	if _review and _crash_t >= 0.0:   # 看片時被撞
 		_close_review()
 	_update_incidents(cur, maxf(0.0, cur.t - prev.t))

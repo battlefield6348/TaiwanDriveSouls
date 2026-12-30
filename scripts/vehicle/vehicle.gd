@@ -353,4 +353,5 @@ func snapshot() -> Dictionary:
 		"hazard": controls.hazard, "fog_front": controls.fog_front, "fog_rear": controls.fog_rear,
 		"high": controls.high_beam(), "brake": _brake_light, "reverse": speed < -0.05,
 		"engine": controls.engine_on, "belt": controls.belt, "parked": controls.parked, "steer": steer,
+		"door": controls.door_open, "trunk": controls.trunk_open,
 	}
