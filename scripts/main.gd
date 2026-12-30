@@ -331,8 +331,8 @@ func _build_environment() -> void:
 	add_child(sun)
 	quality.sun = sun
 	quality.main = self
-	quality.set_process(false)   # 上路後才開始量幀數
 	add_child(quality)
+	quality.set_process(false)   # 上路後才開始量幀數；要在 add_child 之後，節點 ready 時會自動打開
 	var mirror_sun: DirectionalLight3D = sun.duplicate()   # 後照鏡用同樣的陽光但沒有陰影，不必每面鏡子再畫一次陰影
 	mirror_sun.shadow_enabled = false
 	mirror_sun.light_energy = Quality.SUN_FLAT

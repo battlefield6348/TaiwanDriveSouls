@@ -28,6 +28,7 @@ func _initialize() -> void:
 	check(main._loading.visible and main.vehicle == null, "先顯示讀取頁再建立車輛")
 	check(main._stage.text.contains("上路") and main._progress.value > 0, "按下開始當下須顯示讀取進度")
 	check(root.disable_3d, "讀取頁應暫停街景繪製")
+	check(not main.quality.is_processing(), "上路前不應量幀數、調整畫質")
 	main.spawn()
 	await main.driving_ready
 	check(not main._loading.visible and main.get_children().filter(func(n): return n is Vehicle).size() == 1, "讀取中不可重複建立車輛")
