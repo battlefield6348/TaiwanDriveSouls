@@ -121,8 +121,9 @@ class Town:
         self._stop(best[1], best[2], q)
         return q
 
-    def build(self, rng, dead=0, oneway=0.0, low=()):
-        """算出所有路口。dead：死巷數；oneway：巷弄裡單行道的比例；low：巷弄不能穿過的線（高架橋降到地面處）。"""
+    def build(self, rng, dead=0, oneway=0.0, low=(), hill=lambda p: 0.0):
+        """算出所有路口。dead：死巷數；oneway：巷弄裡單行道的比例；low：巷弄不能穿過的線（高架橋降到地面處）；hill：山的高度，巷弄不上山。"""
+        climbs = lambda a, b: any(hill(add(a, mul(sub(b, a), k / 10))) > 1.0 for k in range(11))
         main = [i for i, w in enumerate(self.lines) if not w["loc"]]
         local = [i for i, w in enumerate(self.lines) if w["loc"]]
         for i in main:
@@ -165,7 +166,7 @@ class Town:
                     hits.append((s, q, ok))
             hits.sort()
             for (s0, a, ok0), (s1, b, ok1) in zip(hits, hits[1:]):
-                if ok0 and ok1 and s1 - s0 >= SHORT and not any(crossings([a, b], line) for line in low):
+                if ok0 and ok1 and s1 - s0 >= SHORT and not any(crossings([a, b], line) for line in low) and not climbs(a, b):
                     segs.append((i, s0, a, s1, b))
         through = {q for i in main for _, q in on_main[i]}
         while True:   # 斷頭的巷弄一段一段收掉
@@ -191,7 +192,7 @@ class Town:
             side = mul(right_of(d), rng.choice((-1, 1)))
             tip = add(q, mul(side, 42.0))
             others = [w["pts"] for j, w in enumerate(self.lines) if j != i]
-            if all(near_line(add(q, mul(side, t)), o) > 24.0 for t in (20.0, 42.0) for o in others):
+            if all(near_line(add(q, mul(side, t)), o) > 24.0 for t in (20.0, 42.0) for o in others) and not climbs(q, tip):
                 self.dead.append((i, (s0 + s1) / 2, self._node(q), tip))
 
     def ways(self, node, way):

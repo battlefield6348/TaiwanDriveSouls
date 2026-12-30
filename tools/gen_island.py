@@ -230,7 +230,7 @@ class Island:
         for sign in (-1, 1):   # 匝道落地的一段
             low += [[(125 + sign * x, -60 + end * z) for x, z in ((RAMP, 75), (RAMP, 145))] for end in (-1, 1)]
         for c in C.values():
-            c.build(self.rng, *TOWN_LOCAL[c.name], low)
+            c.build(self.rng, *TOWN_LOCAL[c.name], low, self.range.raw)
         port = lambda city, target: C[city].port(target)
 
         tc_w = port("台中", (-2783, 3145))

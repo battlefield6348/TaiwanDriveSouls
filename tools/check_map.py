@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """檢查地圖的可行駛性：車道中心線與路口連接線（與 traffic.gd 的 _options/_link 相同接法）
-不得碰到路緣或房子；號誌燈桿與行人號誌不得立在路面上（含路口範圍與轉角圓角）。
+不得碰到路緣或房子；號誌燈桿與行人號誌不得立在路面上（含路口範圍與轉角圓角）；山的地形不得蓋住車道與路口。
 
   python3 tools/check_map.py [maps/taiwan.json ...]
 
@@ -11,6 +11,8 @@ import math
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+from gen_country import terrain_at
 
 ROOT = Path(__file__).resolve().parent.parent
 CLEAR = 0.6          # 車道/連接線中心到牆面的最小距離（急彎時車身可略擦過路緣）
@@ -282,6 +284,12 @@ def check(path):
         depth = paved.dist_in(tuple(f["pole"]))
         if depth > 0:
             problems[("pole", f"f{i}")] = (tuple(f["pole"]), f"閃光號誌燈桿立在路面上（深入 {depth:.1f}m）")
+    for t in m.get("terrains", []):
+        spots = [(p, l["id"]) for l in lanes for p in resample(l["pts"], 4.0)] + [((*j["pos"], j.get("y", 0.0)), "路口") for j in m["junctions"]]
+        for p, name in spots:
+            hit = terrain_at(t, p)
+            if hit and hit[0] > height(p) + 0.05:
+                problems[("pole", f"t{name}{p if name == '路口' else ''}")] = (p, f"{name} 被地形蓋住 {hit[0] - height(p):.1f}m")
     for (kind, who), (p, what) in sorted(problems.items(), key=lambda x: str(x)):
         if kind == "pole":
             print(f"  ({p[0]:.1f}, {p[1]:.1f})  {what}")

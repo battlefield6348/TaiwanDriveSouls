@@ -187,7 +187,7 @@ func pick_spawn(want := "") -> Dictionary:
 	var pool: Array = []
 	for i in lanes.size():
 		var l: Dictionary = lanes[i]
-		var named: bool = want != "" and (Geometry2D.is_point_in_polygon(l.center[l.center.size() / 2], towns[want]) if towns.has(want)
+		var named: bool = want != "" and (Geometry2D.is_point_in_polygon(Geom.v2(_spawn_on(l, SPAWN_S).pos), towns[want]) if towns.has(want)
 			else String(data.lanes[i].get("road", "")).contains(want))
 		if data.lanes[i].get("i", 0) < 0 or l.no_scooter and not (named and not towns.has(want) and l.hw.begins_with("motorway")) or (want != "" and not named):
 			continue

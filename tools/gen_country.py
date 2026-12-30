@@ -6,6 +6,51 @@ import gen_streets
 from geo import add, length, mul, norm, offset, point_at, poly_len, r2, right_of, seg_dist, sub
 
 SPAN = 1.5             # 溪谷比路面低超過這個深度就是橋
+SINK = 0.2             # 地形至少比路面低這麼多
+VERGE = 3.0            # 路面外這個寬度內也不能被地形蓋住（護欄、號誌桿）
+
+
+def terrain_at(t, p):
+    """地形網格在 p 的高度與所在三角形的三個頂點 [(索引, 權重)]；三角形切法與 landscape.gd 的 _terrain 相同。範圍外是 None。"""
+    n = t["nx"] + 1
+    u, v = (p[0] - t["x"]) / t["cell"], (p[1] - t["z"]) / t["cell"]
+    i, j = math.floor(u), math.floor(v)
+    if not (0 <= i < n - 1 and 0 <= j < len(t["ys"]) // n - 1):
+        return None
+    u, v, k = u - i, v - j, j * n + i
+    tri = [(k, 1 - u), (k + 1, u - v), (k + n + 1, v)] if u >= v else [(k, 1 - v), (k + n + 1, u), (k + n, v - u)]
+    return sum(t["ys"][c] * w for c, w in tri), tri
+
+
+def carve(t, m):
+    """把蓋住路面的地形往下壓：網格一格 20m，兩個頂點之間的坡面可能高過中間的路。"""
+    def press(p, y):
+        hit = terrain_at(t, p)
+        if hit and hit[0] > y - SINK:
+            for c, _ in hit[1]:   # 三個頂點降一樣多，這一點就剛好降這麼多
+                t["ys"][c] -= hit[0] - (y - SINK)
+
+    for r in m["roads"]:
+        L = poly_len(r["pts"])
+        n = max(1, math.ceil(L / 4.0))
+        wide = r["wl"] + r["wr"] + 2 * VERGE
+        across = math.ceil(wide / 3.0)
+        run, k = 0.0, 0
+        for a, b in zip(r["pts"], r["pts"][1:]):
+            seg = length(sub(b, a))
+            while k <= n and L * k / n <= run + seg + 1e-6:
+                f = (L * k / n - run) / seg if seg else 0.0
+                y = a[2] + (b[2] - a[2]) * f if len(a) > 2 else 0.0
+                p, side = add(a, mul(sub(b, a), f)), right_of(norm(sub(b, a)))
+                for w in range(across + 1):
+                    press(add(p, mul(side, wide * w / across - r["wl"] - VERGE)), y)
+                k += 1
+            run += seg
+    for j in m["junctions"]:
+        for r in (0.0, j["r"] / 2, j["r"]):
+            for a in range(0, 360, 20):
+                press((j["pos"][0] + r * math.cos(math.radians(a)), j["pos"][1] + r * math.sin(math.radians(a))), j.get("y", 0.0))
+    t["ys"] = [math.floor(y * 10 + 1e-6) / 10 for y in t["ys"]]
 
 
 def lift(m, edges, mt):
@@ -61,14 +106,18 @@ def lift(m, edges, mt):
             j = i + 1
             while j < len(pts) - 1 and kinds[j] == kinds[i]:
                 j += 1
-            curbs.append({"pts": pts[i:j + 1], "major": False, "kind": kinds[i]})
+            part = {"pts": pts[i:j + 1], "major": False, "kind": kinds[i]}
+            if kinds[i] == "rock":   # 旁邊的山比路面高多少，山壁就最多多高
+                part["up"] = [round(max(0.3, mt.ground(q) - p[2]), 1) for p, q in zip(pts[i:j + 1], far[i:j + 1])]
+            curbs.append(part)
             i = j
     m["curbs"] = curbs
 
     x0, z0, x1, z1 = mt.region
     nx, nz = round((x1 - x0) / mt.cell), round((z1 - z0) / mt.cell)
-    ys = [round(mt.surface((x0 + i * mt.cell, z0 + j * mt.cell)), 1) for j in range(nz + 1) for i in range(nx + 1)]
+    ys = [mt.surface((x0 + i * mt.cell, z0 + j * mt.cell)) for j in range(nz + 1) for i in range(nx + 1)]
     m["terrains"] = [{"x": x0, "z": z0, "cell": mt.cell, "nx": nx, "ys": ys}]
+    carve(m["terrains"][0], m)
 
     # 彎道警告標誌與山路速限，立在行進方向右側護欄外
     for road in mt.roads:

@@ -29,7 +29,7 @@ static func build(root: Node3D, data: Dictionary, progress: Callable, shared: Ti
 		match c.get("kind", ""):
 			"ditch": _ditch(tiles, Geom.to_pts(c.pts))
 			"rail": _guardrail(tiles, c.pts)
-			"rock": _rock(tiles, c.pts)
+			"rock": _rock(tiles, c.pts, c.up)
 			"parapet": _extrude(tiles, _line3(c.pts), [[0.1, -0.02], [0.1, RAIL_H], [0.4, RAIL_H], [0.4, -DECK_T]], CONCRETE)
 	await progress.call("建置房屋與地景", 6, 0.7)
 	for b in data.get("bridges", []):
@@ -86,11 +86,8 @@ static func _quad(tiles: TiledMesh, a: Vector3, b: Vector3, c: Vector3, d: Vecto
 	var n := (b - a).cross(c - a)
 	if n.length_squared() < 0.000001:
 		n = (c - a).cross(d - a)
-	n = n.normalized()
-	if n.y < -0.01 and absf(n.y) > 0.7:   # 水平面一律當成朝上
-		n = -n
 	st.set_color(color)
-	MeshUtil.add_quad(st, a, b, c, d, n)
+	MeshUtil.add_quad(st, a, b, c, d, n.normalized())   # 材質畫雙面，法向量要跟頂點繞向一致，背面才會自動翻對
 
 
 ## 沿多段線擠出斷面 [[往右距離, 高度], ...]
@@ -234,25 +231,26 @@ static func _guardrail(tiles: TiledMesh, pts: Array) -> void:
 		MeshUtil.add_box(st, Vector3(0.12, 0.9, 0.12), Transform3D(Basis(), post + Vector3.UP * 0.3))
 
 
-## 山路內側的山壁：高低起伏的岩面，頂端往外接到地形
-static func _rock(tiles: TiledMesh, pts: Array) -> void:
+## 山路內側的山壁：高低起伏的岩面，不高過旁邊的山（up：山比路面高多少），背面落到地形裡
+static func _rock(tiles: TiledMesh, pts: Array, up: Array) -> void:
 	var line := _line3(pts)
 	var flat := Geom.to_pts(pts)
 	var foot := MapBuilder._offset(flat, 0.35)
 	var mid := MapBuilder._offset(flat, 0.9)
 	var top := MapBuilder._offset(flat, 2.2)
-	var back := MapBuilder._offset(flat, 13.0)
+	var back := MapBuilder._offset(flat, 9.0)
+	var heel := MapBuilder._offset(flat, 14.0)
 	var n := line.size()
 	for i in n - 1:
 		var rows := []
 		for k in [i, i + 1]:
 			# 兩端降到地面，與護欄段銜接；位置決定的亂數，每次載入一樣
 			var rough := absf(sin(flat[k].x * 0.71 + flat[k].y * 1.13))
-			var h := 0.3 if k == 0 or k == n - 1 else 3.0 + rough * 2.2
+			var h := 0.3 if k == 0 or k == n - 1 else minf(3.0 + rough * 2.2, up[k])
 			var y := line[k].y
 			rows.append([Vector3(foot[k].x, y - 0.3, foot[k].y), Vector3(mid[k].x, y + h * 0.55, mid[k].y),
-				Vector3(top[k].x, y + h, top[k].y), Vector3(back[k].x, y + h * 0.7, back[k].y)])
-		for j in 3:
+				Vector3(top[k].x, y + h, top[k].y), Vector3(back[k].x, y + h * 0.7, back[k].y), Vector3(heel[k].x, y - 2.0, heel[k].y)])
+		for j in 4:
 			var shade := ROCK if j < 2 else GRASS.darkened(0.1)
 			_quad(tiles, rows[0][j], rows[1][j], rows[1][j + 1], rows[0][j + 1], shade.darkened(0.1 * absf(sin(flat[i].x * 3.1 + j))))
 
