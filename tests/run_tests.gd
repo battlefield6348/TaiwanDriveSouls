@@ -54,6 +54,7 @@ func _initialize() -> void:
 	test_river()
 	test_npc_collision(BIG_MAP)
 	test_ram_group(BIG_MAP)
+	test_slide_hits(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
 	test_dashcam()
 	test_public_report()
@@ -690,6 +691,44 @@ func test_ram_group(path: String) -> void:
 		if car:
 			check(me.speed > 0.5 and me.speed < 8.0, "撞開機車應逐台減速但不會當場停住（%.1f m/s）" % me.speed)
 			check(t.hit(me.pos, me.dir, me.half).is_empty(), "倒地的機車不應再算一次車禍")
+	t.free()
+	crowd.free()
+	sig.free()
+
+
+## 倒地滑行的機車：撞倒行人、撞飛三角錐後繼續滑，被護欄擋住；滑得很慢時不會撞倒人
+func test_slide_hits(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	var crowd := Crowd.new()
+	t.setup(m, sig)
+	t.crowd = crowd
+	t.density = 0.0
+	var lane: int = range(t._lane.size()).filter(func(i): return t._lane[i].alley and t._lane[i].len > 60.0)[0]
+	for fast in [true, false]:
+		t.npcs.clear()
+		crowd.peds.clear()
+		t._spawn(lane, 30.0, true)
+		var bike: Dictionary = t.npcs[0]
+		var dir: Vector2 = bike.dir
+		var at: Vector2 = bike.pos
+		var far := {"pos": at - dir * 30.0, "dir": dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 0.0}
+		t.knock(bike, dir * (12.0 if fast else 2.0), at - dir * 3.0)
+		crowd.peds.clear()   # 摔出去的騎士不算
+		crowd.stand(at + dir * (3.0 if fast else 1.2), dir, 99.0)
+		var things := []
+		for x in [["cone", 4.5], ["barrier", 6.0]]:
+			things.append({"kind": x[0], "pos": at + dir * x[1], "dir": dir, "y": bike.y, "half": Oddities.KINDS[x[0]].half, "block": true, "vel": Vector2.ZERO, "up": 0.0})
+		t.blocks = things.map(func(o): return [o.pos, o.half, null, o.y, o])
+		for k in 120:
+			t.step(1.0 / 30, far, PackedVector2Array())
+		var went: float = (bike.pos - at).dot(dir)
+		check(crowd.peds[0].has("fall") == fast, "滑行的機車%s撞倒行人" % ("應" if fast else "很慢，不應"))
+		check((things[0].vel != Vector2.ZERO) == fast and things[1].vel == Vector2.ZERO, "三角錐應撞飛、護欄不動")
+		check(went > 4.0 and went < 5.2 if fast else went < 1.0, "應%s（滑了 %.1f m）" % ["被護欄擋住" if fast else "停在行人前", went])
 	t.free()
 	crowd.free()
 	sig.free()

@@ -291,6 +291,13 @@ func _beast(o: Dictionary, dt: float, me: Dictionary, horn: bool) -> void:
 		o.lift = absf(sin(o.t * 12.0)) * 0.1
 
 
+## 輕的東西被速度 v 的車撞飛
+static func fling(o: Dictionary, v: Vector2) -> void:
+	o.vel = v * 0.7 + v.normalized().orthogonal() * randf_range(-2.0, 2.0)
+	o.up = minf(4.0, v.length() * 0.3)
+	o.block = false
+
+
 ## 玩家碰到什麼。回傳車禍規則 id、"bump"（慢速被擋下）或 ""；撞飛、顛簸、打滑直接作用在 v 上
 func touch(v: Vehicle, prev: Dictionary, cur: Dictionary, crash_v: float) -> String:
 	var c := Geom.v2(cur.pos)
@@ -311,9 +318,7 @@ func touch(v: Vehicle, prev: Dictionary, cur: Dictionary, crash_v: float) -> Str
 		match how:
 			"light":
 				if fresh and speed > 0.5:
-					o.vel = f * speed * signf(cur.speed) * 0.7 + f.orthogonal() * randf_range(-2.0, 2.0)
-					o.up = minf(4.0, speed * 0.3)
-					o.block = false
+					fling(o, f * speed * signf(cur.speed))
 					v.jolt(0.1 + speed / 40.0)
 					v.speed *= 0.9
 			"flat":

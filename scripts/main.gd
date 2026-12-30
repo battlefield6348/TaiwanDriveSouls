@@ -662,7 +662,7 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 			var next := crowd.hit(me.pos, me.dir, me.half) if me.y < LaneMap.LEVEL else {}
 			if not next.is_empty():
 				crowd.knock(next, me.dir * me.speed)
-				vehicle.speed = 0.0
+				vehicle.speed *= Traffic.PED_DRAG[false]
 		return
 	var rear := traffic.take_rear_end()
 	if not rear.is_empty():
@@ -683,9 +683,9 @@ func _step_npcs(prev: Dictionary, cur: Dictionary) -> void:
 		return
 	var ped := crowd.hit(me.pos, me.dir, me.half) if car.is_empty() and me.y < LaneMap.LEVEL else {}
 	if not car.is_empty() or not ped.is_empty():
-		var keep := traffic.ram(me) if car.get("scooter", false) else 0.0
+		var keep: float = Traffic.PED_DRAG[false] if car.is_empty() else (traffic.ram(me) if car.scooter else 0.0)
 		_crash(cur, car, ped)
-		vehicle.speed = cur.speed * keep   # 撞到機車不會當場停住，會繼續往前撞開整群
+		vehicle.speed = cur.speed * keep   # 撞到人或機車不會當場停住，要自己煞車
 
 
 ## 車禍：汽車停下後可繼續操控，現場報警處理；墜河則讓過程演完，CRASH_HOLD 秒後結算。

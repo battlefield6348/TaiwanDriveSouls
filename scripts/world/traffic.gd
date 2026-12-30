@@ -53,7 +53,9 @@ const HOPELESS := 40.0     # 停在路口裡這麼久、玩家又看不到，就
 const STUCK := 8.0         # 在路口內互相禮讓超過這麼久就先走（碰到了還是會停）
 const CRASH_V := 4.5       # NPC 互撞時接近的速度（m/s）到這裡算車禍，更慢只是碰到停住
 const TOPPLE_V := 1.0      # 滑過來的車多快就會撞倒旁邊的機車
+const FALL_V := 2.0        # 滑過來的車多快就會把行人撞倒
 const BIKE_DRAG := 0.87    # 汽車每撞開一台機車剩下的車速比例（約 1300kg 對 200kg）
+const PED_DRAG := {false: 0.95, true: 0.75}   # 撞到一個人剩下的車速比例 [汽車, 機車]：人約 70kg
 const BACK_V := 1.2        # 頂住別人時倒車讓開的速度
 const CLEAR := Vector2(20.0, 60.0)   # 車禍後幾秒清走：玩家看不到時、看得到時
 const REACT := 0.8         # 看到玩家減速到開始反應的時間
@@ -973,15 +975,21 @@ func _blocked(n: Dictionary, dt: float) -> bool:
 			continue
 		var v: Vector2 = n.dir * n.speed - m.dir * m.speed
 		if v.dot(n.pos.direction_to(m.pos)) >= CRASH_V:
-			knock(m, v * 0.5, n.pos)
+			knock(m, v * (0.5 if n.scooter or not m.scooter else 1.0), n.pos)
+			var keep: Vector2 = n.dir * n.speed * BIKE_DRAG
 			knock(n, v * -0.1 if not n.scooter else v * 0.2, m.pos)
+			if m.scooter and not n.scooter:   # 汽車撞機車不會當場停住
+				n.slide = keep
+			return true
 		return true
 	for p in n.near_peds:
 		if p.has("fall") or not Geom.obb_overlap(nose, n.dir, strip, p.pos, p.dir, Vector2(0.25, 0.2)):
 			continue
 		if n.speed >= CRASH_V:
-			crowd.knock(p, n.dir * n.speed)
-			knock(n, Vector2.ZERO, p.pos)
+			var keep: Vector2 = n.dir * n.speed
+			crowd.knock(p, keep)
+			knock(n, keep, p.pos)
+			n.slide = keep * PED_DRAG[n.scooter]   # 人擋不住車，撞到後才煞停
 		return true
 	return false
 
@@ -1510,6 +1518,10 @@ func _shove(n: Dictionary, player: Dictionary) -> void:
 
 ## 滑行中的車這一步碰到別台：機車被撞倒、分走一半速度，再去撞下一台；汽車太重，擋下來
 func _slide_into(n: Dictionary, dt: float) -> void:
+	if absf(_player.get("y", 0.0) - n.y) < LaneMap.LEVEL and n.slide.dot(_player.pos - n.pos) > 0.0 \
+			and _touch(n.pos + n.slide * dt, n.dir, n.half, _player) and not _touch(n.pos, n.dir, n.half, _player):
+		n.slide = Vector2.ZERO
+		return
 	for m in npcs:
 		if m.id == n.id or absf(m.y - n.y) > LaneMap.LEVEL or not _touch(n.pos + n.slide * dt, n.dir, n.half, m):
 			continue
@@ -1517,15 +1529,38 @@ func _slide_into(n: Dictionary, dt: float) -> void:
 		if v.dot(m.pos - n.pos) <= 0.0:   # 正在分開
 			continue
 		if not m.scooter:
-			if not _touch(n.pos, n.dir, n.half, m):
-				n.slide = Vector2.ZERO
-				return
+			n.slide = Vector2.ZERO
+			return
 		elif v.length() >= TOPPLE_V:
 			if m.crashed:
 				m.slide += v * 0.5
 			else:
 				knock(m, v * 0.5, n.pos)
 			n.slide -= v * 0.5
+	_slide_into_things(n, dt)
+
+
+## 滑行中的車碰到行人與路上的東西：人被撞倒、輕的撞飛，都只慢一點；重的擋下來
+func _slide_into_things(n: Dictionary, dt: float) -> void:
+	var at: Vector2 = n.pos + n.slide * dt
+	if crowd and n.y < LaneMap.LEVEL:
+		for p in crowd.peds:
+			if p.has("fall") or n.slide.dot(p.pos - n.pos) <= 0.0 or not Geom.obb_overlap(at, n.dir, n.half, p.pos, p.dir, Vector2(0.25, 0.2)):
+				continue
+			if n.slide.length() < FALL_V:
+				n.slide = Vector2.ZERO
+				return
+			crowd.knock(p, n.slide)
+			n.slide *= PED_DRAG[n.scooter]
+	for b in blocks:
+		var o: Dictionary = b[4]
+		if not o.block or absf(o.y - n.y) > LaneMap.LEVEL or n.slide.dot(o.pos - n.pos) <= 0.0 or not Geom.obb_overlap(at, n.dir, n.half, o.pos, o.dir, o.half):
+			continue
+		if Oddities.KINDS[o.kind].how != "light":
+			n.slide = Vector2.ZERO
+			return
+		Oddities.fling(o, n.slide)
+		n.slide *= 0.9
 
 
 ## 玩家的汽車往前撞開碰到的每一台車，回傳車速剩下的比例：機車只減速一點，撞上汽車就停住
