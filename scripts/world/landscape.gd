@@ -36,7 +36,7 @@ static func build(root: Node3D, data: Dictionary, progress: Callable, shared: Ti
 		_bridge(tiles, b)
 	var water := TiledMesh.new()
 	for r in data.get("river", []):
-		_river(tiles, water, r)
+		_river(tiles, water, r, data.river.filter(func(o): return not is_same(o, r)))
 	await progress.call("建置房屋與地景", 6, 0.75)
 	for f in data.get("fields", []):
 		_field(tiles, f)
@@ -170,7 +170,9 @@ static func _bridge(tiles: TiledMesh, b: Dictionary) -> void:
 
 
 ## 河面；平地河段另外畫兩側的護岸。山區的溪谷由地形切出來，水面稍寬才不會與谷底留縫
-static func _river(tiles: TiledMesh, water: TiledMesh, r: Dictionary) -> void:
+## others：其他河；護岸落在它們水面上的那幾段不畫（匯流口）。第一點是上游，立一面牆收尾
+static func _river(tiles: TiledMesh, water: TiledMesh, r: Dictionary, others: Array) -> void:
+	var mouths := others.map(func(o): return [Geom.to_pts(o.pts), float(o.w[0])])
 	var line := _line3(r.pts)
 	var flat := Geom.to_pts(r.pts)
 	var unit := MapBuilder._offset(flat, 1.0)
@@ -183,9 +185,13 @@ static func _river(tiles: TiledMesh, water: TiledMesh, r: Dictionary) -> void:
 		var w0: float = r.w[i] + 2.0
 		var w1: float = r.w[i + 1] + 2.0
 		MeshUtil.add_slope_quad(water.at(flat[i]), at.call(0, -w0, line[i].y), at.call(0, w0, line[i].y), at.call(1, w1, line[i + 1].y), at.call(1, -w1, line[i + 1].y))
-		if line[i].y > 0.0:
-			continue
+		if i == 0:
+			var half: float = r.w[0] + BANK
+			_quad(tiles, at.call(0, -half, 0.0), at.call(0, half, 0.0), at.call(0, half, line[0].y - 0.8), at.call(0, -half, line[0].y - 0.8), CONCRETE.darkened(0.2))
 		for side in [-1.0, 1.0]:
+			var mid: Vector2 = (flat[i] + n0 * side * (r.w[i] + BANK / 2) + flat[i + 1] + n1 * side * (r.w[i + 1] + BANK / 2)) / 2
+			if mouths.any(func(o): return Geom.dist_to_polyline(o[0], mid) < o[1]):
+				continue
 			_quad(tiles, at.call(0, side * (r.w[i] + BANK), 0.0), at.call(1, side * (r.w[i + 1] + BANK), 0.0),
 				at.call(1, side * r.w[i + 1], line[i + 1].y - 0.8), at.call(0, side * r.w[i], line[i].y - 0.8), CONCRETE.darkened(0.2))
 

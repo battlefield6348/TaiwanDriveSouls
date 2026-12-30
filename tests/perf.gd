@@ -20,7 +20,7 @@ func _measure(label: String) -> void:
 
 func _initialize() -> void:
 	load("res://scripts/main.gd").map_index = 0
-	load("res://scripts/main.gd").spawn_at = "-28,-13"   # 固定在車站前，每次量的才能比
+	load("res://scripts/main.gd").spawn_at = "-308,-53"   # 固定在車站前，每次量的才能比
 	var main = load("res://scenes/main.tscn").instantiate()
 	root.add_child(main)
 	await main.menu_ready

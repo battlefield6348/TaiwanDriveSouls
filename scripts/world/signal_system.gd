@@ -560,7 +560,7 @@ func _add_guides(h: Dictionary, basis: Basis, pole: Vector3, head: Vector3) -> v
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([h.pole[0], h.pole[1]])
 	var cross: String = h.get("cross", "")
-	var busy := not (cross.begins_with("縣道") or cross.begins_with("山路") or cross == "")
+	var busy := not (cross.begins_with("縣道") or cross.begins_with("台") and cross.ends_with("線") or cross == "仰德大道" or cross == "")
 	var turns := _turns_of(h).filter(func(l): return l[1] >= 0 and l[4] >= 2).map(func(l): return l[2])
 	if turns.size() >= 2 and rng.randf() < (0.8 if busy else 0.4):
 		_lane_board(turns, Transform3D(basis, head + Vector3(0, 7.0, 0) + basis.z * 0.1))   # 燈頭正上方

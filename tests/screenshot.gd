@@ -42,7 +42,7 @@ func _initialize() -> void:
 
 func _city(out: String, k: int) -> void:
 	load("res://scripts/main.gd").map_index = k
-	load("res://scripts/main.gd").spawn_at = "-28,-13"   # 固定在車站前
+	load("res://scripts/main.gd").spawn_at = "-308,-53"   # 固定在車站前
 	var name := "%s/city%d_" % [out, k + 1]
 	var t0 := Time.get_ticks_msec()
 	var main = load("res://scenes/main.tscn").instantiate()
@@ -87,7 +87,7 @@ func _city(out: String, k: int) -> void:
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(name + "junction.png")
 	v.cam.current = true
-	for spot in [["highway", "he0m0f_l1", 0.3], ["ramp", "he0xrf_l0", 0.45], ["onramp", "he0nrf_l0", 0.3]]:
+	for spot in [["highway", "ae0m0f_l1", 0.3], ["ramp", "ae0xrf_l0", 0.45], ["onramp", "ae0nrf_l0", 0.3]]:
 		for l in main.map.lanes:
 			if l.id == spot[1]:
 				await _drive_view(main, l, spot[2], name + spot[0])
@@ -99,7 +99,7 @@ func _city(out: String, k: int) -> void:
 		if not farm and d.road == "" and d.hw == "unclassified" and l.center.size() > 8:
 			farm = true
 			await _drive_view(main, l, 0.3, name + "farm")
-		if d.road.begins_with("山路") and d.id.contains("f_") and not l.ys.is_empty():
+		if d.road == "仰德大道" and d.id.contains("f_") and not l.ys.is_empty():
 			hill += 1
 			await _drive_view(main, l, 0.4, name + "hill%d" % hill)
 	_under(main, top)

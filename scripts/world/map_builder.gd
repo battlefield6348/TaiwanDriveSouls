@@ -125,7 +125,7 @@ static func _plane(root: Node3D, area: Array, y: float, mat: Material) -> void:
 ## 平地河道（含護岸）的四邊形，依 GROUND_CELL 方格分組
 static func _river_holes(data: Dictionary) -> Dictionary:
 	var out := {}
-	for r in data.get("river", []).slice(0, 1):
+	for r in data.get("river", []):
 		var pts := Geom.to_pts(r.pts)
 		var sides := []
 		for side in [-1.0, 1.0]:
@@ -135,8 +135,6 @@ static func _river_holes(data: Dictionary) -> Dictionary:
 				row.append(pts[i] + (far[i] - pts[i]) * (float(r.w[i]) + Landscape.BANK))
 			sides.append(row)
 		for i in pts.size() - 1:
-			if r.pts[i + 1][2] > 0.0:   # 山區的溪谷由地形切出來
-				continue
 			var quad := PackedVector2Array([sides[0][i], sides[1][i], sides[1][i + 1], sides[0][i + 1]])
 			var lo := (quad[0].min(quad[1]).min(quad[2]).min(quad[3]) / GROUND_CELL).floor()
 			var hi := (quad[0].max(quad[1]).max(quad[2]).max(quad[3]) / GROUND_CELL).floor()

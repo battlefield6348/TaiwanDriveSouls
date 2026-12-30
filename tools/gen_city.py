@@ -3,8 +3,7 @@
 
   python3 tools/gen_city.py
 
-路網（gen_streets.py）：幹道從車站前往外放射，加一圈環城路、一圈外環路，街道與巷弄由街廓切分而成；
-高架國道是環狀線（gen_highway.py）；河從東北山區斜穿市區往西南流（gen_river.py）；外圍是農地與山區（gen_country.py）。
+各城市的路網在 gen_towns.py；城市的位置、城外道路與山在 gen_island.py；高架國道在 gen_highway.py、河在 gen_river.py、山路與農田在 gen_country.py。
 座標：+x 東、-z 北（公尺），與遊戲座標相同。
 車道與標線依道路等級推算：
   幹道雙向 → 中央雙黃線；其他有劃線道路 → 黃虛線（分向線）
@@ -1154,7 +1153,7 @@ def make_cycle(apps, rng, lefts=()):
 # ---------- 房子 ----------
 
 def place_buildings(m: dict, rng: random.Random, city_side) -> list:
-    """沿每段路緣在人行道後方蓋白色方塊：離路緣 4.5m（巷弄 1.5m）起，寬 8～22m、深 9～18m，多數 3～5 層、少數高樓。
+    """沿每段路緣在人行道後方蓋白色方塊：離路緣 4.5m（巷弄 1.5m）起，寬 13～28m、深 9～18m，多數 3～5 層、少數高樓。
     離所有路面與路口至少 3.5m、彼此不重疊、不蓋在河岸那側。"""
     cell = 40.0
     segs = defaultdict(set)    # 空間格 -> {(a, b, 半寬)}，已含格外 25m 內的路，查詢只看自己那格
@@ -1167,7 +1166,9 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
     disc_grid = defaultdict(list)
     for pos, r in discs:
         disc_grid[(pos[0] // cell, pos[1] // cell)].append((pos, r))
-    posts = [g["pos"][:2] for g in m["signs"]] + [h["pole"] for x in m["signals"] for h in x["heads"]]   # 房子不能蓋住標誌與號誌
+    posts = defaultdict(list)   # 房子不能蓋住標誌與號誌
+    for q in [g["pos"][:2] for g in m["signs"]] + [h["pole"] for x in m["signals"] for h in x["heads"]]:
+        posts[(q[0] // cell, q[1] // cell)].append(q)
     placed = defaultdict(list)   # 空間格 -> [(中心, 方向, 半寬, 半深)]
 
     def key(p):
@@ -1203,7 +1204,7 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
             if farm and rng.random() > 0.2:
                 s += 30
                 continue
-            w = rng.uniform(8, 14 if farm else 22)
+            w = rng.uniform(8, 14) if farm else rng.uniform(13, 28)
             dep = rng.uniform(9, 12 if farm else 18)
             p, d = point_at(pts, min(s + w / 2, total))
             rt = right_of(d)   # 人行道在路緣右側
@@ -1212,7 +1213,7 @@ def place_buildings(m: dict, rng: random.Random, city_side) -> list:
             inside = lambda q: abs(dot2(sub(q, c), d)) < hw + 0.3 and abs(dot2(sub(q, c), rt)) < hd + 0.3
             corners = [add(add(c, mul(d, sx * hw)), mul(rt, sz * hd)) for sx in (-1, 1) for sz in (-1, 1)]
             probe = [add(add(c, mul(d, hw * x / 4)), mul(rt, hd * z / 4)) for x in range(-4, 5) for z in range(-4, 5)]
-            if city_side(c) and all(clear(q) for q in probe) and not any(inside(q) for q in posts) and not overlaps(c, d, hw + 0.5, hd + 0.5):
+            if city_side(c) and all(clear(q) for q in probe) and not any(inside(q) for q in near(posts, c)) and not overlaps(c, d, hw + 0.5, hd + 0.5):
                 h = rng.uniform(30, 60) if rng.random() < 0.15 else rng.choice((3, 4, 4, 5, 5)) * 3.2 + rng.uniform(0, 1)
                 if farm:
                     h = rng.choice((3.4, 6.6))
@@ -1237,10 +1238,15 @@ def obb_overlap(c1, f1, h1, c2, f2, h2):
 
 def main():
     rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else SEED)   # 可指定種子試不同的街道
-    net = gen_streets.Net(rng)
-    gen_river.attach(net)
-    island = gen_island.Island(net, random.Random(SEED + 1000))   # 獨立亂數：台北的街道不受影響
-    nodes, ways, node = gen_streets.to_ways(net, rng)
+    island = gen_island.Island(random.Random(SEED + 1000))
+    nodes, ids, ways = {}, {}, []
+
+    def node(p):
+        k = gen_streets.key(p)
+        if k not in ids:
+            ids[k] = len(ids) + 1
+            nodes[ids[k]] = (float(p[0]), float(p[1]))
+        return ids[k]
 
     def way(ids, hw, name="", lanes=None, oneway=False, **extra):
         tags = {"highway": hw, "name": name, **extra}
@@ -1250,31 +1256,18 @@ def main():
             tags["oneway"] = "yes"
         ways.append({"nodes": ids, "tags": tags})
 
-    ring = gen_highway.Ring(net)
-    feet = gen_highway.stubs(ring, node, way)
-    mountain = gen_country.Mountain(net)
-    mountain.ways(node, way)
     freeways = island.ways(node, way)
-    fw_feet = [gen_highway.stubs(fw, node, way) for fw in freeways]
+    feet = [gen_highway.stubs(fw, node, way) for fw in freeways]
     m, edges, paved = build(nodes, ways, "台灣（縮小版）", rng)
-    gen_country.lift(m, edges, gen_country.Multi([mountain, island.range]))
-    gen_highway.build(m, paved, ring, feet)
-    for fw, f in zip(freeways, fw_feet):
+    gen_country.lift(m, edges, island.range)
+    for fw, f in zip(freeways, feet):
         gen_highway.build(m, paved, fw, f)
-    gen_river.build(m, edges, net, paved)
-
-    def buildable(c):
-        """河岸、山區與國道旁的綠帶不蓋房子；台北以外看島上的地形。"""
-        if not (gen_island.TAIPEI[0] < c[0] < gen_island.TAIPEI[2] and gen_island.TAIPEI[1] < c[1] < gen_island.TAIPEI[3]):
-            return island.buildable(c)
-        return gen_streets.near_line(c, net.river) > gen_streets.BAND and not gen_streets.inside(c, mountain.area) \
-            and (gen_streets.inside(c, net.city) or not gen_streets.inside(c, net.ring[:-1]))
-    m["buildings"] = place_buildings(m, rng, buildable)
-    gen_country.scenery(m, rng, net, mountain)
+    gen_river.build(m, edges, island.rivers, paved, island.land)
+    m["buildings"] = place_buildings(m, rng, island.buildable)
+    gen_country.fields(m, rng, island.farms)
     island.scenery(m, random.Random(SEED + 2000))
-    # 市區鋪面範圍（台北）與其他城市的範圍；其餘地面是草地，海岸線外是海
-    m["paving"] = [r2(p) for p in offset(net.city, -30.0)[::2]]
-    m["towns"] = island.towns()
+    # 市區鋪面範圍（台北、其他城市）；其餘地面是草地，海岸線外是海
+    m["paving"], *m["towns"] = island.towns()
     m["places"] = island.places()
     m["coast"] = [list(p) for p in gen_island.COAST]
     xs, zs = [p[0] for p in gen_island.COAST], [p[1] for p in gen_island.COAST]

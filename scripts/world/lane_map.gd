@@ -243,12 +243,10 @@ func _index(kind: String, i: int, pts: PackedVector2Array, ys := PackedFloat32Ar
 
 
 func _add_river() -> void:
-	for r in data.get("river", []).slice(0, 1):
+	for r in data.get("river", []):
 		var pts := Geom.to_pts(r.pts)
 		var pad: Vector2 = Vector2.ONE * (float(r.w.max()) + Landscape.BANK)
 		for k in pts.size() - 1:
-			if r.pts[k + 1][2] > 0.0:   # 山區的溪谷有護欄擋著
-				continue
 			var lo := _cell(pts[k].min(pts[k + 1]) - pad)
 			var hi := _cell(pts[k].max(pts[k + 1]) + pad)
 			for x in range(lo.x, hi.x + 1):
@@ -264,17 +262,17 @@ func _river_y(p: Vector2, near_y: float) -> float:
 	var near := []
 	var best_d := INF
 	for s in _river.get(_cell(p), []):
-		var d := Geometry2D.get_closest_point_to_segment(p, s[0], s[1]).distance_to(p)
+		var d: float = Geometry2D.get_closest_point_to_segment(p, s[0], s[1]).distance_to(p) - s[4]   # 離水邊多遠；兩條河交會處寬度不同
 		if d < best_d:
 			best_d = d
 			near = s
-	if near.is_empty() or best_d >= near[4] + Landscape.BANK:
+	if near.is_empty() or best_d >= Landscape.BANK:
 		return 0.0
 	if near_y > -0.5 and _bridges.any(func(b): return Geom.dist_to_polyline(b[0], p) < b[1]):
 		return 0.0
 	var t := clampf((p - near[0]).dot(near[1] - near[0]) / near[0].distance_squared_to(near[1]), 0.0, 1.0)
 	var float_y := minf(lerpf(near[2], near[3], t) - FLOAT, 0.0)
-	return float_y * minf((near[4] + Landscape.BANK - best_d) / Landscape.BANK, 1.0)
+	return float_y * minf((Landscape.BANK - best_d) / Landscape.BANK, 1.0)
 
 
 func _add_surface(r: Dictionary) -> void:

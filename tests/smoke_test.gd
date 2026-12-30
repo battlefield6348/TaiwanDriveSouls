@@ -170,7 +170,7 @@ func _river(speed: float) -> void:
 	check(main._built and not main._loading.visible and main.vehicle != null, "街景建完應直接上路")
 	var v: Vehicle = main.vehicle
 	var r: Dictionary = main.map.data.river[0]
-	var i: int = r.pts.find_custom(func(p): return absf(p[0] + 270.0) < 0.1)
+	var i: int = r.pts.find_custom(func(p): return absf(p[0] + 240.0) < 0.1)
 	var mid := Vector2(r.pts[i][0], r.pts[i][1])
 	var dir := mid.direction_to(Vector2(r.pts[i + 1][0], r.pts[i + 1][1])).orthogonal()
 	var from := mid - dir * 29.0

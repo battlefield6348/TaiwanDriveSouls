@@ -528,10 +528,12 @@ func test_wheel_gauge() -> void:
 ## 河道會讓車掉下去；橋上與岸上不會，高架國道下方有河也不受影響
 func test_river() -> void:
 	var m := LaneMap.load_json(BIG_MAP)
-	var mid := Vector2(-270, 450)
+	var mid := Vector2(-240, 1332)   # 新店溪
 	check(m.height_at(mid, 0.0) < -4.0, "河面上沒有路，應掉到水面（得到 %s）" % m.height_at(mid, 0.0))
 	check(m.height_at(mid + Vector2(0, 60), 0.0) == 0.0, "岸上應是平地")
 	check(m.height_at(mid, 10.0) == 10.0, "高處不受河道影響")
+	# 匯流口：在一條河的水面上，就不能被另一條河的護岸墊高
+	check(m.height_at(Vector2(-1292, -1375), 0.0) < -4.0, "匯流口應是水面（得到 %s）" % m.height_at(Vector2(-1292, -1375), 0.0))
 	var over := 0
 	for l in m.lanes:
 		if l.ys.is_empty():
@@ -1139,12 +1141,12 @@ func test_city_map(path: String) -> void:
 			and Geom.forward_of(sp.yaw).dot(Geom.dir_at(on.center, Geom.v2(sp.pos))) > 0.9, "%s 出生點應順著一般車道：%s" % [path, sp])
 		seen[sp.pos] = true
 	check(seen.size() > 25, "%s 出生點應每次不同（40 次只有 %d 處）" % [path, seen.size()])
-	check(Geom.v2(m.pick_spawn("-28, -13").pos).distance_to(Vector2(-28, -13)) < 4.0, "應可用座標指定出生點")
+	check(Geom.v2(m.pick_spawn("-308, -53").pos).distance_to(Vector2(-308, -53)) < 4.0, "應可用座標指定出生點")
 	for city in m.towns:
 		for k in 5:
 			check(Geometry2D.is_point_in_polygon(Geom.v2(m.pick_spawn(city).pos), m.towns[city]), "選「%s」應出生在城市範圍內" % city)
 	check(m.towns.size() == 6, "應有 6 個城市可選（%d）" % m.towns.size())
-	for road in ["高速公路"]:
+	for road in ["國道1號"]:
 		var sp := m.pick_spawn(road)
 		check(sp.pos.y > 9.0, "應可用路名指定出生點（%s 高度 %.1f）" % [road, sp.pos.y])
 	# 空間索引：附近查詢結果應包含暴力搜尋找到的所有穿越
@@ -1161,7 +1163,7 @@ func test_city_map(path: String) -> void:
 ## 人行道、分隔島的路緣壓得過去：偵測得到、島面有高度
 func test_curbs(path: String) -> void:
 	var m := LaneMap.load_json(path)
-	var walk: PackedVector2Array = Geom.to_pts(m.data.curbs.filter(func(c): return c.major)[0].pts)
+	var walk: PackedVector2Array = Geom.to_pts(m.data.curbs.filter(func(c): return c.major and not c.has("kind"))[0].pts)
 	var d := walk[0].direction_to(walk[1])
 	var mid := (walk[0] + walk[1]) / 2
 	var out := Vector2(-d.y, d.x)
@@ -1175,8 +1177,9 @@ func test_curbs(path: String) -> void:
 			var ids := e.step(a, b).map(func(v): return v.id)
 			check(ids == (["sidewalk"] if up else []), "%s %s人行道，得到 %s" % [kind, "開上" if up else "開下", ids])
 	check(m.height_at(mid + out * 2.0, 0.0) == 0.0, "人行道與路面同高")
-	var isle: Array = m._islands[0]
-	check(is_equal_approx(m.height_at(isle[1][0].lerp(isle[1][isle[1].size() / 2], 0.5), 0.0), MapBuilder.CURB_H), "分隔島島面應比路面高")
+	var isle: PackedVector2Array = m._islands[0][1]
+	var tri := Geometry2D.triangulate_polygon(isle)
+	check(is_equal_approx(m.height_at((isle[tri[0]] + isle[tri[1]] + isle[tri[2]]) / 3, 0.0), MapBuilder.CURB_H), "分隔島島面應比路面高")
 
 
 ## 偏心式左轉車道：打左方向燈從內側車道開進去不違規，不打燈要抓得到；NPC 會進去並左轉
@@ -1486,6 +1489,7 @@ func test_rush_yellow(path: String) -> void:
 		t._spawn(lane, l.len - 27.0, false)
 		var n: Dictionary = t.npcs[0]
 		n.rush = rush
+		n.runs_red = false   # 郊區車道的駕駛有機率會闖紅燈
 		n.vmax = 12.0
 		n.speed = 12.0
 		n.scan = 0.0
@@ -1516,15 +1520,15 @@ func test_areas(path: String) -> void:
 	var t := Traffic.new()
 	t.setup(m, sig)
 	var total := {}
-	for at in ["-28,-13", "縣道", "山路北線"]:
+	for at in ["-308,-53", "縣道", "仰德大道"]:
 		var s := m.pick_spawn(at)
 		var me := {"pos": Geom.v2(s.pos), "dir": Vector2.UP, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": s.pos.y}
 		t.npcs.clear()
 		t.fill(me.pos, me.y)
 		var bikes := t.npcs.filter(func(n): return n.scooter).size()
 		total[at] = t.npcs.size()
-		check((bikes > total[at] - bikes) == (at == "-28,-13"), "%s 的機車 %d、汽車 %d" % [at, bikes, total[at] - bikes])
-	check(total["-28,-13"] > 3 * total["縣道"] and total["縣道"] >= 5, "市區的車應遠多於郊區 %s" % total)
+		check((bikes > total[at] - bikes) == (at == "-308,-53"), "%s 的機車 %d、汽車 %d" % [at, bikes, total[at] - bikes])
+	check(total["-308,-53"] > 3 * total["縣道"] and total["縣道"] >= 5, "市區的車應遠多於郊區 %s" % total)
 	var lane := {}   # 有號誌、能直行的車道：郊區、市區各一
 	for i in t._lane.size():
 		var l: Dictionary = t._lane[i]
@@ -1653,13 +1657,13 @@ func test_buses(path: String) -> void:
 	var t := Traffic.new()
 	t.setup(m, sig)
 	check(m.bus_stops.size() > 30, "市區幹道應有公車站（%d 個）" % m.bus_stops.size())
-	for at in ["-28,-13", "縣道"]:
+	for at in ["-308,-53", "縣道"]:
 		var s := m.pick_spawn(at)
 		var me := {"pos": Geom.v2(s.pos), "dir": Vector2.UP, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": s.pos.y}
 		t.npcs.clear()
 		t.fill(me.pos, me.y)
 		var buses := t.npcs.filter(func(n): return n.bus)
-		check(buses.size() > 0 if at == "-28,-13" else buses.is_empty(), "%s 的公車 %d 台" % [at, buses.size()])
+		check(buses.size() > 0 if at == "-308,-53" else buses.is_empty(), "%s 的公車 %d 台" % [at, buses.size()])
 		check(buses.all(func(n): return t._lane[n.lane].bus), "公車只在市區幹道最外側車道生成")
 	var straight := m.bus_stops.filter(func(b): return m.lanes[b.lane].part == "" and t._lane[b.lane].start.distance_to(t._lane[b.lane].end) > t._lane[b.lane].len - 0.5)
 	var b: Dictionary = straight[0]
@@ -1750,7 +1754,7 @@ func test_highway(path: String) -> void:
 	sig.setup(m.data.signals)
 	var t := Traffic.new()
 	t.setup(m, sig)
-	var me := {"pos": m.lanes[t._ids["he0m1f_l1"]].center[0], "dir": Vector2.RIGHT, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 10.0}
+	var me := {"pos": m.lanes[t._ids["ae0m1f_l1"]].center[0], "dir": Vector2.RIGHT, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": 10.0}
 	t.fill(me.pos, me.y)
 	var fast := 0.0
 	var high := 0
@@ -1833,7 +1837,7 @@ func test_traffic(path: String) -> void:
 				bad_left += 1
 	check(bad_left == 0, "只有最左車道能左轉（違反 %d 筆）" % bad_left)
 	check(stuck == 0, "%s 每條車道都應接得到下一條或能迴轉（%d 條接不到）" % [path, stuck])
-	var s := m.pick_spawn("-28,-13")
+	var s := m.pick_spawn("-308,-53")
 	var me := {"pos": Geom.v2(s.pos), "dir": Geom.forward_of(s.yaw), "half": Vector2(0.9, 2.25)}
 	t.fill(me.pos)
 	check(t.npcs.size() >= 60, "開局應在玩家周圍放滿 NPC（得到 %d）" % t.npcs.size())
@@ -2280,7 +2284,7 @@ func test_quirks(path: String) -> void:
 			break
 	check(not w.crowd.peds.has(ped) and ped.pos.distance_to(from) > 5.0, "穿越的人應走到對面離開")
 	var kinds := {"red": 0, "frail": 0, "phone": 0}
-	w.crowd._refresh_near(Geom.v2(w.m.pick_spawn("-28,-13").pos))
+	w.crowd._refresh_near(Geom.v2(w.m.pick_spawn("-308,-53").pos))
 	for k in 400:
 		for x in w.crowd._near_xwalks.slice(0, 3):
 			if w.crowd._spawn_crosser(x):
