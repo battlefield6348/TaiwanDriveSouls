@@ -272,6 +272,8 @@ func step(dt: float, player_pos: Vector2, cars := PackedVector2Array(), me := {}
 			continue
 		if n.has("fall"):   # 被撞：往前倒地並滑出一小段
 			n.pos += n.slide * dt
+			if _map and n.has("y"):   # 摔在坡道上的騎士貼著路面滑
+				n.y = _map.height_at(n.pos, n.y)
 			n.slide = n.slide.move_toward(Vector2.ZERO, 8.0 * dt)
 			n.fall = move_toward(n.fall, PI / 2, 4.0 * dt)
 			n.down = n.get("down", 0.0) + dt

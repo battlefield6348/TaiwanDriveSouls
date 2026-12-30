@@ -604,8 +604,13 @@ func _place(n: Dictionary) -> void:
 		n.y = 0.0
 		n.pitch = 0.0
 	else:
-		n.y = _map.height_at(n.pos, n.y)
-		n.pitch = atan2(_map.height_at(n.pos + n.dir * 1.3, n.y) - _map.height_at(n.pos - n.dir * 1.3, n.y), 2.6)
+		_settle(n)
+
+
+## 貼著腳下的路面：高度與坡度
+func _settle(n: Dictionary) -> void:
+	n.y = _map.height_at(n.pos, n.y)
+	n.pitch = atan2(_map.height_at(n.pos + n.dir * 1.3, n.y) - _map.height_at(n.pos - n.dir * 1.3, n.y), 2.6)
 
 
 ## player：{pos, dir, half, speed, y}；peds：行人位置
@@ -654,7 +659,8 @@ func step(dt: float, player: Dictionary, peds: PackedVector2Array) -> void:
 				_shove(n, player)
 			if n.slide != Vector2.ZERO:
 				_slide_into(n, dt)
-			n.pos += n.slide * dt
+				n.pos += n.slide * dt
+				_settle(n)
 			n.slide = n.slide.move_toward(Vector2.ZERO, 6.0 * dt)
 			n.down += dt
 			if n.down > (CLEAR.x if unseen(n.pos, player) else CLEAR.y):

@@ -239,6 +239,7 @@ func step(dt: float, me: Dictionary, horn: bool) -> void:
 			_beast(o, dt, me, horn)
 		if o.vel != Vector2.ZERO:
 			o.pos += o.vel * dt
+			o.y = _map.height_at(o.pos, o.y)
 			o.lift = maxf(0.0, o.lift + o.up * dt)
 			o.up -= 9.8 * dt
 			if KINDS[o.kind].how == "light":   # 撞飛的落地後滑一小段停住

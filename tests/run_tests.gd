@@ -57,6 +57,7 @@ func _initialize() -> void:
 	test_npc_collision(BIG_MAP)
 	test_ram_group(BIG_MAP)
 	test_slide_hits(BIG_MAP)
+	test_slide_slope(BIG_MAP)
 	test_solid(BIG_MAP)
 	test_npc_dashcam(BIG_MAP)
 	test_dashcam()
@@ -773,6 +774,47 @@ func test_slide_hits(path: String) -> void:
 		check(crowd.peds[0].has("fall") == fast, "滑行的機車%s撞倒行人" % ("應" if fast else "很慢，不應"))
 		check((things[0].vel != Vector2.ZERO) == fast and things[1].vel == Vector2.ZERO, "三角錐應撞飛、護欄不動")
 		check(went > 4.0 and went < 5.2 if fast else went < 1.0, "應%s（滑了 %.1f m）" % ["被護欄擋住" if fast else "停在行人前", went])
+	t.free()
+	crowd.free()
+	sig.free()
+
+
+## 在坡道上被撞的汽車、機車與摔出去的騎士要貼著路面滑，不能水平飛出去或鑽進地裡
+func test_slide_slope(path: String) -> void:
+	seed(1)
+	var m := LaneMap.load_json(path)
+	var sig := SignalSystem.new()
+	sig.setup(m.data.signals)
+	var t := Traffic.new()
+	var crowd := Crowd.new()
+	t.setup(m, sig)
+	crowd.setup(m, sig)
+	t.crowd = crowd
+	t.density = 0.0
+	crowd.density = 0.0
+	crowd._refresh = 1e9
+	for up in [true, false]:
+		var lane: int = range(t._lane.size()).filter(func(i):
+			var ys = t._lane[i].ys
+			return not t._lane[i].motorway and t._lane[i].len > 80.0 and ys.size() > 1 and (ys[-1] - ys[0]) * (1.0 if up else -1.0) > t._lane[i].len * 0.08)[0]
+		for bike in [true, false]:
+			t.npcs.clear()
+			crowd.peds.clear()
+			t._spawn(lane, 40.0, bike)
+			var n: Dictionary = t.npcs[0]
+			t._settle(n)
+			var y0: float = n.y
+			var at: Vector2 = n.pos
+			t.knock(n, n.dir * (12.0 if bike else 36.0), at - n.dir * 3.0)
+			var far := {"pos": at - n.dir * 30.0, "dir": n.dir, "half": Vector2(0.9, 2.25), "speed": 0.0, "y": y0}
+			for k in 90:
+				t.step(1.0 / 30, far, PackedVector2Array())
+				crowd.step(1.0 / 30, far.pos, PackedVector2Array(), far)
+			var what := "%s%s" % ["上坡" if up else "下坡", "機車" if bike else "汽車"]
+			check(n.pos.distance_to(at) > 5.0 and (n.y - y0) * (1.0 if up else -1.0) > 0.3, "%s滑行後高度應跟著坡度（%.2f → %.2f）" % [what, y0, n.y])
+			check(is_equal_approx(n.y, m.height_at(n.pos, n.y)) and (n.pitch > 0.02) == up, "%s應貼著路面並順著坡度" % what)
+			for p in crowd.peds:
+				check(p.y != y0 and is_equal_approx(p.y, m.height_at(p.pos, p.y)), "%s的騎士應貼著路面" % what)
 	t.free()
 	crowd.free()
 	sig.free()
