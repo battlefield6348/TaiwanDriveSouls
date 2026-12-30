@@ -36,6 +36,7 @@ const BUTTONS := [
 ]
 
 var look := Callable()   # func(relative: Vector2)：滑動轉頭
+var map_open := Callable()   # func() -> bool：全圖打開時，不在觸控鍵上的手指留給地圖
 var lit := Callable()    # func(key) -> bool：觸控鍵要不要亮（例如手煞車拉著、方向燈閃）
 var _fingers := {}       # 手指編號 -> 按著的觸控鍵索引；-1 表示在轉頭
 var _pad := Control.new()
@@ -98,6 +99,8 @@ func _input(e: InputEvent) -> void:
 			_set_active(true)
 		if e.pressed:
 			var i := button_at(e.position)
+			if i < 0 and map_open.is_valid() and map_open.call():
+				return
 			_fingers[e.index] = i
 			if i >= 0:
 				_press(i)
@@ -106,6 +109,8 @@ func _input(e: InputEvent) -> void:
 			_fingers.erase(e.index)
 			if i >= 0:
 				_release(i)
+		else:
+			return
 		get_viewport().set_input_as_handled()
 	elif e is InputEventScreenDrag and _fingers.has(e.index):
 		var i: int = _fingers[e.index]

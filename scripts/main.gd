@@ -479,9 +479,10 @@ func spawn() -> void:
 	engine = RuleEngine.new(rules_data, map, signals.state)
 	hud = Hud.new()
 	add_child(hud)
-	hud.setup_map(map.data.roads, map.data.get("decks", []), vehicle, map.data.get("river", []))
+	hud.setup_map(map.data.roads, map.data.get("decks", []), vehicle, map.data.get("river", []), map.data.get("coast", []), map.data.get("places", []))
 	touch = TouchControls.new()
 	touch.look = vehicle.look
+	touch.map_open = hud.map_open
 	touch.lit = _touch_lit
 	add_child(touch)
 	if has_traffic:   # 有車道連接資料的地圖才放 NPC

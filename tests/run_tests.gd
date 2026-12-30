@@ -30,6 +30,7 @@ func _initialize() -> void:
 	test_curbs(BIG_MAP)
 	test_left_bays(BIG_MAP)
 	test_mini_map()
+	test_map_zoom()
 	test_quality()
 	test_city_map(BIG_MAP)
 	test_player_after_junction("res://maps/taiwan.json")
@@ -396,6 +397,29 @@ func test_mini_map() -> void:
 	check(is_equal_approx(box.size.x, 8.0) and is_equal_approx(box.size.y, 108.0), "小地圖路寬應等於實際路寬")
 	var long := {"pts": PackedVector2Array([Vector2(10, 10), Vector2(10, 500), Vector2(10, 1000)]), "w": 8.0, "color": Color.RED}
 	check(MiniMap._build_tiles([long]).size() == 3, "長路應依線段中點分到不同塊")
+
+
+## 全圖縮放：游標指的地點不動、有上下限；拖曳不會跑出地圖
+func test_map_zoom() -> void:
+	var car := Node3D.new()
+	var map := MiniMap.new()
+	map.setup([{"pts": [[0, 0], [0, 8000]], "wl": 5.0, "wr": 5.0}], car, 1)
+	map.size = Vector2(800, 800)
+	map._k = map._fit()
+	map._center = map._bounds.get_center()
+	var at := Vector2(400, 300)
+	var world := func(): return map._center + (at - map.size / 2) / map._k
+	var before: Vector2 = world.call()
+	map._zoom(3.0, at)
+	check(before.distance_to(world.call()) < 0.1 and is_equal_approx(map._k, map._fit() * 3.0), "縮放時游標下的地點不應移動")
+	map._zoom(1000.0, at)
+	check(map._k == MiniMap.MAX_SCALE, "放大應有上限")
+	map._zoom(0.00001, at)
+	check(is_equal_approx(map._k, map._fit()), "縮小到看得到全部為止")
+	map._pan(Vector2(1e7, 1e7))
+	check(map._bounds.grow(0.1).has_point(map._center), "拖曳不應離開地圖範圍")
+	map.free()
+	car.free()
 
 
 func test_cockpit() -> void:

@@ -136,10 +136,10 @@ func _rich(pos: Vector2, size: Vector2) -> RichTextLabel:
 	return r
 
 
-func setup_map(roads: Array, decks: Array, vehicle: Node3D, river: Array = []) -> void:
+func setup_map(roads: Array, decks: Array, vehicle: Node3D, river: Array = [], coast: Array = [], places: Array = []) -> void:
 	_map = MiniMap.new()
 	add_child(_map)
-	_map.setup(roads + decks, vehicle, roads.size(), river)
+	_map.setup(roads + decks, vehicle, roads.size(), river, coast, places)
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -151,6 +151,11 @@ func _unhandled_input(e: InputEvent) -> void:
 		_fps.visible = not _fps.visible
 	elif e.physical_keycode == KEY_M and _map:
 		_map.toggle_full()
+
+
+## 全圖打開時，畫面空白處的手指用來移動地圖
+func map_open() -> bool:
+	return _map != null and _map.full
 
 
 ## 畫面上方短暫顯示一句話
