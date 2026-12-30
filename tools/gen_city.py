@@ -194,15 +194,15 @@ def build(nodes: dict, ways: list, name: str, rng: random.Random) -> tuple:
         alley = e["hw"] in ALLEY and not e["kind"]
         out["roads"].append({"pts": [r2(p) for p in pts],
                              "wl": round(edge_widths(e)[0], 2), "wr": round(edge_widths(e)[1], 2),
-                             **({"alley": True} if alley else {})})
+                             **({"alley": True} if alley else {}), **({"name": e["name"]} if e["name"] else {})})
         two_way = e["b_lanes"] > 0
         bay_ends = [n for n, path in ((e["a"], pts[::-1]), (e["b"], pts)) if e["median"] and not motorway and n in signal_of
                     and {"L", "S"} <= exits(touching[n], e, n, d_stop(path, idx, n))]
         bay_len = min(BAY_LEN, (L - clear(idx, e["a"]) - clear(idx, e["b"]) - 2.0) / max(1, len(bay_ends)) - BAY_TAPER)
         bays = {n: bay_len for n in bay_ends if bay_len >= BAY_MIN}
         twist = plan_twist(L - clear(idx, e["a"]) - clear(idx, e["b"]), bay_ends, twist_rng) if e["hw"] != "trunk" and not e["slow"] else None
-        if twist and bent(pts if next(iter(twist)) == e["b"] else pts[::-1]):
-            twist = None
+        if twist and (bent(pts if next(iter(twist)) == e["b"] else pts[::-1]) or not {e["a"], e["b"]} <= junction):
+            twist = None   # 彎路不做；一端直接接下一段路時也不做，偏移的車道會撞上下一段的分隔島
         if twist:
             bays = twist
         twist_end = next(iter(twist)) if twist else None
@@ -1275,6 +1275,7 @@ def main():
     # 市區鋪面範圍（台北）與其他城市的範圍；其餘地面是草地，海岸線外是海
     m["paving"] = [r2(p) for p in offset(net.city, -30.0)[::2]]
     m["towns"] = island.towns()
+    m["places"] = island.places()
     m["coast"] = [list(p) for p in gen_island.COAST]
     xs, zs = [p[0] for p in gen_island.COAST], [p[1] for p in gen_island.COAST]
     m["ground"] = [min(xs) - 200, min(zs) - 200, max(xs) + 200, max(zs) + 200]

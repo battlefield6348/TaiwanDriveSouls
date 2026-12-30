@@ -51,7 +51,7 @@ func _city(out: String, k: int) -> void:
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(name + "menu.png")
 	print("%d 號城載入 %d ms" % [k + 1, Time.get_ticks_msec() - t0])
-	await main.spawn("car")
+	await main.spawn()
 	var v: Vehicle = main.vehicle
 	v.controls.engine_on = true
 	v.controls.parked = false

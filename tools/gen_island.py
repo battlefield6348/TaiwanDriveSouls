@@ -1,7 +1,7 @@
 """縮小版台灣：海岸線、台中／高雄／花蓮／宜蘭／台東的街區、高架的國道 1、3 號、台 9 線、北橫、中橫、南橫與中央山脈。
 
-台北是 gen_streets 原本生成的市區（座標原點，完全不動）；其他城市與路線依真實相對位置大幅壓縮後擺放，全島南北約 18 km。
-城市先用簡單的街廓（之後一個一個補細節）；國道沿用 gen_highway 的高架結構，兩端降到地面接平面道路；
+台北是 gen_streets 原本生成的市區（座標原點，完全不動）；其他城市與路線依真實相對位置大幅壓縮後擺放，全島南北約 13 km。
+台中是從車站往西北放射的扇形路網，高雄是南北長、東西短的棋盤且南北幹道特別寬，其他城市是簡單的街廓；國道沿用 gen_highway 的高架結構，兩端降到地面接平面道路；
 山路依地形高度算出縱斷面（坡度不超過 MAX_GRADE），由 gen_country.lift 抬高路面並產生地形網格。
 座標：+x 東、-z 北（公尺），與遊戲座標相同。
 """
@@ -12,46 +12,71 @@ import gen_highway
 import gen_streets
 from geo import add, length, mul, norm, point_at, poly_len, right_of, seg_dist, smooth, sub
 
-# 海岸線（逆時針，從北端富貴角開始）
-COAST = [(-600, -2300), (400, -2350), (1200, -2200), (2050, -2050), (2600, -1700), (2750, -900), (2700, -300), (2950, 800),
-         (3100, 2000), (3050, 3000), (2950, 4300), (2700, 5600), (2350, 7300), (2050, 8300), (1700, 9500), (1250, 10700),
-         (750, 11850), (200, 12800), (-450, 13700), (-700, 14800), (-900, 16000), (-1500, 15900), (-1800, 14700), (-2100, 13500),
-         (-2800, 13300), (-3500, 12900), (-3700, 12000), (-4100, 10900), (-4500, 9600), (-4400, 8600), (-4300, 7600),
-         (-4000, 5700), (-3400, 3800), (-3100, 2700), (-2900, 1600), (-2700, 900), (-2500, 200), (-2300, -600), (-1900, -1500),
-         (-1300, -2050)]
+# 海岸線：Natural Earth 1:10m（公眾領域）的台灣輪廓縮到這張地圖，道路與城市太靠海的地方（主要是北部）往外推後磨圓
+COAST = [(810, -2349), (978, -2326), (1033, -2286), (1202, -2070), (1270, -2030), (1353, -2011), (1450, -1933), (1528, -1918),
+         (1869, -1916), (1989, -1863), (2084, -1722), (2171, -1648), (2167, -1505), (2213, -1394), (2305, -1329), (2492, -1295),
+         (2521, -1247), (2496, -1206), (2278, -1104), (2205, -1049), (2107, -939), (2074, -864), (2069, -84), (2015, 144),
+         (2029, 219), (2086, 324), (2008, 461), (1949, 951), (1776, 1344), (1776, 1423), (1842, 1609), (1806, 1985), (1775, 2048),
+         (1719, 2104), (1555, 2160), (1478, 2219), (1167, 2789), (1061, 3151), (1088, 3247), (1188, 3380), (1205, 3488),
+         (1072, 4120), (990, 4239), (918, 4276), (757, 4312), (670, 4413), (520, 5215), (379, 5426), (320, 5562), (282, 5995),
+         (214, 6124), (79, 6253), (-21, 6464), (-94, 6713), (-259, 6950), (-481, 7151), (-505, 7247), (-485, 7518), (-615, 7875),
+         (-702, 7960), (-884, 8005), (-963, 8064), (-1162, 8538), (-1328, 8996), (-1421, 9117), (-1624, 9259), (-1677, 9337),
+         (-1690, 9412), (-1677, 10230), (-1732, 10402), (-1825, 10514), (-1830, 10673), (-1852, 10709), (-1899, 10713),
+         (-1985, 10653), (-2067, 10625), (-2164, 10639), (-2261, 10694), (-2344, 10648), (-2354, 10502), (-2420, 10354),
+         (-2414, 10139), (-2384, 10033), (-2385, 9959), (-2611, 9390), (-2661, 9329), (-2731, 9291), (-2810, 9284), (-2986, 9308),
+         (-3116, 9249), (-3178, 9153), (-3269, 8737), (-3305, 8670), (-3426, 8576), (-3563, 8554), (-3735, 8426), (-3904, 8200),
+         (-3945, 8073), (-4059, 7947), (-4079, 7899), (-4050, 7784), (-4055, 7701), (-4236, 7358), (-4249, 7180), (-4327, 7001),
+         (-4381, 6717), (-4495, 6567), (-4604, 6466), (-4771, 6390), (-4789, 6325), (-4754, 6202), (-4756, 5921), (-4701, 5826),
+         (-4690, 5743), (-4579, 5435), (-4531, 5219), (-4448, 5048), (-4520, 4544), (-4459, 4416), (-4446, 4067), (-4408, 3938),
+         (-4349, 3831), (-4290, 3569), (-4162, 3372), (-4072, 3284), (-4017, 3135), (-3894, 3011), (-3784, 2779), (-3693, 2520),
+         (-3567, 2423), (-3456, 2287), (-3422, 2218), (-3398, 2071), (-3211, 1868), (-3127, 1743), (-3058, 1508), (-2931, 1299),
+         (-2882, 1153), (-2835, 1082), (-2541, 768), (-2502, 628), (-2353, 315), (-2235, 245), (-2121, 114), (-1961, 36),
+         (-1891, -36), (-1867, -112), (-1859, -516), (-1814, -847), (-1697, -1194), (-1577, -1397), (-1446, -1513), (-1265, -1591),
+         (194, -1905), (339, -2028), (421, -2168), (515, -2249), (657, -2317)]
 
-# 城市：中心、東西半寬、南北半高（都是街距的倍數）、旋轉角（度）、幹道每幾條街一條、幹道名
+# 棋盤式城市：中心、東西半寬、南北半高（街距的倍數）、旋轉角（度）、幹道每幾條街一條、幹道名。
+# 高雄另外指定每條街：cols 是南北向的路（離中心的東西距離）、rows 是東西向的路，(位置, 等級, 路名, 車道數, 有沒有慢車道)
 CITIES = {
-    "台中": {"c": (-1900, 4500), "hw": 600, "hh": 500, "rot": 8, "art": 4, "names": ["台灣大道", "文心路", "五權路", "中清路", "崇德路", "東興路"]},
-    "高雄": {"c": (-2500, 11900), "hw": 700, "hh": 600, "rot": -5, "art": 4, "names": ["中山路", "博愛路", "民族路", "九如路", "建國路", "七賢路", "中正路", "五福路"]},
-    "花蓮": {"c": (2150, 5650), "hw": 400, "hh": 300, "rot": -12, "art": 4, "names": ["中正路", "中山路", "中華路", "林森路"]},
-    "宜蘭": {"c": (2400, 1750), "hw": 300, "hh": 200, "rot": 5, "art": 99, "names": ["中山路", "神農路"]},
-    "台東": {"c": (450, 11300), "hw": 300, "hh": 200, "rot": 20, "art": 99, "names": ["中華路", "更生路"]},
+    "高雄": {"c": (-2700, 7900), "rot": -12,
+           "cols": [(-500, "col", "鼓山路", 2, False), (-330, "art", "中華路", 8, True), (-175, "loc"), (-20, "art", ("博愛路", "中山路"), 8, True),
+                    (140, "loc"), (300, "art", "民族路", 8, True), (500, "col", "大順路", 2, False)],
+           "rows": [(-1100, "col", "明誠路", 2, False), (-975, "loc"), (-850, "art", "同盟路", 4, False), (-665, "loc"), (-480, "art", "九如路", 6, False),
+                    (-355, "loc"), (-230, "art", "建國路", 4, False), (-105, "loc"), (20, "art", "七賢路", 4, False), (145, "loc"),
+                    (270, "art", "中正路", 6, False), (395, "loc"), (520, "art", "五福路", 4, False), (660, "loc"), (800, "art", "三多路", 4, False),
+                    (950, "loc"), (1100, "col", "凱旋路", 2, False)]},
+    "花蓮": {"c": (620, 3700), "hw": 300, "hh": 300, "rot": 12, "art": 3, "names": ["中正路", "中山路", "中華路", "林森路"]},
+    "宜蘭": {"c": (1400, 1750), "hw": 200, "hh": 150, "rot": 5, "art": 99, "names": ["中山路", "神農路"]},
+    "台東": {"c": (-950, 7550), "hw": 200, "hh": 150, "rot": 20, "art": 99, "names": ["中華路", "更生路"]},
 }
+# 台中：車站（扇心）、扇形中軸（台灣大道）的方位角；放射道路依離中軸的角度、弧形道路依半徑
+STATION = (-1950, 3750)
+AXIS = 306.0
+SPOKES = {-84: "復興路", -56: "五權西路", -28: "向上路", 0: "台灣大道", 28: "中清路", 56: "崇德路", 84: "進化路"}
+ARCS = {170: "三民路", 300: "五權路", 410: "", 520: "忠明路", 640: "", 760: "文心路", 895: "", 1030: "環中路"}
 COAST_LOOP = COAST + COAST[:1]
 STEP = 100.0          # 街距
 JITTER = 14.0         # 每條街偏移，街廓才不會一樣大
 CLEAR = 140.0         # 城市外圍這個距離內地形是平地
 
-# 中央山脈與其他山：控制點 (x, z, 山頂高度)、半寬。高度壓縮過（真實高度約 1/20）
+# 中央山脈與其他山：控制點 (x, z, 山頂高度)、半寬。高度壓縮過（真實高度約 1/40）；國道 3 號是高架、不跟著地形，山腳要在它東邊
 RIDGES = [
-    ([(1000, 1300, 55), (950, 2300, 95), (650, 4300, 150), (150, 7000, 150), (-300, 9300, 130), (-650, 12000, 100), (-850, 13600, 60)], 1300.0),
-    ([(1850, 650, 40), (2350, 1050, 45)], 380.0),                       # 北宜
-    ([(2600, 2400, 55), (2650, 3400, 60), (2450, 4500, 50)], 380.0),    # 蘇花
-    ([(2350, 6500, 50), (1950, 8500, 55), (1350, 10500, 45)], 330.0),   # 海岸山脈
+    ([(400, 1750, 50), (200, 2300, 75), (-50, 3000, 95), (-320, 3700, 95), (-600, 4700, 95), (-900, 5700, 75), (-1400, 6800, 85), (-1650, 7700, 85),
+      (-1650, 8700, 60), (-1680, 9500, 30)], 540.0),
+    ([(1050, 1350, 32), (1300, 1250, 32)], 260.0),                      # 北宜
+    ([(950, 2350, 34), (720, 2900, 38)], 260.0),                        # 蘇花
+    ([(500, 4500, 34), (250, 5300, 38), (-130, 6100, 34), (-420, 6700, 30)], 230.0),   # 海岸山脈
 ]
 # 橫貫公路翻越山脊的埡口：山脊在這附近降低（x, z, 半徑, 降低比例）
-PASSES = [(450, 4250, 1250.0, 0.55), (-350, 9330, 1150.0, 0.5), (300, 2250, 700.0, 0.4)]
-TERRAIN = (-2200.0, 250.0, 3150.0, 14950.0)   # 山區地形網格範圍（不與台北的山區重疊）
+PASSES = [(-330, 3800, 600.0, 0.5), (-900, 5650, 600.0, 0.45), (250, 2150, 500.0, 0.4)]
+TERRAIN = (-2400.0, 250.0, 2100.0, 10400.0)   # 山區地形網格範圍（不與台北的山區重疊）
 CELL = 20.0
 MAX_GRADE = 0.095
 TAIPEI = (-1750.0, -2000.0, 1900.0, 1250.0)   # 台北市區地圖的範圍，這裡面沒有山
 
 # 國道：控制點、出口名稱（依序對應跨過的道路）
-FREEWAY1 = [(-1850, 520), (-2050, 900), (-2250, 1800), (-2400, 2400), (-2600, 3300), (-2750, 4500), (-3000, 6000), (-3300, 7500),
-            (-3450, 8800), (-3420, 9600), (-3200, 10400), (-2950, 10980)]
-FREEWAY3 = [(-250, 1430), (-350, 1900), (-650, 2400), (-900, 3200), (-1050, 4500), (-1300, 6000), (-1600, 7500), (-1900, 8800),
-            (-2000, 9600), (-1950, 10400), (-2000, 10980)]
+FREEWAY1 = [(-1850, 520), (-2050, 900), (-2350, 1500), (-2600, 2200), (-3000, 2750), (-3350, 3400), (-3550, 4500), (-3600, 5700),
+            (-3500, 6200), (-3350, 6620)]
+FREEWAY3 = [(-250, 1430), (-400, 1850), (-650, 2300), (-950, 2900), (-1150, 3700), (-1400, 4700), (-1800, 5700), (-2200, 6150), (-2600, 6480)]
 
 
 def spline(p, step=8.0):
@@ -78,31 +103,42 @@ def nearest_on(line, p):
 
 
 class City:
-    """棋盤狀街區（每條街位置稍微錯開）：中央與每 art 條是幹道（雙向各兩車道），外圍與偶數條是有劃線的街道，其他是巷道。"""
+    """棋盤狀街區。沒有指定街道的：每條街位置稍微錯開，中央與每 art 條是幹道（雙向各兩車道），外圍與偶數條是有劃線的街道，其他是巷道。"""
 
     def __init__(self, name, spec, rng):
         self.name = name
         self.c, self.rot = spec["c"], math.radians(spec["rot"])
-        nx, nz = round(2 * spec["hw"] / STEP), round(2 * spec["hh"] / STEP)
-        self.us = [-spec["hw"] + i * STEP + (rng.uniform(-JITTER, JITTER) if 0 < i < nx else 0) for i in range(nx + 1)]
-        self.vs = [-spec["hh"] + j * STEP + (rng.uniform(-JITTER, JITTER) if 0 < j < nz else 0) for j in range(nz + 1)]
-        self.nx, self.nz, self.art, self.names = nx, nz, spec["art"], spec["names"]
-        self.outline = [self.at(i, j) for i, j in ((0, 0), (nx, 0), (nx, nz), (0, nz))]
+        if "cols" in spec:
+            self.cols, self.rows = spec["cols"], spec["rows"]
+        else:
+            names = list(spec["names"])
+            self.cols = self._streets(spec["hw"], spec["art"], names, rng)
+            self.rows = self._streets(spec["hh"], spec["art"], names, rng)
+        self.us, self.vs = [c[0] for c in self.cols], [r[0] for r in self.rows]
+        self.nx, self.nz = len(self.us) - 1, len(self.vs) - 1
+        self.outline = [self.at(i, j) for i, j in ((0, 0), (self.nx, 0), (self.nx, self.nz), (0, self.nz))]
+
+    @staticmethod
+    def _streets(half, art, names, rng):
+        n = round(2 * half / STEP)
+        out = []
+        for i in range(n + 1):
+            at = -half + i * STEP + (rng.uniform(-JITTER, JITTER) if 0 < i < n else 0)
+            if (i - n // 2) % art == 0:
+                out.append((at, "art", names.pop(0) if names else "", 4, False))
+            else:
+                out.append((at, "col", None, 2, False) if i in (0, n) or i % 2 == 0 else (at, "loc"))
+        return out
 
     def at(self, i, j):
         u, v = self.us[i], self.vs[j]
         cs, sn = math.cos(self.rot), math.sin(self.rot)
         return (self.c[0] + u * cs - v * sn, self.c[1] + u * sn + v * cs)
 
-    def grade(self, i, n):
-        if (i - n // 2) % self.art == 0:
-            return "art"
-        return "col" if i in (0, n) or i % 2 == 0 else "loc"
-
     def port(self, target, used):
         """外圍上、朝 target 那側的幹道或街道端點（沒用過的）。"""
-        ends = [(i, j) for i in range(self.nx + 1) for j in (0, self.nz) if self.grade(i, self.nx) != "loc"] + \
-               [(i, j) for j in range(self.nz + 1) for i in (0, self.nx) if self.grade(j, self.nz) != "loc"]
+        ends = [(i, j) for i in range(self.nx + 1) for j in (0, self.nz) if self.cols[i][1] != "loc"] + \
+               [(i, j) for j in range(self.nz + 1) for i in (0, self.nx) if self.rows[j][1] != "loc"]
         p = min((self.at(i, j) for i, j in ends if self.at(i, j) not in used), key=lambda q: length(sub(q, target)))
         used.add(p)
         return p
@@ -121,18 +157,70 @@ class City:
         return math.hypot(max(0.0, u - self.us[-1] - pad, self.us[0] - pad - u), max(0.0, v - self.vs[-1] - pad, self.vs[0] - pad - v))
 
     def ways(self, node, way, rng, street_names):
-        arts = list(self.names)
-        for axis, n, m in (("i", self.nx, self.nz), ("j", self.nz, self.nx)):
-            for k in range(n + 1):
-                g = self.grade(k, n)
-                pts = [self.at(k, q) if axis == "i" else self.at(q, k) for q in range(m + 1)]
-                ids = [node(p) for p in pts]
-                if g == "art":
-                    way(ids, "primary", arts.pop(0) if arts else "", 4)
-                elif g == "col":
-                    way(ids, "secondary", street_names.pop() if street_names else "", 2)
-                else:
+        for axis, streets, m in (("i", self.cols, self.nz), ("j", self.rows, self.nx)):
+            for k, (_, g, *spec) in enumerate(streets):
+                ids = [node(self.at(k, q) if axis == "i" else self.at(q, k)) for q in range(m + 1)]
+                if g == "loc":
                     way(ids, "residential", "")
+                    continue
+                name, lanes, slow = spec
+                hw = "primary" if g == "art" else "secondary"
+                extra = {"slow": True} if slow else {}
+                if name is None:
+                    name = street_names.pop() if street_names else ""
+                if isinstance(name, tuple):   # 同一條路北段、南段不同名：以九如路為界
+                    mid = next(j for j, r in enumerate(self.rows) if r[2:3] == ("九如路",))
+                    way(ids[:mid + 1], hw, name[0], lanes, **extra)
+                    way(ids[mid:], hw, name[1], lanes, **extra)
+                else:
+                    way(ids, hw, name, lanes, **extra)
+
+
+class Fan:
+    """台中：放射道路從車站往西北散開，弧形道路一圈圈串起來；愈外圈街廓愈大，中間再插巷道。"""
+    name = "台中"
+
+    def __init__(self):
+        edge = max(SPOKES)
+        r = max(ARCS)
+        self.outline = [STATION] + [self.at(r, a) for a in range(-edge, edge + 1, 7)]
+        self.loop = self.outline + self.outline[:1]
+
+    def at(self, r, a):
+        b = math.radians(AXIS + a)
+        return (STATION[0] + r * math.sin(b), STATION[1] - r * math.cos(b))
+
+    def inside(self, p, pad=0.0):
+        return self.outside(p, pad) <= 0.0
+
+    def outside(self, p, pad=0.0):
+        return 0.0 if gen_streets.inside(p, self.outline) else max(0.0, nearest_on(self.loop, p)[0] - pad)
+
+    def ways(self, node, way, rng, street_names):
+        radii, edge = sorted(ARCS), max(SPOKES)
+        # 每條放射道路從哪一圈開始：幹道從車站前的三民路，14° 的街道從 410 m、7° 的巷道從 760 m
+        start = {a: 0 if a in (0, -edge, edge) else 170 if a in SPOKES else 410 if a % 14 == 0 else 760 for a in range(-edge, edge + 1, 7)}
+        for a, r0 in start.items():
+            ids = [node(self.at(r, a) if r else STATION) for r in [0, *radii] if r >= r0]
+            if a == 0:
+                way(ids, "primary", SPOKES[a], 6, slow=True)
+            elif a in SPOKES:
+                way(ids, "primary", SPOKES[a], 4)
+            elif a % 14 == 0:
+                way(ids, "secondary", street_names.pop(), 2)
+            else:
+                way(ids, "residential", "")
+        for r in radii:
+            ids = []
+            for a in range(-edge, edge + 1, 7):
+                ids.append(node(self.at(r, a)))
+                n = math.ceil(math.radians(7) * r / 12.0)
+                if a < edge:
+                    ids += [node(self.at(r, a + 7 * k / n)) for k in range(1, n)]
+            if ARCS[r]:
+                way(ids, "primary", ARCS[r], 6 if r == max(ARCS) else 4)
+            else:
+                way(ids, "residential", "")
 
 
 class Range:
@@ -234,6 +322,7 @@ class Island:
         self.net = net
         self.rng = rng
         self.cities = {name: City(name, spec, rng) for name, spec in CITIES.items()}
+        self.cities["台中"] = Fan()
         self.range = Range(list(self.cities.values()))
         self.used = set()
         county = {n: p for p, _, n in net.lines if n.startswith("縣道")}
@@ -262,28 +351,28 @@ class Island:
         exits = {1: [], 3: []}
 
         # 三條東西向的聯絡道路跨過兩條國道：北橫西段、台中、南橫西段
-        tc_w, tc_e = port("台中", (-3000, 4500)), port("台中", (-800, 4400))
-        yl_w = port("宜蘭", (1500, 1800))
+        tc_w = C["台中"].at(max(ARCS), 0)
+        yl_w = port("宜蘭", (1100, 1750))
+        t7, t8, t20 = (-400, 2300), (-900, 4010), (-1350, 5650)   # 平地四車道接山路的地方
         roads = [
             # (控制點, 等級, 車道數, 路名, 山路, 國道出口 [(國道, 出口名)])
-            ([(-2650, 2370), (-2000, 2390), (-1300, 2410), (-650, 2400), (-250, 2380)], "primary", 4, "台7線", False, [(1, "新竹"), (3, "大溪")]),
-            ([(-250, 2380), (250, 2300), (700, 2150), (1100, 2000), (1500, 1950), (1850, 1820), yl_w], "tertiary", None, "台7線", True, []),
-            ([tc_w, (-2950, 4560)], "primary", 4, "台灣大道", False, [(1, "台中")]),
-            ([tc_e, (-850, 4430), (-500, 4380)], "primary", 4, "台8線", False, [(3, "台中")]),
-            ([(-500, 4380), (0, 4250), (450, 4200), (800, 4380), (1150, 4650), (1450, 4900), (1650, 5150), port("花蓮", (1500, 5400))],
-             "tertiary", None, "台8線", True, []),
-            ([(-3650, 9500), (-2800, 9560), (-2000, 9600), (-1400, 9500)], "primary", 4, "台20線", False, [(1, "台南"), (3, "新化")]),
+            ([(-2950, 2130), (-2550, 2190), (-1500, 2260), (-850, 2300), t7], "primary", 4, "台7線", False, [(1, "新竹"), (3, "大溪")]),
+            ([t7, (-50, 2230), (300, 2100), (650, 2020), (950, 1850), yl_w], "tertiary", None, "台7線", True, []),
+            ([tc_w, (-3550, 2612)], "primary", 4, "台灣大道", False, [(1, "台中")]),
+            ([STATION, (-1580, 3930), (-1220, 4010), t8], "primary", 4, "台8線", False, [(3, "台中")]),
+            ([t8, (-780, 3995), (-600, 3890), (-420, 3930), (-200, 3780), (50, 3820), port("花蓮", (200, 3700))], "tertiary", None, "台8線", True, []),
+            ([(-4050, 5640), (-3600, 5700), (-2700, 5730), (-1800, 5720), t20], "primary", 4, "台20線", False, [(1, "台南"), (3, "新化")]),
         ]
-        guanshan = (1200, 9300)
-        roads.append(([(-1400, 9500), (-900, 9420), (-400, 9300), (100, 9330), (600, 9380), guanshan], "tertiary", None, "台20線", True, []))
+        guanshan = (-350, 5900)
+        roads.append(([t20, (-1100, 5560), (-850, 5700), (-600, 5700), guanshan], "tertiary", None, "台20線", True, []))
         # 台 9 線：台北 → 宜蘭 → 蘇花 → 花蓮 → 花東縱谷 → 台東 → 南迴 → 高雄
         roads += [
-            ([self.t9, (1900, 560), (2120, 900), (2300, 1250), port("宜蘭", (2400, 1300))], "tertiary", None, "台9線", True, []),
-            ([port("宜蘭", (2600, 2300)), (2750, 2550), (2880, 3200), (2850, 3900), (2700, 4600), (2500, 5000), port("花蓮", (2300, 5000))],
+            ([self.t9, (1790, 520), (1800, 850), (1650, 1200), port("宜蘭", (1500, 1500))], "tertiary", None, "台9線", True, []),
+            ([port("宜蘭", (1400, 2000)), (1340, 2100), (1180, 2400), (1020, 2700), (900, 3050), port("花蓮", (750, 3300))],
              "tertiary", None, "台9線", True, []),
-            ([port("花蓮", (2000, 6300)), (1850, 6900), (1550, 8100), guanshan], "secondary", 2, "台9線", False, []),
-            ([guanshan, (950, 10200), port("台東", (600, 10900))], "secondary", 2, "台9線", False, []),
-            ([port("台東", (200, 11700)), (-150, 12300), (-550, 12950), (-1100, 13250), (-1550, 12900), port("高雄", (-1600, 12300))],
+            ([port("花蓮", (500, 4100)), (330, 4350), (120, 4900), (-150, 5450), guanshan], "secondary", 2, "台9線", False, []),
+            ([guanshan, (-520, 6400), (-700, 6950), port("台東", (-850, 7300))], "secondary", 2, "台9線", False, []),
+            ([port("台東", (-1000, 7800)), (-1150, 8050), (-1330, 8500), (-1500, 8950), (-1780, 9100), (-1950, 8850), port("高雄", (-2000, 8500))],
              "tertiary", None, "台9線", True, []),
         ]
         for pts, hw, lanes, name, mountain, ics in roads:
@@ -304,11 +393,11 @@ class Island:
                 exits[fw_no].append((s_fw, ic_name, pair[0], pair[1]))
             self._route(line, hw, lanes, name, mountain, joints, node, way)
         # 四車道接兩車道山路處做成丁字路口（接一條村里道路），路口面與路緣轉角才接得起來
-        for at in ((-250, 2380), (-500, 4380), (-1400, 9500)):
+        for at in (t7, t8, t20):
             way([node(at), node((at[0] + 15, at[1] - 130)), node((at[0] + 40, at[1] - 220))], "residential", "")
         # 國道兩端：台北的縣道上兩個路口；高雄北側外圍街道上兩個路口
-        ends1 = {"a": self.n1, "b": [port("高雄", (-3000, 11100)), port("高雄", (-2800, 11100))]}
-        ends3 = {"a": self.n3, "b": [port("高雄", (-2050, 11100)), port("高雄", (-1850, 11100))]}
+        ends1 = {"a": self.n1, "b": [port("高雄", (-3420, 6920)), port("高雄", (-3250, 6880))]}
+        ends3 = {"a": self.n3, "b": [port("高雄", (-2640, 6760)), port("高雄", (-2440, 6720))]}
         self.freeways = [gen_highway.Line(fw1, sorted(exits[1]), "國道1號", "a", ends1),
                          gen_highway.Line(fw3, sorted(exits[3]), "國道3號", "b", ends3)]
         return self.freeways
@@ -353,6 +442,14 @@ class Island:
             y = self.range.raw(p)
             if y > 3.0 and self.range.on_road(p)[0] > 24.0 and gen_streets.inside(p, COAST):
                 m["trees"].append([round(p[0], 2), round(p[1], 2), round(y - 0.3, 1)])
+
+    def places(self):
+        """全圖上標的城市名。"""
+        out = [{"name": "台北", "at": [0, 0]}]
+        for c in self.cities.values():
+            n = len(c.outline)
+            out.append({"name": c.name, "at": [round(sum(p[k] for p in c.outline) / n) for k in (0, 1)]})
+        return out
 
     def towns(self):
         """各城市的範圍（鋪面、市區判定用）。"""

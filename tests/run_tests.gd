@@ -2088,7 +2088,7 @@ func test_quirks(path: String) -> void:
 		t.npcs.clear()
 		t._spawn(lane, s, scooter)
 		var n: Dictionary = t.npcs[-1]
-		n.merge({"quirk": quirk, "mood": 0.0, "weave": false, "wander": INF, "kind": t._scooter_kinds[0] if scooter else 0, "half": t._kinds[t._scooter_kinds[0] if scooter else 0].half}, true)
+		n.merge({"quirk": quirk, "mood": 0.0, "runs_red": false, "weave": false, "wander": INF, "kind": t._scooter_kinds[0] if scooter else 0, "half": t._kinds[t._scooter_kinds[0] if scooter else 0].half}, true)
 		t._choose(n)
 		return n
 	# 迴轉：換到同一條路的對向車道
