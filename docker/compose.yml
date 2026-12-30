@@ -2,13 +2,15 @@
 #   docker compose -f docker/compose.yml run --rm test     # 跑測試
 #   docker compose -f docker/compose.yml run --rm export   # 匯出網頁版到 build/web
 #   docker compose -f docker/compose.yml up -d web         # http://localhost:8080
+# 匯入前先清掉字型的舊匯入檔：字型更新後，Godot 重新匯入介面正在用的字型會無限印錯誤、卡住不結束
 services:
   test:
     build: .
     image: taiwandrivesouls-godot:4.8
     volumes: [ "..:/project" ]
     command: >
-      sh -c "godot --headless --path . --import &&
+      sh -c "rm -f .godot/imported/NotoSansTC.ttf-* &&
+             godot --headless --path . --import &&
              godot --headless --path . --script res://tests/run_tests.gd &&
              godot --headless --path . --script res://tests/smoke_test.gd"
 
@@ -17,7 +19,8 @@ services:
     image: taiwandrivesouls-godot:4.8
     volumes: [ "..:/project" ]
     command: >
-      sh -c "godot --headless --path . --import &&
+      sh -c "rm -f .godot/imported/NotoSansTC.ttf-* &&
+             godot --headless --path . --import &&
              mkdir -p build/web &&
              godot --headless --path . --export-release Web build/web/index.html &&
              test -f build/web/index.wasm"
