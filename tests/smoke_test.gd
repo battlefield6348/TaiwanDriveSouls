@@ -136,6 +136,8 @@ func _dashcam() -> void:
 	check(t.replaying and main.signals.replay_clock < clock, "看片時畫面應演錄下的時刻")
 	if not got.is_empty():
 		check(main._review._replay._target().size() == 3, "重播應框出違規的車")
+		var rv: ReplayView = main._review._replay
+		check(rv._cam.fov == 70 and absf(angle_difference(rv._cam.global_rotation.y, rv._ghost.rotation.y)) < 0.01, "自己的行車紀錄器應固定朝車頭，不追著違規的車")
 		main._review._report("cross_no_change_line")
 	check(cam.clips.is_empty() and cam.reports.size() == 1, "檢舉後應移出待處理清單")
 	main._close_review()

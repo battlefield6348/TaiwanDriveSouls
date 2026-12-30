@@ -3,8 +3,8 @@ extends SubViewport
 ## 重播違規片段：從行車紀錄器的視角，讓幽靈車與 NPC 照錄下的狀態重演，號誌也顯示當時燈號。
 ## 視角（witness.views，沒有就用 witness 本身）每播完一輪換下一個：
 ##   own：自己的行車紀錄器；own_rear：自己的後鏡頭；npc：某台 NPC 車的行車紀錄器（依 id 從錄下的 NPC 位置找）；
-##   cam：測速照相，從儀器的位置定格拍車尾；
-##   follow：沒有 NPC 的地圖，假想一台同車道後方的車。
+##   cam：測速照相，從儀器的位置定格拍車尾。
+## 行車紀錄器固定在車上、只朝車頭（後鏡頭朝車尾）拍，不會轉向或放大去追違規的車。
 
 const HOLD := 0.8   # 每輪播完停留秒數
 const MARK := Color(1.0, 0.25, 0.2)
@@ -14,6 +14,7 @@ const HALF := Vector3(0.95, 1.5, 2.3)
 var label := ""     # 目前視角的名稱，結算畫面顯示用
 var _event: Dictionary
 var _npc = null     # 這一刻的 NPC 紀錄
+var _pose: Array = []   # 拍攝的 NPC 車最後的位置；它離開錄影範圍後，鏡頭停在原地
 var _clip: Array = []
 var _views: Array = []
 var _view := 0
@@ -87,6 +88,7 @@ func _process(delta: float) -> void:
 	if _t > length + HOLD:
 		_t = 0.0
 		_view = (_view + 1) % _views.size()
+		_pose = []
 	_show(minf(_t, length))
 
 
@@ -119,22 +121,18 @@ func _show(offset: float) -> void:
 		"own":
 			_dashcam(Geom.v2(v.pos), v.yaw, v.pos.y + 1.25 - 0.95 * absf(sin(v.get("roll", 0.0))))
 			_cam.rotation.z = v.get("roll", 0.0)   # 機車倒地，裝在車上的鏡頭跟著倒
-			var target := _target()
-			if not target.is_empty():   # 拍到別人違規：放大對準那台車，才看得清有沒有壓線、打燈
-				_cam.fov = 28
-				_cam.look_at(target[0].origin + Vector3.UP * 0.5)
 		"cam":
 			_speed_photo(view.cam, v)
 		"own_rear":   # 後鏡頭裝在後擋風玻璃，往後拍
 			_dashcam(Geom.v2(v.pos) - Geom.forward_of(v.yaw) * 1.4, v.yaw + PI, v.pos.y + 1.3)
 		"npc":
 			var pose := _pose_of(npc, view.id)
-			if pose.is_empty():
-				_follow(v)
-			else:
-				_dashcam(pose[0], pose[1], pose[2] + pose[4], pose[3])
-		_:
-			_follow(v)
+			for c in _clip if pose.is_empty() and _pose.is_empty() else []:   # 片段開頭還沒出現：先放在它第一次出現的地方
+				pose = _pose_of(c.get("npc"), view.id) if pose.is_empty() else pose
+			if not pose.is_empty():
+				_pose = pose
+			if not _pose.is_empty():
+				_dashcam(_pose[0], _pose[1], _pose[2] + _pose[4], _pose[3])
 	_overlay.queue_redraw()
 
 
@@ -235,13 +233,6 @@ func _dashcam(pos: Vector2, yaw: float, height: float, ahead := 0.6) -> void:
 	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
 	_cam.global_position = Vector3(pos.x, height, pos.y) + fwd * ahead
 	_cam.look_at(_cam.global_position + fwd * 20.0 + Vector3.DOWN * 1.5)
-
-
-## 沒有 NPC 的地圖：假想同車道後方一台車的行車紀錄器
-func _follow(v: Dictionary) -> void:
-	var back := Vector3(sin(v.yaw), 0, cos(v.yaw))
-	_cam.global_position = v.pos + back * 9.0 + Vector3.UP * 1.3
-	_cam.look_at(v.pos + Vector3(-sin(v.yaw), 0, -cos(v.yaw)) * 10.0 + Vector3.UP * 0.8)
 
 
 ## 從錄下的 NPC 位置 [id, x, z, yaw, y, ...] 找出某台車：[位置, 朝向, 高度, 半車長, 鏡頭高度]

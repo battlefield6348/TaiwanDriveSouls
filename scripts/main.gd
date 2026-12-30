@@ -773,20 +773,19 @@ func _stop_reason(me: Dictionary) -> bool:
 
 
 ## 舉發來源：測速照相（科技執法、警察測速）；民眾可檢舉（§7-1）的才由其他車的行車紀錄器檢舉，
-## 找當時拍得到玩家的 NPC 車，沒有 NPC 的地圖假想同車道後方一台車。
+## 找當時拍得到玩家的 NPC 車；找不到就重播自己的行車紀錄器。
 ## 民眾不可檢舉、現場又沒有警察或科技執法的違規沒有人能開單：標 unreported，不罰錢，結算只拿來說明法規
 func _pick_witness(v: Dictionary) -> Dictionary:
 	if v.has("cam"):
 		return {"type": "cam", "cam": v.cam, "t": v.t, "label": "測速照相"}
-	var view := {"type": "follow", "label": "後方車輛的行車紀錄器"}
+	var view := {"type": "own", "label": "自己的行車紀錄器"}
 	if traffic:
 		var w := traffic.witness_for(Geom.v2(v.pos), -1, [vehicle.get_rid()], v.pos.y)
 		if not w.is_empty():
 			view = w
 	if rules_data.rules[v.id].reportable:
-		return view
+		return view if view.type == "npc" else {"label": "民眾檢舉", "views": [view]}
 	v.unreported = true
-	view.label = "重播（路過車輛的畫面）"
 	return {"label": UNREPORTED, "views": [view]}
 
 
