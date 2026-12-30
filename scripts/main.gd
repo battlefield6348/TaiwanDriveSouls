@@ -12,6 +12,7 @@ const UNREPORTED := "無人舉發（民眾不可檢舉，當時附近沒有警�
 const CRASHES := ["crash", "rear_end", "struck", "hit_signal", "river", "hit_object", "hit_animal", "fall"]
 const POLE_BREAK := 20.0 / 3.6   # 撞上號誌桿的車速到這裡才算車禍（汽車會撞斷），更慢只是被擋下
 const CRASH_HOLD := 5.0   # 車禍發生後幾秒結算
+const SETTINGS := "user://settings.cfg"
 
 static var spawn_at := ""   # 指定出生點（"x,z" 或路名），空字串＝隨機；也可用網址 ?spawn= 或命令列 -- --spawn= 指定
 static var map_index := 0   # 切換地圖時重載場景，用 static 保留選擇
@@ -172,17 +173,17 @@ func _spawn_request() -> String:
 		if a.begins_with("--spawn="):
 			return a.trim_prefix("--spawn=")
 	if OS.has_feature("web"):
-		return str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('spawn') || ''"))
-	return ""
+		var asked := str(JavaScriptBridge.eval("new URLSearchParams(location.search).get('spawn') || ''"))
+		if asked != "":
+			return asked
+	return home_city() if map.towns.has(home_city()) else ""
 
 
 func _show_menu() -> void:
-	_start = map.pick_spawn(_spawn_request())
 	_preview = Camera3D.new()
 	_preview.cull_mask &= ~Vehicle.MIRROR_SUN_LAYER
-	_preview.position = _start.pos + Vector3.UP * 3.4
-	_preview.rotation = Vector3(-0.16, _start.yaw + 0.28, 0)
 	add_child(_preview)
+	_pick_start(_spawn_request())
 	_chooser = CanvasLayer.new()
 	add_child(_chooser)
 	var backdrop := ColorRect.new()   # 街景還沒建好時的底色
@@ -229,6 +230,26 @@ func _show_menu() -> void:
 			button.add_theme_stylebox_override(state, style)
 		button.pressed.connect(item[1])
 		menu.add_child(button)
+	if not map.towns.is_empty():
+		var row := HBoxContainer.new()
+		var label := Label.new()
+		label.text = "出生城市"
+		label.add_theme_font_size_override("font_size", 20)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var pick := OptionButton.new()
+		pick.custom_minimum_size = Vector2(230, 48)   # 觸控也好按
+		pick.focus_mode = Control.FOCUS_NONE
+		pick.add_theme_font_size_override("font_size", 20)
+		pick.get_popup().add_theme_font_size_override("font_size", 26)
+		pick.add_item("隨機")
+		for city in map.towns:
+			pick.add_item(city)
+			if city == home_city():
+				pick.select(pick.item_count - 1)
+		pick.item_selected.connect(func(i): _set_home(pick.get_item_text(i) if i > 0 else ""))
+		row.add_child(pick)
+		menu.add_child(row)
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 18)
 	_status.add_theme_color_override("font_color", Color("74e5ce"))
@@ -243,6 +264,28 @@ func _show_menu() -> void:
 	credits.offset_right = -20
 	credits.offset_top = -80
 	_chooser.add_child(credits)
+
+
+## 出生城市存在 user://settings.cfg（網頁版存在瀏覽器裡），下次開遊戲還記得；空字串＝隨機
+static func home_city() -> String:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	return cfg.get_value("play", "city", "")
+
+
+func _set_home(city: String) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS)
+	cfg.set_value("play", "city", city)
+	cfg.save(SETTINGS)
+	_pick_start(city)
+
+
+## 選出生點，選單背後的街景跟著換過去
+func _pick_start(want: String) -> void:
+	_start = map.pick_spawn(want)
+	_preview.position = _start.pos + Vector3.UP * 3.4
+	_preview.rotation = Vector3(-0.16, _start.yaw + 0.28, 0)
 
 
 ## 新記下的違規馬上從側邊抽屜提示，並說明被誰舉發

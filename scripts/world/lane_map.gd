@@ -24,6 +24,7 @@ var _islands: Array = []    # 分隔島：[外接方框, 外緣]
 var _grid := {}             # Vector2i -> {lines: [], lanes: [], stops: [], curbs: []}，各項為 [索引, 最低, 最高, 第一段, 最後一段]（那一格內的高度與線段範圍）
 var _surfaces := {}         # Vector2i -> [[a, b, 高度 a, 高度 b, 左半寬, 右半寬]]，只收有高度的路面（橋面、山路）
 var _river := {}            # Vector2i -> [[a, b, 水面高 a, 水面高 b, 水面半寬]]，只收平地的河道
+var towns := {}             # 城市名 -> 範圍；選出生城市用
 var _bridges: Array = []    # 平地跨河的橋：[中心線, 半寬]
 
 
@@ -40,6 +41,9 @@ static func load_json(path: String) -> LaneMap:
 	var towns := [Geom.to_pts(parsed.get("paving", []))]   # 市區範圍（台北與其他城市）；沒有這項資料的地圖整張算市區
 	for t in parsed.get("towns", []):
 		towns.append(Geom.to_pts(t))
+	var places: Array = parsed.get("places", [])   # 順序與 towns 相同
+	for i in places.size():
+		m.towns[places[i].name] = towns[i]
 	for l in parsed.lanes:
 		var mid: Array = l.center[l.center.size() / 2]
 		var at := Vector2(mid[0], mid[1])
@@ -183,8 +187,9 @@ func pick_spawn(want := "") -> Dictionary:
 	var pool: Array = []
 	for i in lanes.size():
 		var l: Dictionary = lanes[i]
-		var named: bool = want != "" and String(data.lanes[i].get("road", "")).contains(want)
-		if data.lanes[i].get("i", 0) < 0 or l.no_scooter and not (named and l.hw.begins_with("motorway")) or (want != "" and not named):
+		var named: bool = want != "" and (Geometry2D.is_point_in_polygon(l.center[l.center.size() / 2], towns[want]) if towns.has(want)
+			else String(data.lanes[i].get("road", "")).contains(want))
+		if data.lanes[i].get("i", 0) < 0 or l.no_scooter and not (named and not towns.has(want) and l.hw.begins_with("motorway")) or (want != "" and not named):
 			continue
 		var c := _curve(l)
 		if c.get_baked_length() < SPAWN_S + SPAWN_CLEAR:

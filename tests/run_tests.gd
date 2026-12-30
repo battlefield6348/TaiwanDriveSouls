@@ -1140,6 +1140,10 @@ func test_city_map(path: String) -> void:
 		seen[sp.pos] = true
 	check(seen.size() > 25, "%s 出生點應每次不同（40 次只有 %d 處）" % [path, seen.size()])
 	check(Geom.v2(m.pick_spawn("-28, -13").pos).distance_to(Vector2(-28, -13)) < 4.0, "應可用座標指定出生點")
+	for city in m.towns:
+		for k in 5:
+			check(Geometry2D.is_point_in_polygon(Geom.v2(m.pick_spawn(city).pos), m.towns[city]), "選「%s」應出生在城市範圍內" % city)
+	check(m.towns.size() == 6, "應有 6 個城市可選（%d）" % m.towns.size())
 	for road in ["高速公路"]:
 		var sp := m.pick_spawn(road)
 		check(sp.pos.y > 9.0, "應可用路名指定出生點（%s 高度 %.1f）" % [road, sp.pos.y])
