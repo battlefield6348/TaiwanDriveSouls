@@ -25,7 +25,6 @@ var _lamps := {}             # 群組 -> {R/Y/G: 燈槽}
 var _split := {}             # 有左轉時相的燈頭：直行群組 -> {left, R/Y/G/L: 燈槽}
 var _shown := {}             # 群組 -> 目前顯示的燈號
 var _signs: SurfaceTool       # 目前這一塊的標誌牌：燈桿與懸臂上（頂點色）
-var _tiles := {}             # Vector2i -> [燈桿, 標誌牌, 燈面] 的 SurfaceTool；分塊才能剔除看不到的路口
 var _lamp_st: SurfaceTool     # 目前這一塊的燈面
 ## 燈面全部合併成每塊一個網格；每顆燈記一個「燈槽」（UV2.x），亮或暗寫在 _state 貼圖的對應像素，換燈號只要更新貼圖
 var _slots := 0
@@ -47,12 +46,12 @@ const FALL_SEC := 1.2        # 被撞斷的桿子幾秒倒到地上
 const FALL_ANGLE := deg_to_rad(84)
 var _arrow_mesh: ArrayMesh   # LED 點排成的箭頭，朝上
 var _lane_turns := {}        # 號誌群組 -> [[號誌群組, 第幾車道, 指向, 停止線位置, 同向車道數], ...]
-var poles: Array = []        # 每支燈桿：{pos, half, thin, parts: {SurfaceTool: [起始頂點, 頂點數]}, nodes: 燈面與文字, down}
+var poles: Array = []        # 每支燈桿：{pos, half, thin, parts: {SurfaceTool 的編號: [起始頂點, 頂點數]}, nodes: 燈面與文字, down}
 var _pole_grid := {}         # Vector2i -> [poles 的索引]
-var _used := {}              # SurfaceTool -> 已放進去的頂點數
+var _used := {}              # SurfaceTool 的編號 -> 已放進去的頂點數
 var _parts := {}             # 目前這支燈桿用到的頂點範圍
 var _first_node := 0
-var _mesh_of := {}           # SurfaceTool -> 合併後的 MeshInstance3D
+var _mesh_of := {}           # SurfaceTool 的編號 -> 合併後的 MeshInstance3D
 var _fallen: Array = []      # 倒下的桿子：{pivot, axis, t0, lamps: [[MeshInstance3D, 亮的材質]], labels}
 var _flash := {}             # 閃光號誌燈色 "Y"／"R" -> 燈槽（所有閃光號誌同步閃）
 const SLOT_W := 256
@@ -83,9 +82,8 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 		if l.get("group", "") != "" and l.get("turns", "") != "":
 			var c: Array = l.center[-1]
 			_lane_turns.get_or_add(l.group, []).append([l.group, l.i, l.turns, Vector2(c[0], c[1]), l.n])
+	var tiles := {}   # Vector2i -> 這一塊要建的東西；分塊才能剔除看不到的路口
 	for n in signals.size():
-		if progress.is_valid():
-			await progress.call("設定交通號誌", 7, 0.6 * n / signals.size())
 		var s: Dictionary = signals[n]
 		var total := 0.0
 		for c in s.cycle:
@@ -96,31 +94,34 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 			if key != "t":
 				_groups[s.id + ":" + key] = [s.id, key]
 		for h in s.heads:
-			_add_head(_tile(h.head[0], h.head[1]), h, s.heads.any(func(o): return o.group == h.group and cos(o.yaw - h.yaw) < -0.3))
-	for n in crosswalks.size():
-		if progress.is_valid() and n % 16 == 0:
-			await progress.call("設定交通號誌", 7, 0.6 + 0.3 * n / crosswalks.size())
-		var x: Dictionary = crosswalks[n]
+			tiles.get_or_add(_tile(h.head[0], h.head[1]), []).append(_add_head.bind(h, s.heads.any(func(o): return o.group == h.group and cos(o.yaw - h.yaw) < -0.3)))
+	for x in crosswalks:
 		if _groups.has(x.walk):
 			var a := Vector2(x.a[0], x.a[1])
 			var b := Vector2(x.b[0], x.b[1])
-			_add_ped_head(_tile(a.x, a.y), x.walk, a, b)
-			_add_ped_head(_tile(b.x, b.y), x.walk, b, a)
+			tiles.get_or_add(_tile(a.x, a.y), []).append(_add_ped_head.bind(x.walk, a, b))
+			tiles.get_or_add(_tile(b.x, b.y), []).append(_add_ped_head.bind(x.walk, b, a))
 	for f in flashers:
-		_add_flasher(_tile(f.pole[0], f.pole[1]), f)
-	_state_img = Image.create(SLOT_W, maxi(1, ceili(_slots / float(SLOT_W))), false, Image.FORMAT_R8)
-	_state_tex = ImageTexture.create_from_image(_state_img)
+		tiles.get_or_add(_tile(f.pole[0], f.pole[1]), []).append(_add_flasher.bind(f))
 	_lamp_mat = ShaderMaterial.new()
 	_lamp_mat.shader = Shader.new()
 	_lamp_mat.shader.code = LAMP
-	_lamp_mat.set_shader_parameter("state", _state_tex)
 	var pole_mat := MeshUtil.mat(POLE)
 	var sign_mat := MeshUtil.vertex_color_mat()
-	for tools in _tiles.values():
+	var done := 0
+	for list: Array in tiles.values():   # 一塊建完、送出、放掉再建下一塊：SurfaceTool 每頂點約 200 bytes，全部留著會多佔 1 GB
 		if progress.is_valid():
-			await progress.call("設定交通號誌", 7, 0.9)
+			await progress.call("設定交通號誌", 7, float(done) / tiles.size())
+		done += 1
+		var tools := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]   # 燈桿、標誌牌、燈面
+		for st in tools:
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_signs = tools[1]
+		_lamp_st = tools[2]
+		for add: Callable in list:
+			add.call(tools[0])
 		for k in 3:
-			if k == 2 and _used.get(tools[k], 0) == 0:   # 這一塊沒有燈面
+			if k == 2 and _used.get(tools[k].get_instance_id(), 0) == 0:   # 這一塊沒有燈面
 				continue
 			var mi := MeshInstance3D.new()
 			mi.mesh = tools[k].commit()
@@ -131,20 +132,18 @@ func setup(signals: Array, crosswalks: Array = [], flashers: Array = [], lanes: 
 				mi.visibility_range_end = LAMP_RANGE
 				mi.layers = Vehicle.DETAIL_LAYER
 			add_child(mi)
-			_mesh_of[tools[k]] = mi
+			_mesh_of[tools[k].get_instance_id()] = mi
+	_signs = null
+	_lamp_st = null
+	_state_img = Image.create(SLOT_W, maxi(1, ceili(_slots / float(SLOT_W))), false, Image.FORMAT_R8)
+	_state_tex = ImageTexture.create_from_image(_state_img)
+	_lamp_mat.set_shader_parameter("state", _state_tex)
 	set_process(true)
 
 
-## 這個位置所在分塊的燈桿 SurfaceTool，並把 _signs 換成同一塊的
-func _tile(x: float, z: float) -> SurfaceTool:
-	var key := Vector2i((Vector2(x, z) / TiledMesh.TILE).floor())
-	if not _tiles.has(key):
-		_tiles[key] = [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
-		for st in _tiles[key]:
-			st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_signs = _tiles[key][1]
-	_lamp_st = _tiles[key][2]
-	return _tiles[key][0]
+## 這個位置所在的分塊
+static func _tile(x: float, z: float) -> Vector2i:
+	return Vector2i((Vector2(x, z) / TiledMesh.TILE).floor())
 
 
 ## 新的一顆燈（一個燈槽），一開始是暗的
@@ -200,11 +199,12 @@ func _box(st: SurfaceTool, size: Vector3, xf: Transform3D) -> void:
 
 ## 記下目前這支燈桿在合併網格裡用了哪些頂點，撞斷時才能單獨拿出來
 func _use(st: SurfaceTool, n: int) -> void:
-	var at: int = _used.get(st, 0)
-	if not _parts.has(st):
-		_parts[st] = [at, 0]
-	_parts[st][1] += n
-	_used[st] = at + n
+	var id := st.get_instance_id()
+	var at: int = _used.get(id, 0)
+	if not _parts.has(id):
+		_parts[id] = [at, 0]
+	_parts[id][1] += n
+	_used[id] = at + n
 
 
 func _begin_pole() -> void:
