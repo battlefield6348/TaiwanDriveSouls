@@ -109,9 +109,11 @@ func build(parent: Node3D, map: LaneMap, progress := Callable()) -> void:
 	_commit_markings()
 
 
-## 路面標字與牌面上的字：同一區塊的字全部合成一個網格（頂點色、地面材質），每區塊一次繪製
+## 路面標字與牌面上的字：同一區塊的字全部合成一個網格（頂點色、地面材質），每區塊一次繪製。
+## 一塊做完再做下一塊，全部一起攤開會多佔幾百 MB
 func _commit_markings() -> void:
-	var chunks := {}   # Vector2i -> [頂點, 顏色, 法向量]
+	var glyphs := {}   # 字與顏色 -> [頂點, 法向量, 顏色, 索引]
+	var chunks := {}   # Vector2i -> 這一塊有的 key
 	for key in markings:
 		var parts: PackedStringArray = key.split("|")
 		var mesh := TextMesh.new()
@@ -121,31 +123,38 @@ func _commit_markings() -> void:
 		mesh.depth = 0.0
 		mesh.curve_step = 2.0   # 路面字不需要很圓，省三角形
 		mesh.text = parts[0]
-		var arr := mesh.get_mesh_arrays()
-		var src: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
-		var src_n: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
-		var glyph := PackedVector3Array()   # 攤開索引，之後每個字只要整批變換再接上
-		var glyph_n := PackedVector3Array()
-		for i in arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else range(src.size()):
-			glyph.append(src[i])
-			glyph_n.append(src_n[i])
+		var st := SurfaceTool.new()
+		st.create_from(mesh, 0)
+		st.deindex()   # TextMesh 自帶的索引沒有共用頂點，攤開重算才會省
+		st.index()
+		var arr := st.commit_to_arrays()
 		var tint := PackedColorArray()
-		tint.resize(glyph.size())
+		tint.resize(arr[Mesh.ARRAY_VERTEX].size())
 		tint.fill(Color.from_string(parts[1], Color.WHITE))
+		glyphs[key] = [arr[Mesh.ARRAY_VERTEX], arr[Mesh.ARRAY_NORMAL], tint, arr[Mesh.ARRAY_INDEX]]
 		for chunk in markings[key]:
-			var out: Array = chunks.get_or_add(chunk, [PackedVector3Array(), PackedColorArray(), PackedVector3Array()])
-			for xf: Transform3D in markings[key][chunk]:
-				out[0].append_array(xf * glyph)
-				out[1].append_array(tint)
-				out[2].append_array(Transform3D(xf.basis.orthonormalized(), Vector3.ZERO) * glyph_n)
+			chunks.get_or_add(chunk, []).append(key)
 	for chunk in chunks:
 		var center := Vector3((chunk.x + 0.5) * MapBuilder.PROP_CHUNK, 0, (chunk.y + 0.5) * MapBuilder.PROP_CHUNK)
-		var verts: PackedVector3Array = Transform3D(Basis(), -center) * (chunks[chunk][0] as PackedVector3Array)
+		var verts := PackedVector3Array()
+		var normals := PackedVector3Array()
+		var colors := PackedColorArray()
+		var index := PackedInt32Array()
+		for key in chunks[chunk]:
+			var g: Array = glyphs[key]
+			for xf: Transform3D in markings[key][chunk]:
+				var base := verts.size()
+				verts.append_array(xf.translated(-center) * (g[0] as PackedVector3Array))
+				normals.append_array(Transform3D(xf.basis.orthonormalized(), Vector3.ZERO) * (g[1] as PackedVector3Array))
+				colors.append_array(g[2])
+				for i in g[3]:
+					index.append(base + i)
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = verts
-		arr[Mesh.ARRAY_NORMAL] = chunks[chunk][2]
-		arr[Mesh.ARRAY_COLOR] = chunks[chunk][1]
+		arr[Mesh.ARRAY_NORMAL] = normals
+		arr[Mesh.ARRAY_COLOR] = colors
+		arr[Mesh.ARRAY_INDEX] = index
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 		var mi := MeshInstance3D.new()
