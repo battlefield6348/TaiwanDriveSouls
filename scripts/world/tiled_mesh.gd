@@ -43,7 +43,9 @@ func commit(root: Node3D, mat: Material, cast_shadow := false) -> void:
 		return
 	for key in _tools:
 		var center := Vector3((key.x + 0.5) * TILE, 0, (key.y + 0.5) * TILE)
+		_tools[key].index()
 		var arr: Array = _tools[key].commit_to_arrays()
+		_tools[key] = null   # 每頂點佔約 200 bytes，送出一塊就放掉一塊
 		if arr[Mesh.ARRAY_VERTEX] == null:   # 這塊沒有畫到任何三角形（例如地面格子全被裁掉）
 			continue
 		arr[Mesh.ARRAY_VERTEX] = Transform3D(Basis(), -center) * (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)

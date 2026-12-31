@@ -100,10 +100,10 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	signs.yellows = ground.layer(YELLOW)
 	signs.shared = true
 	await signs.build(root, m, progress)
+	ground.commit(root, ground_mat())   # 後面用不到了，先送出放掉記憶體
 	await progress.call("建置房屋與地景", 6, 0.5)
 	_buildings(root, m.data.buildings)
 	await Landscape.build(root, m.data, progress, solid)
-	ground.commit(root, ground_mat())
 	var mat := MeshUtil.vertex_color_mat()
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	solid.commit(root, mat, true)
