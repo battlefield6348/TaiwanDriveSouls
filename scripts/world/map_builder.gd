@@ -84,6 +84,8 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 		var hw: Vector2 = across * p.size[0] / 2
 		var hl: Vector2 = along * p.size[1] / 2
 		MeshUtil.add_ground_quad(white.at(c), c - hw - hl, c + hw - hl, c + hw + hl, c - hw + hl, Y_PAINT)
+	m.data.erase("paints")   # 原始資料畫完就不再用；JSON 的陣列很佔記憶體
+	m.data.erase("lines")   # LaneMap.lines 已有一份
 	for index in m.lines.size():
 		if index % 128 == 0:
 			await progress.call("繪製路面標線", 3, 0.6 + 0.4 * index / m.lines.size())
@@ -101,8 +103,10 @@ static func build(root: Node3D, m: LaneMap, progress: Callable) -> void:
 	signs.shared = true
 	await signs.build(root, m, progress)
 	ground.commit(root, ground_mat())   # 後面用不到了，先送出放掉記憶體
+	m.data.erase("arrows")
 	await progress.call("建置房屋與地景", 6, 0.5)
 	_buildings(root, m.data.buildings)
+	m.data.erase("buildings")
 	await Landscape.build(root, m.data, progress, solid)
 	var mat := MeshUtil.vertex_color_mat()
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
